@@ -1,8 +1,9 @@
 """API shapes for chatbot flows (docs/contracts/flows.md, "API"). ``FooSerializer`` makes the
 OpenAPI component ``Foo``.
 
-Lead stub: the field shapes are frozen. The API build (agent A) adds the shape checks of
-``draft_graph`` on save; deep config checks run at validate/publish (``flows/graph.py``).
+The field shapes are frozen (the dashboard types are generated from them). Saving a draft only
+checks the graph's shape (``flows.graph.check_shape``); node configs and the graph as a whole are
+checked at validate/publish (``flows.graph.validate_graph``).
 """
 
 import uuid
@@ -12,6 +13,7 @@ from rest_framework import serializers
 from apps.inbox.serializers import UserSummarySerializer
 from apps.whatsapp.models import PhoneNumber
 
+from .flows.graph import check_shape
 from .models import Flow, FlowSession
 from .schema_enums import (
     FLOW_ISSUE_SEVERITIES,
@@ -110,6 +112,23 @@ class FlowSerializer(serializers.Serializer):
         ):
             raise serializers.ValidationError("Choose a WhatsApp number from this workspace.")
         return value
+
+    def validate_draft_graph(self, value: dict) -> dict:
+        """Shape only: unique ids, sizes, one start at most, edges between existing nodes."""
+        if self.partial:
+            # PATCH makes nested fields optional too; a graph is always sent whole.
+            full = FlowGraphSerializer(data=self.initial_data.get("draft_graph"))
+            full.is_valid(raise_exception=True)
+            value = full.validated_data
+        graph = {
+            "nodes": [dict(node) for node in value.get("nodes", [])],
+            "edges": [dict(edge) for edge in value.get("edges", [])],
+        }
+        for node in graph["nodes"]:
+            node["position"] = dict(node["position"])
+            node["config"] = dict(node.get("config") or {})
+        check_shape(graph)
+        return graph
 
     def create(self, validated_data: dict) -> Flow:
         return Flow.objects.create(**validated_data)
