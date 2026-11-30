@@ -521,7 +521,7 @@ sequenceDiagram
 | Cost | Who pays | Paid to | Notes |
 |---|---|---|---|
 | UpChatz subscription | Business | UpChatz (Razorpay: auto-pay subscription or pay once) | 14-day trial first; GST only once UpChatz is GST-registered |
-| WhatsApp message charges on the business's number | Business | Meta directly | Meta bills the business's own WABA. They add a payment method in WhatsApp Manager during signup or later. Under Meta's current pricing, replies inside the 24-hour window are free; business-initiated templates outside it are charged. Without a payment method, paid messages fail but free replies still work. |
+| WhatsApp message charges on the business's number | Business | Meta directly | Meta bills the business's own WABA. They add a payment method in WhatsApp Manager during signup or later. Under Meta's current pricing for India (from 1 Oct 2026), service replies inside the 24-hour window are free for the first 1,000 per number each month and then charged per message; templates are charged by category (marketing, utility, authentication). Without a valid payment method, Meta stops delivering messages, replies included. Eligible Indian accounts must bill in INR by 31 Dec 2026. UpChatz shows an estimate under Analytics → Meta spend. |
 | Buyer's order payment | Buyer | Seller's own Razorpay / Cashfree | UpChatz never holds it. Gateway fees are between the seller and their gateway. |
 | Seller alert messages | UpChatz | Meta | From UpChatz's alerts number; kept low by using free-form messages inside the window |
 | Refunds | Seller | Buyer, via the seller's gateway dashboard | Marked as refunded in UpChatz |

@@ -92,9 +92,9 @@ Error codes: `whatsapp_not_connected`, `phone_number_not_registered`, `outside_s
 | POST `{id}/pause/`, `resume/`, `cancel/` | admin | → `Campaign`; invalid transition 409 `invalid_campaign_transition` |
 | GET `{id}/recipients/` | viewer | filter `status` |
 
-Error codes: `campaign_not_editable`, `invalid_campaign_transition`, `template_not_approved`, `whatsapp_not_connected`, `feature_not_available` (scheduling a campaign when the plan lacks `scheduled_campaigns`) (all 409), `invalid` (400).
+Error codes: `campaign_not_editable`, `invalid_campaign_transition`, `template_not_approved`, `whatsapp_not_connected`, `feature_not_available` (creating or launching any campaign when the plan lacks `campaigns`; scheduling one when it lacks `scheduled_campaigns`) (all 409), `invalid` (400).
 
-The plan is checked again when a scheduled campaign is due: if the workspace lost `scheduled_campaigns` meanwhile, the campaign goes to `paused` with a `last_error` saying why and sends nothing. `resume` then sends it now (every plan may send now); resuming a never-started campaign into a future `scheduled_at` needs the feature (409 `feature_not_available`).
+The plan is checked again when a scheduled campaign is due: if the workspace lost `scheduled_campaigns` meanwhile, the campaign goes to `paused` with a `last_error` saying why and sends nothing. `resume` then sends it now (every plan with `campaigns` may send now); resuming a never-started campaign into a future `scheduled_at` needs the feature (409 `feature_not_available`).
 
 Rules: `OPTED_OUT` contacts are always skipped; MARKETING templates also require `OPTED_IN`; consent is snapshotted at materialisation and re-checked at dispatch. Template must be APPROVED at launch (409 `template_not_approved`).
 
@@ -148,7 +148,7 @@ Billing through Cashfree (prepaid plans, the default gateway for new checkouts) 
 Error codes: `quota_exceeded` (409), `billing_profile_required` (409), `subscription_active` (409), `payment_not_completed` (409), `payment_verification_failed` (400), `upstream_unavailable` (503).
 
 ### Entitlements (`apps/billing/entitlements.py`, signatures frozen)
-- Metrics: `whatsapp_numbers`, `members`, `contacts`. Features: `scheduled_campaigns`, `keyword_automations`, `api_access` (not checked yet: the developer API isn't built), `commerce` (wave 3) and `analytics` (docs/contracts/analytics.md). Clients show these keys with their own labels; the dashboard hides `api_access` until the developer API is built.
+- Metrics: `whatsapp_numbers`, `members`, `contacts`. Features: `campaigns` (creating, launching and resuming campaigns; added 2026-11-30 for the Engage and Complete plans), `scheduled_campaigns`, `keyword_automations`, `api_access` (not checked yet and on no plan: the developer API isn't built), `commerce` (wave 3) and `analytics` (docs/contracts/analytics.md). The plan catalogue is in docs/contracts/billing-razorpay.md. Clients show these keys with their own labels; the dashboard hides `api_access` until the developer API is built.
 - `has_feature(workspace, feature) -> bool`, `remaining_quota(workspace, metric) -> int | None`, `check_quota(workspace, metric, amount=1) -> None` (raises `QuotaExceeded`, 409 `quota_exceeded`), `record_usage(workspace, metric, amount, *, key) -> None` (idempotent on `key`).
 
 ## WebSocket — `/ws/v1/?ticket=<ticket>`

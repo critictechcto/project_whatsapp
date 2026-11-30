@@ -384,15 +384,20 @@ WHATSAPP_MEDIA_MAX_BYTES = {
     "sticker": 500 * 1024,
 }
 
-# Per-message cost in INR by template category, used only for estimates shown before a campaign
-# launches (under Meta's current pricing for India). Meta bills the WABA and may change rates.
-# Keys are MessageTemplate.Category values; values are decimal strings.
+# Per-message cost in INR by pricing category (before GST), used only for estimates: the campaign
+# cost preview, the Meta spend report and the landing cost calculator (via public-plans). Under
+# Meta's current pricing for India; Meta bills the WABA directly and may change rates.
+# Keys are MessageTemplate.Category values plus SERVICE; values are decimal strings.
 WHATSAPP_RATE_CARD_INR = {
-    "MARKETING": env("WHATSAPP_RATE_MARKETING_INR", default="0.7846"),
+    "MARKETING": env("WHATSAPP_RATE_MARKETING_INR", default="0.8631"),
     "UTILITY": env("WHATSAPP_RATE_UTILITY_INR", default="0.1150"),
     "AUTHENTICATION": env("WHATSAPP_RATE_AUTHENTICATION_INR", default="0.1150"),
-    "SERVICE": env("WHATSAPP_RATE_SERVICE_INR", default="0"),
+    "SERVICE": env("WHATSAPP_RATE_SERVICE_INR", default="0.1150"),
 }
+# Service (customer-initiated window) messages Meta leaves free per phone number per calendar month
+# (from 1 Oct 2026), and the date the rate card above was last checked against Meta's.
+WHATSAPP_FREE_SERVICE_PER_NUMBER = env.int("WHATSAPP_FREE_SERVICE_PER_NUMBER", default=1000)
+WHATSAPP_RATES_AS_OF = env("WHATSAPP_RATES_AS_OF", default="2026-10-01")
 
 # --- Realtime (Channels) --------------------------------------------------------------------
 
