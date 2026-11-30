@@ -104,6 +104,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/analytics/meta-spend/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Estimated Meta charges for a month
+         * @description Readable by every member on any plan. An estimate only: Meta bills the workspace's own WABA.
+         */
+        get: operations["analytics_meta_spend_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analytics/team/": {
         parameters: {
             query?: never;
@@ -2379,6 +2399,41 @@ export interface components {
             payment_method: components["schemas"]["AnalyticsPaymentMethodEnum"] | components["schemas"]["BlankEnum"];
             orders: number;
             revenue_paise: number;
+        };
+        AnalyticsMetaSpend: {
+            /** @description Calendar month `YYYY-MM` in the workspace time zone. */
+            month: string;
+            time_zone: string;
+            /** Format: date */
+            rates_as_of: string;
+            free_service_per_number: number;
+            /** @description INR per message before GST, by lower-case category. */
+            rates: {
+                [key: string]: string;
+            };
+            numbers: components["schemas"]["AnalyticsMetaSpendNumber"][];
+            total_estimated_paise: number;
+            payment_issue: components["schemas"]["AnalyticsPaymentIssue"];
+        };
+        AnalyticsMetaSpendCategory: {
+            category: string;
+            messages: number;
+            billable: number;
+            unknown: number;
+            estimated_paise: number;
+        };
+        AnalyticsMetaSpendNumber: {
+            /** Format: uuid */
+            phone_number_id: string;
+            display_phone_number: string;
+            categories: components["schemas"]["AnalyticsMetaSpendCategory"][];
+            service_free_used: number;
+            estimated_paise: number;
+        };
+        AnalyticsPaymentIssue: {
+            failed_last_7_days: number;
+            /** Format: date-time */
+            last_failed_at: string | null;
         };
         AnalyticsProductRow: {
             /** Format: uuid */
@@ -4977,11 +5032,25 @@ export interface components {
             position?: number;
             is_active?: boolean;
         };
+        MetaRates: {
+            /** Format: decimal */
+            readonly marketing: string;
+            /** Format: decimal */
+            readonly utility: string;
+            /** Format: decimal */
+            readonly authentication: string;
+            /** Format: decimal */
+            readonly service: string;
+            readonly free_service_per_number: number;
+            /** Format: date */
+            readonly as_of: string;
+        };
         PublicPlans: {
             /** @description GST added to plan prices at checkout; 0 while not charged. */
             readonly gst_rate_percent: number;
             /** @description Active plans in display order. */
             readonly plans: components["schemas"]["Plan"][];
+            readonly meta_rates: components["schemas"]["MetaRates"];
         };
         /**
          * @description * `pending` - pending
@@ -5530,6 +5599,38 @@ export interface operations {
             };
             /** @description `feature_not_available`: the plan lacks the feature */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    analytics_meta_spend_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Calendar month `YYYY-MM`. Defaults to the current month. */
+                month?: string;
+            };
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsMetaSpend"];
+                };
+            };
+            /** @description `invalid`: bad month */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
