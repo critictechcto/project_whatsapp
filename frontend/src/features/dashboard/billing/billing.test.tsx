@@ -294,7 +294,9 @@ describe('billing', () => {
     renderDashboard(`/app/w/${ids.sharmaSweets}/billing/plans`)
 
     expect(await screen.findAllByText('Sell on WhatsApp')).toHaveLength(2)
-    expect(screen.getAllByText('Campaigns')).toHaveLength(2)
+    // Scoped to the plan cards: the sidebar also has a Campaigns link.
+    const cards = screen.getAllByRole('listitem', { name: / plan$/ })
+    expect(cards.filter((card) => within(card).queryByText('Campaigns'))).toHaveLength(2)
     expect(screen.getAllByText('Scheduled campaigns')).toHaveLength(2)
     expect(screen.getAllByText('Analytics reports')).toHaveLength(3)
     expect(screen.queryByText('scheduled_campaigns')).not.toBeInTheDocument()
