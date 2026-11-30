@@ -8,11 +8,11 @@ import { SectionHeader } from '../../../components/ui/SectionHeader'
 import { SnapPager } from '../../../components/ui/SnapPager'
 import { useSnapRow } from '../../../components/ui/useSnapRow'
 import { TiltCard } from '../../../components/ui/TiltCard'
-import { plans, site } from '../../../config/site'
+import { metaFees, plans, sectionHref, site } from '../../../config/site'
 import { cn } from '../../../lib/cn'
-import { formatINR } from '../../../lib/format'
+import { formatINR, formatNumber } from '../../../lib/format'
 import { prefersReducedMotion } from '../../../lib/motion'
-import { monthsFree, usePublicPrices } from '../lib/pricing'
+import { annualSavingPercent, usePublicPrices } from '../lib/pricing'
 import { useOnScreen } from '../lib/useOnScreen'
 import './Pricing.css'
 
@@ -101,7 +101,9 @@ const recommendedIndex = Math.max(
   0,
   plans.findIndex((plan) => plan.recommended),
 )
-const recommendedId = plans[recommendedIndex]?.id
+
+const rateFormat = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+const formatRate = (rate: number) => `₹${rateFormat.format(rate)}`
 
 export function Pricing() {
   const [billing, setBilling] = useState<Billing>('annual')
@@ -109,7 +111,8 @@ export function Pricing() {
   const pricing = usePublicPrices()
   const prices = pricing.status === 'ready' ? pricing.prices : null
   const gstRate = prices ? prices.gstRatePercent : site.gstRate
-  const freeMonths = prices && recommendedId ? monthsFree(prices.byPlan[recommendedId]) : null
+  const savePercent = prices ? annualSavingPercent(prices.byPlan) : null
+  const metaRates = prices?.metaRates ?? null
   // On phones the plans are a swipe row that opens centred on the recommended plan (styles in Pricing.css).
   const {
     ref: listRef,
@@ -125,8 +128,8 @@ export function Pricing() {
           <SectionHeader
             index="09"
             eyebrow="Pricing"
-            title="Simple plans. Meta’s fees at cost."
-            description={`Every plan includes a ${site.trialDays}-day free trial with no card required. Prices are in INR${gstRate > 0 ? ` and exclude ${gstRate}% GST` : ', with no GST added'}.`}
+            title={metaFees.headline}
+            description={`${metaFees.promise} Start with a ${site.trialDays}-day free trial of Complete, no card required. Plan prices are in INR${gstRate > 0 ? ` and exclude ${gstRate}% GST` : ', with no GST added'}.`}
           />
           <div
             role="group"
@@ -153,8 +156,8 @@ export function Pricing() {
               >
                 {option === 'monthly'
                   ? 'Monthly'
-                  : freeMonths
-                    ? `Annual · ${freeMonths} ${freeMonths === 1 ? 'month' : 'months'} free`
+                  : savePercent
+                    ? `Annual · Save ${savePercent}%`
                     : 'Annual'}
               </button>
             ))}
@@ -277,25 +280,36 @@ export function Pricing() {
           </div>
           <dl className="grid gap-6 text-[14.5px] max-sm:gap-4 sm:grid-cols-3 md:col-span-8">
             <div>
-              <dt className="font-medium">Billed separately</dt>
+              <dt className="font-medium">0% markup, no extra fees</dt>
               <dd className="mt-1.5 leading-relaxed text-muted">
-                Meta charges for template messages by category. These charges are separate from your {site.name} plan.
+                {metaFees.promise} {metaFees.howYouPay}
               </dd>
             </div>
             <div>
-              <dt className="font-medium">Passed on at cost</dt>
+              <dt className="font-medium">Billed by Meta</dt>
               <dd className="mt-1.5 leading-relaxed text-muted">
-                You pay Meta’s published rate for India. We don’t add a markup, and every campaign shows an estimate
-                first.
+                {metaFees.billedByMeta} Every campaign shows an estimate of Meta’s charges before you send.
               </dd>
             </div>
             <div>
-              <dt className="font-medium">Replies are free</dt>
+              <dt className="font-medium">Meta’s current rates</dt>
               <dd className="mt-1.5 leading-relaxed text-muted">
-                Under Meta’s current pricing, replying to customers inside the 24-hour service window costs nothing.
+                {metaRates
+                  ? `For India, per message before GST: marketing ${formatRate(metaRates.marketing)}, utility ${formatRate(metaRates.utility)}, authentication ${formatRate(metaRates.authentication)}. Service replies: the first ${formatNumber(metaRates.freeServicePerNumber)} per number each month are free, then ${formatRate(metaRates.service)} each.`
+                  : 'Meta charges template messages by category (marketing, utility, authentication).'}{' '}
+                {metaRates ? metaFees.ratesChange : metaFees.serviceWindow}
               </dd>
             </div>
           </dl>
+          <p className="md:col-span-12">
+            <a
+              href={sectionHref('cost')}
+              className="inline-flex min-h-11 items-center gap-2 text-[15px] font-medium text-ink underline decoration-line underline-offset-4 hover:decoration-ink"
+            >
+              Estimate your monthly cost
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </a>
+          </p>
         </Reveal>
       </Container>
     </section>

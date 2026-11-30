@@ -55,7 +55,7 @@ const statusLabel: Record<DeliveryStatus, string> = {
 const stations = [
   {
     title: 'Your business',
-    body: 'Send a campaign from the dashboard, or trigger a single message from your own system through the API.',
+    body: 'Send a campaign from the dashboard, or let an automation reply the moment a customer writes.',
   },
   {
     title: site.name,
