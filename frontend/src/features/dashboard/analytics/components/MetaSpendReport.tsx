@@ -2,6 +2,7 @@ import { ExternalLink, Phone } from 'lucide-react'
 import { useId } from 'react'
 import { EmptyState, Select, Table, type Column } from '../../../../components/app'
 import type { Schemas } from '../../../../api/types'
+import { metaFees } from '../../../../config/site'
 import { formatPaise } from '../../../../lib/money'
 import { useWorkspace } from '../../../../lib/workspace'
 import { useMetaSpend } from '../api'
@@ -113,7 +114,12 @@ export function MetaSpendReport({ month, onMonthChange }: { month: string; onMon
               Worked out from the pricing Meta reports for each message and the per-message rates under Meta&apos;s current pricing for
               India, as of {formatPlainDate(report.rates_as_of)}, before GST. Your Meta invoice is the final amount.
             </p>
-            {rates && <p className="mt-1 text-[13px] text-muted">Rates per message: {rates}.</p>}
+            {rates && (
+              <p className="mt-1 text-[13px] text-muted">
+                Rates per message: {rates}. {metaFees.ratesChange}
+              </p>
+            )}
+            <p className="mt-1 text-[13px] text-muted">{metaFees.serviceWindow}</p>
           </div>
 
           {report.numbers.length === 0 ? (
@@ -127,7 +133,7 @@ export function MetaSpendReport({ month, onMonthChange }: { month: string; onMon
           )}
 
           <p className="text-[13px] text-muted">
-            Meta charges the payment method on your WhatsApp Business Account.{' '}
+            {metaFees.billedByMeta}{' '}
             <a
               href={WHATSAPP_MANAGER_URL}
               target="_blank"

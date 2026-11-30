@@ -64,7 +64,8 @@ export const intervalLabels: Record<BillingInterval, string> = { monthly: 'Month
 export function annualSavingPercent(plan: Plan): number | null {
   const { monthly_price_paise: monthly, annual_price_paise: annual } = plan
   if (!monthly || !annual) return null
-  const percent = Math.round((1 - annual / (monthly * 12)) * 100)
+  // Floored like the landing page, so the saving is never overstated; the epsilon keeps an exact 20% from flooring to 19.
+  const percent = Math.floor((1 - annual / (monthly * 12)) * 100 + 1e-9)
   return percent > 0 ? percent : null
 }
 

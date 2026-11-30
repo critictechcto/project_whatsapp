@@ -162,8 +162,8 @@ describe('analytics page', () => {
   it('shows the upgrade panel when the plan has no analytics', async () => {
     signIn()
     renderDashboard(`/app/w/${ids.kaveriClinic}/analytics`)
-    expect(await screen.findByRole('heading', { name: /Analytics is included in Sell, Engage and Complete/ }, slow)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Compare plans' })).toHaveAttribute('href', `/app/w/${ids.kaveriClinic}/billing/plans`)
+    expect(await screen.findByRole('heading', { name: /Analytics is included in every current plan/ }, slow)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Choose a plan' })).toHaveAttribute('href', `/app/w/${ids.kaveriClinic}/billing/plans`)
     expect(screen.queryByRole('tablist', { name: 'Reports' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Key numbers' })).not.toBeInTheDocument()
   })
@@ -251,5 +251,72 @@ describe('analytics page', () => {
     server.resetHandlers()
     await user.click(within(alert).getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('table', { name: 'Template performance' }, slow)).toBeInTheDocument()
+  })
+})
+
+describe('Meta charges', () => {
+  it('estimates the month per number and category, with the free service allowance and rate date', async () => {
+    signIn()
+    const { user, router } = renderDashboard(`${base}?tab=meta`)
+    const section = (await screen.findByRole('heading', { level: 2, name: 'Meta charges' }, slow)).closest('section')!
+    const table = await within(section).findByRole('table', { name: /\+91 98290 11223/ }, slow)
+    for (const category of ['Marketing', 'Utility', 'Authentication', 'Service']) {
+      expect(within(table).getByText(category)).toBeInTheDocument()
+    }
+    expect(within(table).getByRole('columnheader', { name: 'Billable' })).toBeInTheDocument()
+    expect(within(section).getByText(/of 1,000 free service replies used/)).toBeInTheDocument()
+    expect(within(section).getByText('Estimate — Meta bills your WhatsApp Business Account directly.')).toBeInTheDocument()
+    expect(within(section).getByText(/under Meta's current pricing for India, as of 1 Oct 2026/)).toBeInTheDocument()
+    expect(within(section).getByText(/Marketing ₹0\.8631/)).toBeInTheDocument()
+    expect(screen.queryByText(/Meta stopped delivering some messages/)).not.toBeInTheDocument()
+
+    // An earlier month comes from the API with `month` and lands in the URL.
+    const requests = recordRequests()
+    const previous = monthOptions(todayIn(TZ).slice(0, 7))[1]
+    await user.selectOptions(within(section).getByLabelText('Month'), previous.value)
+    await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('month')).toBe(previous.value))
+    await waitFor(() => expect(requests.urls.some((url) => url.searchParams.get('month') === previous.value)).toBe(true), slow)
+    requests.stop()
+    expect(await within(section).findByText(`Estimated total for ${previous.label}`, undefined, slow)).toBeInTheDocument()
+  })
+
+  it('shows the payment banner with a WhatsApp Manager link and no dismiss button', async () => {
+    setMockMetaPaymentIssue(ids.sharmaSweets, 1)
+    signIn()
+    renderDashboard(base)
+    const banner = await screen.findByRole('alert', {}, slow)
+    expect(banner).toHaveTextContent(
+      'Meta stopped delivering some messages because of a payment issue. Add or fix the payment method in WhatsApp Manager.',
+    )
+    expect(banner).toHaveTextContent('1 message failed for this reason in the last 7 days.')
+    const link = within(banner).getByRole('link', { name: /Open WhatsApp Manager/ })
+    expect(link).toHaveAttribute('href', 'https://business.facebook.com/wa/manage/')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(within(banner).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('shows Meta charges below the upgrade panel on a plan without analytics', async () => {
+    signIn()
+    renderDashboard(`/app/w/${ids.kaveriClinic}/analytics`)
+    expect(await screen.findByRole('heading', { name: /Analytics is included in every current plan/ }, slow)).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Meta charges' }, slow)).toBeInTheDocument()
+    expect(await screen.findByText('No WhatsApp number connected', undefined, slow)).toBeInTheDocument()
+  })
+
+  it('replaces the campaigns report with an upgrade note when the plan lacks campaigns', async () => {
+    setMockPlan(ids.sharmaSweets, 'sell')
+    signIn()
+    renderDashboard(`${base}?tab=campaigns`)
+    expect(await screen.findByText("Campaigns aren't included in your plan", undefined, slow)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Compare plans' })).toHaveAttribute('href', `/app/w/${ids.sharmaSweets}/billing/plans`)
+    expect(screen.queryByRole('table', { name: 'Campaign performance' })).not.toBeInTheDocument()
+  })
+
+  it('falls back to this month when the link has a month outside the reported range', async () => {
+    signIn()
+    renderDashboard(`${base}?tab=meta&month=2019-01`)
+    const section = (await screen.findByRole('heading', { level: 2, name: 'Meta charges' }, slow)).closest('section')!
+    expect(within(section).getByLabelText('Month')).toHaveValue(todayIn(TZ).slice(0, 7))
   })
 })

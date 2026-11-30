@@ -9,8 +9,10 @@ import { usePlans } from '../../billing/queries'
 export function UpgradePanel() {
   const { workspaceId, can } = useWorkspace()
   const plans = usePlans()
-  // The offered plans that include analytics come from the API, so retired plans never show here.
-  const includedIn = plans.data ? plansWithFeatureLabel(plans.data, 'analytics') : null
+  // Offered plans come from the API, so retired plans (legacy Starter lacks analytics) never show here.
+  const offered = plans.data ?? []
+  const everyPlan = offered.length > 0 && offered.every((plan) => plan.features.includes('analytics'))
+  const includedIn = everyPlan ? 'every current plan' : plansWithFeatureLabel(offered, 'analytics')
   return (
     <section
       aria-labelledby="analytics-upgrade-title"
@@ -24,14 +26,14 @@ export function UpgradePanel() {
           {includedIn ? `Analytics is included in ${includedIn}` : 'Analytics is not included in your plan'}
         </h2>
         <p className="mt-1 max-w-2xl text-sm text-muted">
-          See delivery, read and reply rates across campaigns, templates and your team, with CSV exports. Your current plan doesn&apos;t
-          include analytics.
+          Choose a plan to see reports: delivery, read and reply rates across campaigns, templates and your team, with CSV exports.
+          Your current plan doesn&apos;t include analytics.
         </p>
         {!can('admin') && <p className="mt-2 text-sm text-muted">Ask a workspace owner or admin to change the plan.</p>}
       </div>
       {can('admin') && (
         <Link to={`/app/w/${workspaceId}/billing/plans`} className={buttonClasses('primary', 'md', 'w-full sm:w-auto')}>
-          Compare plans
+          Choose a plan
         </Link>
       )}
     </section>

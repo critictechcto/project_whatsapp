@@ -1,5 +1,6 @@
 import type { UseQueryResult } from '@tanstack/react-query'
 import { PageHeader } from '../../../components/app'
+import { metaFees } from '../../../config/site'
 import { useWorkspace } from '../../../lib/workspace'
 import { MetaPaymentIssueBanner } from '../analytics/components/PaymentIssueBanner'
 import { WHATSAPP_MANAGER_URL } from '../analytics/metaSpend'
@@ -89,7 +90,7 @@ export function HomePage() {
   const paymentStep: SetupStep = {
     id: 'meta-payment',
     title: 'Add a payment method in WhatsApp Manager',
-    why: 'Meta bills message charges to your own WhatsApp Business Account. Without a valid payment method, Meta stops delivering your messages.',
+    why: metaFees.billedByMeta,
     description: "Under Meta's current rules, Indian accounts must be billed in INR from 1 January 2027.",
     href: WHATSAPP_MANAGER_URL,
     cta: 'Open WhatsApp Manager',
