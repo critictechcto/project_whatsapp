@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { FlowGraph, FlowNodeType } from '../api'
 import { clientChecks, issuesByNode, nodeProblems, sortIssues } from './checks'
 import { connectEdges, connectedHandles, connectionProblem, flowToGraph, graphToFlow, pruneEdges } from './convert'
-import { addNode, duplicateNode, removeNodes, tidy, updateNodeConfig, withStart } from './graphOps'
+import { addNode, clearSelection, copySelection, duplicateNode, moveSelected, pasteNodes, removeNodes, selectAll, tidy, updateNodeConfig, withStart } from './graphOps'
 import { isValidId, nextEdgeId, nextId, nextNodeId, nextOptionId } from './ids'
 import { layoutPositions, NODE_WIDTH } from './layout'
 import { defaultConfig, handleLabel, handles, nodeTypes, paletteTypes, requiredHandles, visibleHandles } from './nodeTypes'
@@ -120,12 +120,13 @@ describe('convert', () => {
 describe('graph operations', () => {
   const base = graphToFlow({ nodes: [node('start', 'start')], edges: [] })
 
-  it('adds a step below the selected one and connects its free output', () => {
+  it('adds a step to the right of the selected one and connects its free output', () => {
     const added = addNode(base, 'send_message', { after: 'start' })
     expect(added.id).toBe('send_message_1')
     const created = added.nodes.find((item) => item.id === added.id)
     expect(created?.selected).toBe(true)
-    expect(created?.position.y).toBeGreaterThan(0)
+    expect(created?.position.x).toBeGreaterThanOrEqual(NODE_WIDTH)
+    expect(created?.position.y).toBe(0)
     expect(added.edges).toEqual([{ id: 'e1', source: 'start', sourceHandle: 'next', target: 'send_message_1' }])
   })
 
@@ -161,20 +162,61 @@ describe('graph operations', () => {
     expect(withStart(base).nodes).toHaveLength(1)
   })
 
-  it('tidies top to bottom with start anchored', () => {
+  it('stacks a new step below one already to the right, instead of on top of it', () => {
+    const first = addNode(base, 'send_message', { after: 'start' })
+    const second = addNode({ nodes: first.nodes, edges: first.edges }, 'end', { after: 'start' })
+    const [a, b] = [first.id, second.id].map((id) => second.nodes.find((item) => item.id === id)!)
+    expect(b.position.x).toBe(a.position.x)
+    expect(b.position.y).toBeGreaterThan(a.position.y + 90)
+  })
+
+  it('copies and pastes steps with new ids and their inner connections', () => {
+    const graph = graphToFlow({
+      nodes: [node('start', 'start'), node('a', 'send_message', { text: 'Hi' }, { x: 300, y: 0 }), node('b', 'end', {}, { x: 600, y: 0 })],
+      edges: [edge('e1', 'start', 'next', 'a'), edge('e2', 'a', 'next', 'b')],
+    })
+    const picked = { nodes: graph.nodes.map((item) => ({ ...item, selected: true })), edges: graph.edges }
+    const clip = copySelection(picked)!
+    // Start is never copied, nor the edge into it from outside the copy.
+    expect(clip.nodes.map((item) => item.id)).toEqual(['a', 'b'])
+    expect(clip.edges.map((item) => item.id)).toEqual(['e2'])
+
+    const pasted = pasteNodes(graph, clip, { at: { x: 1000, y: 500 } })
+    expect(pasted.ids).toEqual(['send_message_1', 'end_1'])
+    const copyA = pasted.nodes.find((item) => item.id === 'send_message_1')!
+    expect(copyA.position).toEqual({ x: 1000, y: 500 })
+    expect(copyA.data.config).toEqual({ text: 'Hi' })
+    expect(copyA.data.config).not.toBe(clip.nodes[0].data.config)
+    expect(pasted.nodes.filter((item) => item.selected).map((item) => item.id)).toEqual(['send_message_1', 'end_1'])
+    expect(pasted.edges.at(-1)).toMatchObject({ source: 'send_message_1', sourceHandle: 'next', target: 'end_1' })
+    expect(pasteNodes(graph, clip).nodes.find((item) => item.id === 'end_1')?.position).toEqual({ x: 640, y: 40 })
+    expect(copySelection(graph)).toBeNull()
+  })
+
+  it('moves, selects and clears the selection', () => {
+    const graph = graphToFlow({ nodes: [node('start', 'start'), node('a', 'end', {}, { x: 300, y: 10 })], edges: [] })
+    expect(moveSelected(graph, 16, 0)).toEqual(graph)
+    const all = selectAll(graph)
+    expect(all.nodes.every((item) => item.selected)).toBe(true)
+    const moved = moveSelected(all, 16, -32)
+    expect(moved.nodes.map((item) => item.position)).toEqual([{ x: 16, y: -32 }, { x: 316, y: -22 }])
+    expect(clearSelection(moved).nodes.some((item) => item.selected)).toBe(false)
+  })
+
+  it('tidies left to right with start anchored', () => {
     const graph = graphToFlow({
       nodes: [node('start', 'start', defaultConfig('start'), { x: 100, y: 50 }), node('a', 'send_message', {}, { x: 900, y: -400 })],
       edges: [edge('e1', 'start', 'next', 'a')],
     })
     const tidied = tidy(graph)
     expect(tidied.nodes[0].position).toEqual({ x: 100, y: 50 })
-    expect(tidied.nodes[1].position.y).toBeGreaterThan(50)
-    expect(tidied.nodes[1].position.x).toBeCloseTo(100)
+    expect(tidied.nodes[1].position.x).toBeGreaterThan(100 + NODE_WIDTH)
+    expect(tidied.nodes[1].position.y).toBeCloseTo(50)
   })
 })
 
 describe('layout', () => {
-  it('puts each step below the one before it', () => {
+  it('puts each step to the right of the one before it', () => {
     const positions = layoutPositions(
       [{ id: 'a' }, { id: 'b' }, { id: 'c' }],
       [
@@ -184,9 +226,9 @@ describe('layout', () => {
         { source: 'c', target: 'c', sourceHandle: 'loop' },
       ],
     )
-    expect(positions.b.y).toBeGreaterThan(positions.a.y)
-    expect(positions.c.y).toBeGreaterThan(positions.a.y)
-    expect(Math.abs(positions.b.x - positions.c.x)).toBeGreaterThanOrEqual(NODE_WIDTH)
+    expect(positions.b.x).toBeGreaterThan(positions.a.x + NODE_WIDTH)
+    expect(positions.c.x).toBeGreaterThan(positions.a.x + NODE_WIDTH)
+    expect(Math.abs(positions.b.y - positions.c.y)).toBeGreaterThanOrEqual(96)
   })
 })
 
@@ -244,7 +286,7 @@ describe('variables', () => {
 describe('summaries', () => {
   it('previews each step briefly', () => {
     expect(nodeSummary('start', { trigger: 'keyword', keywords: ['menu', 'hi'] })).toBe('Keyword: menu, hi')
-    expect(nodeSummary('send_message', { text: '', media_url: 'https://x.test/a.pdf', media_type: 'document' })).toBe('Document')
+    expect(nodeSummary('send_message', { text: '', media_id: 'f1', media_type: 'document', media_name: 'menu.pdf' })).toBe('menu.pdf')
     expect(nodeSummary('ask_question', { text: 'City?', save_to: { kind: 'variable', key: 'city' } })).toBe('City? · Saves to {{city}}')
     expect(nodeSummary('add_tags', { tag_ids: ['a', 'b'] })).toBe('2 tags')
     expect(nodeSummary('send_message', {})).toBe('')

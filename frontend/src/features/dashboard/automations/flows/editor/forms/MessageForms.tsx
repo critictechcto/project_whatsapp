@@ -4,7 +4,6 @@ import {
   Field,
   Input,
   InteractiveMessagePreview,
-  Select,
   Textarea,
   TemplatePicker,
   templateVariables,
@@ -15,7 +14,8 @@ import { VariableSourceFields } from '../../../../campaigns/components/VariableS
 import { defaultBodySource } from '../../../../campaigns/variables'
 import { useTemplate } from '../../../../campaigns/wizard/queries'
 import { nextOptionId } from '../ids'
-import { DEFAULT_NO_LABEL, DEFAULT_YES_LABEL } from '../nodeTypes'
+import { DEFAULT_NO_LABEL, DEFAULT_YES_LABEL, MAX_CAPTION } from '../nodeTypes'
+import { MediaField } from './MediaField'
 import { MinutesField, Note, OptionsEditor, PlaceholderField, Section, type OptionItem } from './fields'
 import { errorAt, useFieldError } from './useFieldError'
 
@@ -32,43 +32,28 @@ function Preview({ children }: { children: ReactNode }) {
 const str = (value: unknown) => (typeof value === 'string' ? value : '')
 
 export function SendMessageForm({ variables, readOnly }: FormProps) {
-  const { register, control } = useFormContext<FieldValues>()
-  const [text, mediaUrl, mediaType] = useWatch({ control, name: ['text', 'media_url', 'media_type'] }) as [unknown, unknown, unknown]
-  const urlError = useFieldError('media_url')
-  const typeError = useFieldError('media_type')
-  const filenameError = useFieldError('filename')
-  const hasMedia = Boolean(str(mediaUrl).trim())
+  const { control } = useFormContext<FieldValues>()
+  const [text, mediaId, mediaType] = useWatch({ control, name: ['text', 'media_id', 'media_type'] }) as [unknown, unknown, unknown]
+  const hasMedia = Boolean(str(mediaId))
+  const format = mediaType === 'video' ? 'VIDEO' : mediaType === 'document' ? 'DOCUMENT' : 'IMAGE'
   return (
     <>
       <Section title="Message">
-        <PlaceholderField name="text" label="Text" variables={variables} maxLength={4096} rows={5} readOnly={readOnly} hint="WhatsApp formatting works: *bold*, _italic_." />
+        <PlaceholderField
+          name="text"
+          label={hasMedia ? 'Caption' : 'Text'}
+          variables={variables}
+          maxLength={hasMedia ? MAX_CAPTION : 4096}
+          rows={5}
+          readOnly={readOnly}
+          hint={hasMedia ? 'Optional. Shown under the file.' : 'WhatsApp formatting works: *bold*, _italic_.'}
+        />
       </Section>
-      <Section title="Image or document">
-        <Field label="Link" hint="Optional. A public https:// link to the file." error={urlError}>
-          <Input type="url" inputMode="url" placeholder="https://" autoComplete="off" {...register('media_url')} />
-        </Field>
-        {hasMedia && (
-          <Field label="File type" error={typeError} required>
-            <Select
-              placeholder="Choose"
-              options={[
-                { value: 'image', label: 'Image' },
-                { value: 'document', label: 'Document (PDF)' },
-              ]}
-              {...register('media_type', { setValueAs: (value: unknown) => (value ? value : null) })}
-            />
-          </Field>
-        )}
-        {hasMedia && mediaType === 'document' && (
-          <Field label="File name" hint="Shown to the customer, e.g. price-list.pdf." error={filenameError}>
-            <Input maxLength={240} autoComplete="off" {...register('filename')} />
-          </Field>
-        )}
+      <Section title="Image, video or document">
+        <MediaField readOnly={readOnly} />
       </Section>
       <Preview>
-        <WhatsAppMessagePreview
-          message={{ body: str(text) || (hasMedia ? '' : 'Your message appears here.'), header: hasMedia ? { format: mediaType === 'document' ? 'DOCUMENT' : 'IMAGE' } : undefined }}
-        />
+        <WhatsAppMessagePreview message={{ body: str(text) || (hasMedia ? '' : 'Your message appears here.'), header: hasMedia ? { format } : undefined }} />
       </Preview>
     </>
   )

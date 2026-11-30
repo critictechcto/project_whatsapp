@@ -40,7 +40,7 @@ from apps.contacts import services as contact_services
 from apps.contacts.models import ConsentEvent, Tag
 from apps.inbox import interactive, sending
 from apps.inbox import services as inbox_services
-from apps.inbox.models import Message
+from apps.inbox.models import MediaAsset, Message
 from apps.message_templates.models import MessageTemplate
 from apps.tenants.models import Membership
 from common.commerce import build_reply_id, parse_reply_id
@@ -467,19 +467,21 @@ def enter_start(turn: Turn, node: Mapping[str, Any]) -> Outcome:
 
 def enter_send_message(turn: Turn, node: Mapping[str, Any]) -> Outcome:
     config = config_of(node)
+    node_id = str(node.get("id"))
+    if config.get("media_id"):
+        # The uploaded file goes out as a real image, video or document; the text is its caption.
+        asset = MediaAsset.objects.filter(
+            workspace=turn.workspace, pk=_uuid(config["media_id"])
+        ).first()
+        if asset is None:
+            raise NodeFailed("media_missing", "The file of this step is missing. Upload it again.")
+        caption = render(turn, config.get("text"), sending.MAX_CAPTION_LENGTH).strip()
+        sent = send(turn, node_id, sending.MediaContent(asset, caption=caption))
+        return Follow("next", "File sent.", _sent(sent))
     text = render(turn, config.get("text"), sending.MAX_TEXT_LENGTH).strip()
-    media_url = str(config.get("media_url") or "").strip()
-    # The sending path only sends stored media, so a media link goes out as a link with a
-    # preview (WhatsApp shows the image or document from the link).
-    if media_url:
-        text = f"{text}\n\n{media_url}" if text else media_url
     if not text:
         raise NodeFailed("empty_message", "The message is empty after filling in placeholders.")
-    sent = send(
-        turn,
-        str(node.get("id")),
-        sending.TextContent(text[: sending.MAX_TEXT_LENGTH], preview_url=bool(media_url)),
-    )
+    sent = send(turn, node_id, sending.TextContent(text))
     return Follow("next", "Message sent.", _sent(sent))
 
 

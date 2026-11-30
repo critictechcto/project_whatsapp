@@ -4,7 +4,7 @@ import { nodeTypeInfo, paletteGroups, paletteTypes } from './nodeTypes'
 import { PALETTE_MIME } from './paletteDrag'
 
 type PaletteProps = {
-  /** Adds the step below the selected one (or at the end). */
+  /** Adds the step after the selected one (or at the end). */
   onAdd: (type: FlowNodeType) => void
   hasSelection: boolean
 }
@@ -20,7 +20,7 @@ export function Palette({ onAdd, hasSelection }: PaletteProps) {
       <div className="border-b border-line px-4 py-3">
         <h2 className="font-display text-base font-semibold text-ink">Steps</h2>
         <p className="mt-0.5 text-[12px] leading-snug text-muted">
-          Drag onto the canvas, or click to add {hasSelection ? 'below the selected step' : 'at the end'}.
+          Drag onto the canvas, or click to add {hasSelection ? 'after the selected step' : 'at the end'}.
         </p>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">

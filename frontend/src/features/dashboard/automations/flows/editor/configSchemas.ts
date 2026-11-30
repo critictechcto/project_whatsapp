@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { variableSourceSchema } from '../../../campaigns/wizardSchema'
 import type { FlowNodeType } from '../api'
 import { ID_PATTERN } from './ids'
-import { defaultConfig, type NodeConfig } from './nodeTypes'
+import { defaultConfig, MAX_CAPTION, MEDIA_KINDS, type NodeConfig } from './nodeTypes'
 import { VARIABLE_NAME_PATTERN } from './variables'
 
 export const MAX_KEYWORDS = 50
@@ -55,16 +55,14 @@ const start = z
 const sendMessage = z
   .object({
     text: optionalText(4096),
-    media_url: z.string().nullable(),
-    media_type: z.enum(['image', 'document']).nullable(),
-    filename: optionalText(240).optional(),
+    media_id: z.string().nullable(),
+    media_type: z.enum(MEDIA_KINDS).nullable(),
+    media_name: optionalText(255).optional(),
   })
   .superRefine((value, ctx) => {
-    const url = value.media_url?.trim() ?? ''
-    if (!url && !value.text.trim()) ctx.addIssue({ code: 'custom', path: ['text'], message: 'Enter the message, or add an image or document.' })
-    if (url) {
-      if (!/^https:\/\/\S+$/i.test(url)) ctx.addIssue({ code: 'custom', path: ['media_url'], message: 'Use a link that starts with https://.' })
-      if (!value.media_type) ctx.addIssue({ code: 'custom', path: ['media_type'], message: 'Choose image or document.' })
+    if (!value.media_id && !value.text.trim()) ctx.addIssue({ code: 'custom', path: ['text'], message: 'Enter the message, or attach a file.' })
+    if (value.media_id && value.text.trim().length > MAX_CAPTION) {
+      ctx.addIssue({ code: 'custom', path: ['text'], message: `With a file, the text is its caption: at most ${MAX_CAPTION} characters.` })
     }
   })
 
@@ -228,8 +226,9 @@ export function withDefaults(type: FlowNodeType, config: NodeConfig | null | und
   }
   if (type === 'set_contact_field') merged.key = str(merged.key)
   if (type === 'send_message') {
-    merged.media_url = str(merged.media_url)
-    merged.filename = str(merged.filename)
+    merged.media_id = nullableString(merged.media_id)
+    merged.media_type = nullableString(merged.media_type)
+    merged.media_name = str(merged.media_name)
   }
   if (type === 'send_store') merged.collection_id = str(merged.collection_id)
   if (type === 'handover') merged.user_id = str(merged.user_id)
@@ -244,13 +243,12 @@ export function normalizeConfig(type: FlowNodeType, values: NodeConfig): NodeCon
       return { trigger, keywords: trigger === 'keyword' && Array.isArray(values.keywords) ? values.keywords : [], keyword_match: str(values.keyword_match) || 'exact' }
     }
     case 'send_message': {
-      const mediaUrl = str(values.media_url).trim()
-      const mediaType = mediaUrl ? nullableString(values.media_type) : null
+      const mediaId = nullableString(values.media_id)
       return {
         text: str(values.text),
-        media_url: mediaUrl || null,
-        media_type: mediaType,
-        ...(mediaType === 'document' ? { filename: str(values.filename) } : {}),
+        media_id: mediaId,
+        media_type: mediaId ? nullableString(values.media_type) : null,
+        media_name: mediaId ? str(values.media_name) : '',
       }
     }
     case 'send_buttons':

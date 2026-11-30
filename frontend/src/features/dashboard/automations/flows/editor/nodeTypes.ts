@@ -75,6 +75,12 @@ export const paletteTypes = paletteGroups.flatMap((group) => nodeTypes.filter((t
 
 // Meta's limits and the rule defaults reused by the opt-in node.
 export const DEFAULT_YES_LABEL = 'Yes, send offers'
+/** Files a Send message step can attach; they go out as real WhatsApp media. */
+export const MEDIA_KINDS = ['image', 'video', 'document'] as const
+export type MediaKind = (typeof MEDIA_KINDS)[number]
+/** With a file, the text is its caption (limit set by Meta). */
+export const MAX_CAPTION = 1024
+
 export const DEFAULT_NO_LABEL = 'No thanks'
 export const DEFAULT_OPT_IN_TEXT = 'Would you like new arrivals and offers from us on WhatsApp? You can reply STOP anytime to stop them.'
 
@@ -83,7 +89,7 @@ export function defaultConfig(type: FlowNodeType): NodeConfig {
     case 'start':
       return { trigger: 'manual', keywords: [], keyword_match: 'exact' }
     case 'send_message':
-      return { text: '', media_url: null, media_type: null }
+      return { text: '', media_id: null, media_type: null, media_name: '' }
     case 'send_buttons':
       return { text: '', header: '', footer: '', buttons: [{ id: 'b1', title: '' }], no_reply_minutes: null }
     case 'send_list':

@@ -47,7 +47,7 @@ export function nodeSummary(type: FlowNodeType, config: NodeConfig | null | unde
     case 'send_message': {
       const text = str(c.text)
       if (text) return truncate(text)
-      if (str(c.media_url)) return c.media_type === 'document' ? 'Document' : 'Image'
+      if (str(c.media_id)) return str(c.media_name) || (c.media_type === 'video' ? 'Video' : c.media_type === 'document' ? 'Document' : 'Image')
       return ''
     }
     case 'send_buttons':

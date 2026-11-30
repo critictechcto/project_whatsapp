@@ -1,4 +1,4 @@
-import { ArrowLeft, CircleCheckBig, FlaskConical, History, LayoutGrid, Pause, Pencil, Play, Rocket } from 'lucide-react'
+import { ArrowLeft, CircleCheckBig, FlaskConical, History, Keyboard, LayoutGrid, Pause, Pencil, Play, Rocket } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { Button, Input, StatusBadge } from '../../../../../components/app'
@@ -15,6 +15,7 @@ export type TopBarActions = {
   onToggleActive: () => void
   onVersions: () => void
   onTest: () => void
+  onShortcuts: () => void
 }
 
 type TopBarProps = TopBarActions & {
@@ -129,7 +130,16 @@ export function TopBar({ flow, backTo, readOnly, saveStatus, busy, ...actions }:
         {!readOnly && <SaveIndicator status={saveStatus} onRetry={actions.onRetrySave} />}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        {!readOnly && <BarButton variant="ghost" icon={<LayoutGrid className="size-4" aria-hidden="true" />} label="Tidy up" onClick={actions.onTidy} />}
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<Keyboard className="size-4" aria-hidden="true" />}
+          aria-label="Keyboard shortcuts"
+          title="Keyboard shortcuts (?)"
+          onClick={actions.onShortcuts}
+          className="min-h-11 md:min-h-9"
+        />
+        {!readOnly && <BarButton variant="ghost" icon={<LayoutGrid className="size-4" aria-hidden="true" />} label="Tidy up" title="Tidy up (Shift+Alt+T)" onClick={actions.onTidy} />}
         <BarButton variant="ghost" icon={<History className="size-4" aria-hidden="true" />} label="Versions" onClick={actions.onVersions} />
         {!readOnly && (
           <>

@@ -14,6 +14,7 @@ from apps.automations.models import FlowSession, FlowStepLog
 from apps.billing import entitlements
 from apps.contacts.factories import TagFactory
 from apps.contacts.models import ConsentEvent, Contact
+from apps.inbox.factories import MediaAssetFactory
 from apps.inbox.models import Message
 from apps.tenants.factories import MembershipFactory
 from common.roles import Role
@@ -59,15 +60,33 @@ def test_send_message_fills_placeholders(workspace, conversation):
     assert session.status == Status.COMPLETED
 
 
-def test_send_message_with_a_media_link(workspace, conversation):
-    run(
-        workspace,
-        conversation,
-        chain(node("m", "send_message", text="Our menu", media_url="https://example.com/m.pdf")),
+def test_send_message_with_a_file_sends_it_as_media(workspace, conversation):
+    asset = MediaAssetFactory(
+        workspace=workspace, mime_type="application/pdf", file_name="menu.pdf"
+    )
+    graph = chain(
+        node("m", "send_message", text="Menu for {{contact.name}}", media_id=str(asset.pk))
     )
 
+    session = run(workspace, conversation, graph)
+
     sent = flow_messages(conversation).get()
-    assert sent.text == "Our menu\n\nhttps://example.com/m.pdf"
+    assert sent.type == Message.Type.DOCUMENT
+    assert sent.media_asset_id == asset.pk
+    assert sent.text == "Menu for Priya Sharma"
+    assert sent.payload["document"] == {"caption": "Menu for Priya Sharma", "filename": "menu.pdf"}
+    assert session.status == Status.COMPLETED
+
+
+def test_a_missing_file_fails_the_session(workspace, conversation):
+    asset = MediaAssetFactory(workspace=workspace, mime_type="image/jpeg")
+    flow = publish(workspace, chain(node("m", "send_message", text="", media_id=str(asset.pk))))
+    asset.delete()
+
+    session = engine.start_session(flow=flow, conversation=conversation, source="test")
+
+    assert session.status == Status.FAILED
+    assert not flow_messages(conversation).exists()
 
 
 def test_empty_message_fails_the_session(workspace, conversation):

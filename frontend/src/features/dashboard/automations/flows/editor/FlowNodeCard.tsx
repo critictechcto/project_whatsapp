@@ -39,7 +39,7 @@ function FlowNodeCardImpl({ id, data, selected }: NodeProps<EditorNode>) {
         selected && hasError && 'ring-4',
       )}
     >
-      {!isStart && <Handle type="target" position={Position.Top} isConnectable={!readOnly} className="flow-handle flow-handle-target" />}
+      {!isStart && <Handle type="target" position={Position.Left} isConnectable={!readOnly} className="flow-handle flow-handle-target" />}
       <div className="flex items-center gap-2 border-b border-line-2 px-3 py-2">
         <span className={cn('grid size-6 shrink-0 place-items-center rounded-md', isStart ? 'bg-ink text-paper' : 'bg-accent-soft text-accent-2')}>
           <Icon className="size-3.5" aria-hidden="true" />
@@ -77,7 +77,7 @@ function FlowNodeCardImpl({ id, data, selected }: NodeProps<EditorNode>) {
         <Handle
           id="next"
           type="source"
-          position={Position.Bottom}
+          position={Position.Right}
           isConnectable={!readOnly}
           className={cn('flow-handle', unconnected.has('next') && 'flow-handle-missing')}
           aria-label="Next output"
