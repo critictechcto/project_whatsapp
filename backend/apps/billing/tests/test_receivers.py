@@ -1,4 +1,4 @@
-"""WorkspaceCreated starts the Growth trial; get_subscription stays the lazy fallback."""
+"""WorkspaceCreated starts the Complete trial; get_subscription stays the lazy fallback."""
 
 import uuid
 from datetime import timedelta
@@ -7,19 +7,18 @@ import pytest
 from django.utils import timezone
 
 from apps.billing.models import Subscription
-from apps.billing.plans import TRIAL_PLAN_SLUG
 from apps.tenants import services as tenant_services
 from common import events
 
 pytestmark = pytest.mark.django_db
 
 
-def test_new_workspace_starts_a_14_day_growth_trial(user, django_capture_on_commit_callbacks):
+def test_new_workspace_starts_a_14_day_complete_trial(user, django_capture_on_commit_callbacks):
     with django_capture_on_commit_callbacks(execute=True):
         workspace = tenant_services.create_workspace(user=user, name="Sharma Retail")
 
     subscription = Subscription.objects.get(workspace=workspace)
-    assert (subscription.status, subscription.plan_id) == ("trialing", TRIAL_PLAN_SLUG)
+    assert (subscription.status, subscription.plan_id) == ("trialing", "complete")
     remaining = subscription.trial_ends_at - timezone.now()
     assert timedelta(days=13, hours=23) < remaining <= timedelta(days=14)
 

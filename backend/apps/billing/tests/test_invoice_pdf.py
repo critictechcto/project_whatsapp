@@ -16,7 +16,7 @@ def make_invoice(**fields) -> Invoice:
         issued_at=ISSUED,
         period_start=ISSUED,
         period_end=datetime(2026, 11, 20, 9, 30, tzinfo=UTC),
-        description="UpChatz Growth plan (monthly)",
+        description="UpChatz Complete plan (monthly)",
         sac_code="998314",
         gst_rate_percent=0,
         subtotal_paise=249900,

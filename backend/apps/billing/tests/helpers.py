@@ -36,6 +36,57 @@ KARNATAKA_PROFILE = {
 }
 
 
+# The retired plans as migrations 0002-0004 and 0008 left them (inactive, sorted after the
+# current plans). Transactional tests flush the table, so tests create the rows they need.
+LEGACY_PLANS = {
+    "starter": {
+        "name": "Starter",
+        "limits": {"whatsapp_numbers": 1, "members": 2, "contacts": 5000},
+        "features": ["commerce"],
+        "sort_order": 100,
+    },
+    "growth": {
+        "name": "Growth",
+        "limits": {"whatsapp_numbers": 2, "members": 5, "contacts": 25000},
+        "features": [
+            "scheduled_campaigns",
+            "keyword_automations",
+            "api_access",
+            "commerce",
+            "analytics",
+        ],
+        "sort_order": 101,
+    },
+    "pro": {
+        "name": "Pro",
+        "limits": {"whatsapp_numbers": 5, "members": 15, "contacts": 100000},
+        "features": [
+            "scheduled_campaigns",
+            "keyword_automations",
+            "api_access",
+            "commerce",
+            "analytics",
+        ],
+        "sort_order": 102,
+    },
+}
+
+
+def legacy_plan(slug: str = "growth") -> Plan:
+    """The retired plan ``slug`` (inactive), created when a flush removed it."""
+    spec = LEGACY_PLANS[slug]
+    plan, _ = Plan.objects.get_or_create(
+        slug=slug,
+        defaults={
+            **spec,
+            "limits": dict(spec["limits"]),
+            "features": list(spec["features"]),
+            "is_active": False,
+        },
+    )
+    return plan
+
+
 def seed_razorpay_plans() -> None:
     """Save the ``RazorpayPlan`` copies of the test plan ids (``plan_test_<slug>_<interval>``) as
     if they had been fetched, so tests not about pricing make no ``fetch_plan`` call."""
@@ -115,7 +166,7 @@ def subscription_event(
     event: str,
     subscription_id: str,
     *,
-    plan_id: str = "plan_test_pro_monthly",
+    plan_id: str = "plan_test_sell_monthly",
     status: str = "active",
     current_start: int | None = None,
     current_end: int | None = None,
@@ -209,7 +260,7 @@ def post_cashfree_webhook(
 
 
 def make_cashfree_active(
-    workspace, *, plan: str = "growth", interval: str = "monthly", days_left: float = 25
+    workspace, *, plan: str = "complete", interval: str = "monthly", days_left: float = 25
 ):
     """An active prepaid Cashfree plan with ``days_left`` days of its period remaining."""
     subscription = services.get_subscription(workspace)
@@ -227,7 +278,7 @@ def make_cashfree_active(
 
 
 def make_razorpay_prepaid_active(
-    workspace, *, plan: str = "growth", interval: str = "monthly", days_left: float = 25
+    workspace, *, plan: str = "complete", interval: str = "monthly", days_left: float = 25
 ):
     """An active prepaid (one-time) Razorpay plan with ``days_left`` days of its period left."""
     subscription = make_cashfree_active(
@@ -239,7 +290,7 @@ def make_razorpay_prepaid_active(
 
 
 def make_active(workspace, razorpay_id: str = "sub_active1"):
-    """A paid, active Growth subscription 5 days into a 30-day period."""
+    """A paid, active Complete subscription 5 days into a 30-day period."""
     subscription = services.get_subscription(workspace)
     now = timezone.now()
     subscription.status = "active"

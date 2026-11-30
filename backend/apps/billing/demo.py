@@ -1,5 +1,5 @@
-"""Demo billing data for ``manage.py seed_demo``: a Growth trial, a billing profile and two paid
-invoices. Idempotent."""
+"""Demo billing data for ``manage.py seed_demo``: a Complete trial, a billing profile and two
+paid invoices. Idempotent."""
 
 from datetime import timedelta
 
@@ -13,7 +13,7 @@ from .models import Invoice
 DEMO_GSTIN = "27AAPFU0939F1ZV"
 # Demo invoices only: what they show as paid when the plan's Razorpay price can't be read (no
 # Razorpay keys or plan ids in dev). Real prices always come from Razorpay.
-DEMO_FALLBACK_PRICE_PAISE = 2_499_00
+DEMO_FALLBACK_PRICE_PAISE = 1_999_00
 
 
 def _demo_amount_paid(subscription, state_code: str) -> int:

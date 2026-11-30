@@ -3,6 +3,8 @@
 import hashlib
 import json
 import logging
+from datetime import date
+from decimal import Decimal
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse, JsonResponse
@@ -75,6 +77,21 @@ def active_plans() -> list[Plan]:
     return prices.prefetch(Plan.objects.filter(is_active=True).order_by("sort_order", "slug"))
 
 
+def meta_rates() -> dict:
+    """Meta's message rates from settings (``WHATSAPP_RATE_CARD_INR`` keys lower-cased), the
+    free service messages per number and the date the rates were checked."""
+    rates = {
+        str(category).lower(): Decimal(str(amount))
+        for category, amount in settings.WHATSAPP_RATE_CARD_INR.items()
+    }
+    as_of = settings.WHATSAPP_RATES_AS_OF
+    return {
+        **rates,
+        "free_service_per_number": int(settings.WHATSAPP_FREE_SERVICE_PER_NUMBER),
+        "as_of": as_of if isinstance(as_of, date) else date.fromisoformat(str(as_of)),
+    }
+
+
 class PublicPlansView(APIView):
     """Plans and prices for the marketing site: no authentication, no workspace."""
 
@@ -89,14 +106,19 @@ class PublicPlansView(APIView):
         auth=[],
         description=(
             "Active plans with prices before GST (null when an interval can't be bought right "
-            "now) and the GST rate added at checkout. Public: no authentication or workspace "
+            "now), the GST rate added at checkout and Meta's current message rates (billed by "
+            "Meta to the business's own WhatsApp account). Public: no authentication or workspace "
             "header; throttled per IP. Sent with an ETag and no-cache, so browsers revalidate "
             "on every load."
         ),
     )
     def get(self, request):
         data = PublicPlansSerializer(
-            {"gst_rate_percent": services.gst_rate_percent(), "plans": active_plans()}
+            {
+                "gst_rate_percent": services.gst_rate_percent(),
+                "plans": active_plans(),
+                "meta_rates": meta_rates(),
+            }
         ).data
         body = json.dumps(data, sort_keys=True, separators=(",", ":"), default=str)
         etag = f'"{hashlib.sha256(body.encode()).hexdigest()[:32]}"'
