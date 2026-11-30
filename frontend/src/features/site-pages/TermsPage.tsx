@@ -100,8 +100,13 @@ export function TermsPage() {
           {site.gstRate > 0
             ? `GST is added at ${site.gstRate}% or the rate that applies at the time.`
             : "We don't charge GST while we aren't GST-registered; if that changes, GST will be added at the rate that applies and shown at checkout before you pay."}{' '}
-          Annual plans are paid for a year in advance at the annual price shown. Plans are paid
-          in advance for a month or a year at a time and don't renew automatically; we email you before your plan ends. Plan limits (such as numbers,
+          Plans are paid in advance, monthly or annually, at the price shown at checkout, and you choose how to pay.
+          With <strong className="font-semibold">auto-pay</strong>, Razorpay charges the payment method you
+          authorise at the start of each billing period until you cancel; your bank may ask you to approve some
+          renewals. You can cancel in the dashboard at any time, and your plan then stays active until the end of
+          the period you have paid for. With <strong className="font-semibold">pay once</strong>, you pay for one
+          month or one year; it does not renew automatically, and we email you before it ends so you can renew.
+          Plan limits (such as numbers,
           team members and contacts) are shown on the pricing page and in the dashboard. We may change prices or plans
           with notice before your next billing period.
         </p>

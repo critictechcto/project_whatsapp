@@ -93,8 +93,9 @@ export function PrivacyPage() {
             bank details.
           </li>
           <li>
-            Our own plan fees are paid through Cashfree (earlier subscriptions through Razorpay). We receive billing
-            details and payment status from them, not full card or bank details.
+            Our own plan fees are paid through Razorpay, either as an auto-pay subscription or as a one-time
+            payment. We receive billing details and payment status from Razorpay (or from Cashfree, for any plan
+            payment made through it), not full card or bank details.
           </li>
         </BulletList>
       </ProseSection>
@@ -126,9 +127,10 @@ export function PrivacyPage() {
             the WhatsApp Business Platform. Meta’s own terms and privacy policy apply to data on WhatsApp.
           </li>
           <li>
-            <strong className="font-semibold">Cashfree</strong> — plan billing, and payment links when a business
-            connects its own Cashfree account. <strong className="font-semibold">Razorpay</strong> — earlier plan
-            subscriptions, and payment links when a business connects its own Razorpay account.
+            <strong className="font-semibold">Razorpay</strong> — plan billing (auto-pay subscriptions and one-time
+            payments), and payment links when a business connects its own Razorpay account.{' '}
+            <strong className="font-semibold">Cashfree</strong> — payment links when a business connects its own
+            Cashfree account, and any plan payment made through Cashfree.
           </li>
           <li>
             <strong className="font-semibold">Resend</strong> — to deliver service emails such as sign-up
