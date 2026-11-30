@@ -11,5 +11,6 @@ urlpatterns = [
     path("campaigns/", views.CampaignsView.as_view(), name="campaigns"),
     path("team/", views.TeamView.as_view(), name="team"),
     path("commerce/", views.CommerceView.as_view(), name="commerce"),
+    path("meta-spend/", views.MetaSpendView.as_view(), name="meta-spend"),
     path("export/", views.ExportView.as_view(), name="export"),
 ]

@@ -3,6 +3,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from django.conf import settings
 from django.utils import timezone
 
 from apps.billing import entitlements
@@ -17,9 +18,14 @@ from apps.whatsapp.models import WhatsAppBusinessAccount
 from common.roles import Role
 from common.testing import assert_tenant_isolated
 
-from .conftest import BASE, MAPPING, tag_audience
+from .conftest import BASE, MAPPING, only_campaigns, set_plan, tag_audience
 
 pytestmark = pytest.mark.django_db
+
+
+def marketing_cost(eligible: int) -> Decimal:
+    """The estimate for ``eligible`` MARKETING recipients at the configured rate card."""
+    return Decimal(settings.WHATSAPP_RATE_CARD_INR["MARKETING"]) * eligible
 
 
 def url(campaign=None, suffix=""):
@@ -226,7 +232,7 @@ def test_patch_scheduled_rematerialises_recipients(auth_client, launched, make_c
     assert response.status_code == 200, response.content
     assert response.json()["stats"]["total"] == 3
     assert CampaignRecipient.objects.filter(campaign=campaign, status="pending").count() == 3
-    assert Decimal(response.json()["estimated_cost"]["amount"]) == Decimal("2.3538")
+    assert Decimal(response.json()["estimated_cost"]["amount"]) == marketing_cost(3)
 
     past = (timezone.now() - timedelta(minutes=1)).isoformat()
     response = client.patch(url(campaign), {"scheduled_at": past}, format="json")
@@ -342,7 +348,7 @@ def test_launch_now(auth_client, user, number, template, tag, make_contact, comm
     assert data["stats"]["total"] == 3
     assert data["stats"]["skipped"] == 1
     assert data["estimated_cost"]["currency"] == "INR"
-    assert Decimal(data["estimated_cost"]["amount"]) == Decimal("1.5692")
+    assert Decimal(data["estimated_cost"]["amount"]) == marketing_cost(2)
     assert "Meta" in data["estimated_cost"]["note"]
 
     campaign.refresh_from_db()
@@ -465,7 +471,7 @@ def test_scheduling_needs_the_plan_feature(
     auth_client, number, template, tag, make_contact, monkeypatch
 ):
     make_contact()
-    monkeypatch.setattr(entitlements, "has_feature", lambda workspace, feature: False)
+    monkeypatch.setattr(entitlements, "has_feature", only_campaigns)
     later = (timezone.now() + timedelta(hours=3)).isoformat()
     client = auth_client()
     campaign = draft(number, template, tag)
@@ -475,6 +481,7 @@ def test_scheduling_needs_the_plan_feature(
     )
     assert response.status_code == 409
     assert error(response)["code"] == "feature_not_available"
+    assert error(response)["details"] == {"feature": entitlements.SCHEDULED_CAMPAIGNS}
     campaign.refresh_from_db()
     assert campaign.status == Campaign.Status.DRAFT
     assert not CampaignRecipient.objects.exists()
@@ -484,6 +491,62 @@ def test_scheduling_needs_the_plan_feature(
     )
     assert response.status_code == 200
     assert response.json()["status"] == "running"
+
+
+def assert_needs_campaigns(response) -> None:
+    assert response.status_code == 409, response.content
+    assert error(response)["code"] == "feature_not_available"
+    assert error(response)["details"] == {"feature": entitlements.CAMPAIGNS}
+
+
+def test_sell_plan_cannot_create_launch_or_resume(
+    auth_client, workspace, number, template, tag, make_contact, launched
+):
+    make_contact()
+    paused, _ = launched(1)  # launched during the trial, before the downgrade
+    client = auth_client()
+    assert client.post(url(paused, "pause/")).status_code == 200
+    campaign = draft(number, template, tag)
+    set_plan(workspace, "sell")
+
+    assert_needs_campaigns(client.post(url(), body(template, tag), format="json"))
+    assert_needs_campaigns(client.post(url(), {}, format="json"))  # before body validation
+    assert Campaign.objects.count() == 2
+
+    assert_needs_campaigns(
+        client.post(url(campaign, "launch/"), {"consent_attested": True}, format="json")
+    )
+    campaign.refresh_from_db()
+    assert campaign.status == Campaign.Status.DRAFT
+    assert not CampaignRecipient.objects.filter(campaign=campaign).exists()
+
+    assert_needs_campaigns(client.post(url(paused, "resume/")))
+    paused.refresh_from_db()
+    assert paused.status == Campaign.Status.PAUSED
+
+    # History stays readable, and sending can still be stopped.
+    assert client.get(url()).status_code == 200
+    assert client.get(url(paused)).status_code == 200
+    assert client.get(url(paused, "recipients/")).status_code == 200
+    assert client.post(url(paused, "cancel/")).json()["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("plan", ["engage", "complete"])
+def test_engage_and_complete_can_create_launch_and_resume(
+    auth_client, workspace, template, tag, make_contact, fake_graph, plan
+):
+    make_contact()
+    set_plan(workspace, plan)
+    client = auth_client()
+
+    response = client.post(url(), body(template, tag), format="json")
+    assert response.status_code == 201, response.content
+    campaign = Campaign.objects.get(pk=response.json()["id"])
+
+    response = client.post(url(campaign, "launch/"), {"consent_attested": True}, format="json")
+    assert response.status_code == 200, response.content
+    assert client.post(url(campaign, "pause/")).json()["status"] == "paused"
+    assert client.post(url(campaign, "resume/")).json()["status"] == "running"
 
 
 # --- Transitions ----------------------------------------------------------------------------------

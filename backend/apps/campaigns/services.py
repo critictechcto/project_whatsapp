@@ -84,11 +84,34 @@ class InvalidCampaignTransition(Conflict):
     default_detail = "The campaign can't make that change in its current status."
 
 
+CAMPAIGNS_NOT_AVAILABLE = (
+    "Campaigns aren't included in your plan. Upgrade to Engage or Complete to send campaigns."
+)
 SCHEDULING_NOT_AVAILABLE = "Scheduling campaigns isn't included in your plan. Upgrade to schedule."
 SCHEDULED_START_BLOCKED = (
     "This campaign didn't start at its scheduled time because scheduled campaigns aren't "
     "included in your current plan. Resume it to send now, or upgrade to keep scheduling."
 )
+CAMPAIGNS_START_BLOCKED = (
+    "This campaign didn't start at its scheduled time because campaigns aren't included in your "
+    "current plan. Upgrade to Engage or Complete to send it."
+)
+
+
+def feature_not_available(feature: str, message: str) -> FeatureNotAvailable:
+    """409 ``feature_not_available`` with ``details: {"feature": feature}``."""
+    exc = FeatureNotAvailable(message)
+    # The error envelope takes the message from default_detail and details from a dict detail.
+    exc.default_detail = message
+    exc.detail = {"feature": feature}
+    return exc
+
+
+def require_campaigns(workspace) -> None:
+    """Creating, launching and resuming campaigns need the plan's ``campaigns`` feature. Reading
+    stays allowed, so a downgraded workspace still sees its history."""
+    if not entitlements.has_feature(workspace, entitlements.CAMPAIGNS):
+        raise feature_not_available(entitlements.CAMPAIGNS, CAMPAIGNS_NOT_AVAILABLE)
 
 
 # --- Stats and realtime -------------------------------------------------------------------------
@@ -456,6 +479,7 @@ def _clean(workspace, data: Mapping[str, Any], *, changed: set[str]) -> dict[str
 
 
 def create_campaign(workspace, data: Mapping[str, Any], *, actor) -> Campaign:
+    require_campaigns(workspace)
     fields = _clean(workspace, data, changed=set(data))
     return Campaign.objects.create(
         workspace=workspace, status=CampaignStatus.DRAFT, created_by=actor, **fields
@@ -501,7 +525,7 @@ def _prepare_recipients(campaign: Campaign, template: MessageTemplate) -> None:
 
 def _require_scheduling(campaign: Campaign) -> None:
     if not entitlements.has_feature(campaign.workspace, entitlements.SCHEDULED_CAMPAIGNS):
-        raise FeatureNotAvailable(SCHEDULING_NOT_AVAILABLE)
+        raise feature_not_available(entitlements.SCHEDULED_CAMPAIGNS, SCHEDULING_NOT_AVAILABLE)
 
 
 _RECIPIENT_INPUTS = ("template_id", "phone_number_id", "audience", "variable_mapping")
@@ -559,6 +583,7 @@ def launch(campaign: Campaign, *, actor, scheduled_at=UNSET) -> Campaign:
     """
     with transaction.atomic():
         campaign = _lock(campaign.pk)
+        require_campaigns(campaign.workspace)
         if campaign.status != CampaignStatus.DRAFT:
             raise InvalidCampaignTransition("Only draft campaigns can be launched.")
         _require_audience(campaign)
@@ -626,6 +651,7 @@ def pause_active(campaign_ids, reason: str) -> int:
 def resume(campaign: Campaign) -> Campaign:
     with transaction.atomic():
         campaign = _lock(campaign.pk)
+        require_campaigns(campaign.workspace)
         if campaign.status != CampaignStatus.PAUSED:
             raise InvalidCampaignTransition("Only paused campaigns can be resumed.")
         template = campaign.template
@@ -674,7 +700,8 @@ def start_scheduled(campaign_id) -> bool:
     """Move a due scheduled campaign to running and kick off its first batch.
 
     The plan is checked again here, not only when scheduling: a campaign scheduled during the
-    trial, or before a downgrade, is paused with the reason instead of sending.
+    trial, or before a downgrade, is paused with the reason instead of sending (the plan lost
+    ``campaigns`` altogether, or only ``scheduled_campaigns``).
     """
     with transaction.atomic():
         campaign = (
@@ -687,6 +714,9 @@ def start_scheduled(campaign_id) -> bool:
             .first()
         )
         if campaign is None:
+            return False
+        if not entitlements.has_feature(campaign.workspace, entitlements.CAMPAIGNS):
+            set_paused(campaign, CAMPAIGNS_START_BLOCKED)
             return False
         if not entitlements.has_feature(campaign.workspace, entitlements.SCHEDULED_CAMPAIGNS):
             set_paused(campaign, SCHEDULED_START_BLOCKED)
