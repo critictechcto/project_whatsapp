@@ -46,6 +46,12 @@ export const site = {
     support: 'support@upchatz.com',
   },
   trialDays: 14,
+  /**
+   * Shows "Meta Tech Provider" in the hero's trust line. Set to false while that status isn't active;
+   * the line then says only "Official WhatsApp Business API". Never claim Meta approval, partnership
+   * or endorsement.
+   */
+  isMetaTechProvider: true as boolean,
   // GST on plan prices: 0 while UpChatz isn't GST-registered (the backend's BILLING_GST_ENABLED is
   // off). The dashboard follows the API's gst_rate_percent; this drives the landing and legal pages.
   gstRate: 0,
@@ -66,7 +72,7 @@ export const site = {
     { label: 'Sell on WhatsApp', id: 'sell' },
     { label: 'How it works', id: 'how-it-works' },
     { label: 'Pricing', id: 'pricing' },
-    { label: 'Developers', id: 'developers' },
+    { label: 'Cost estimate', id: 'cost' },
     { label: 'FAQ', id: 'faq' },
   ],
 } as const
@@ -107,9 +113,39 @@ export function sectionHref(id: string, pathname: string = currentPathname()) {
 }
 
 /**
+ * How Meta's message charges work with UpChatz: one source for the hero, pricing, cost estimate and
+ * FAQ. Keep it accurate and hedged: Meta sets and changes its rates and bills them to the business.
+ */
+export const metaFees = {
+  /** Hero highlight. */
+  highlight: '0% markup on Meta’s message fees',
+  /** Pricing section headline. */
+  headline: 'Simple plans. 0% markup on Meta’s fees.',
+  /** The promise, in one sentence. */
+  promise: `${site.name} adds 0% markup on Meta’s message charges and no extra per-message or wallet fees.`,
+  /** Who you pay, and what. */
+  howYouPay: `You pay Meta’s own rates, under its current pricing, directly to Meta, plus your ${site.name} plan.`,
+  /** Meta's service window rule for India (from 1 October 2026). */
+  serviceWindow:
+    'Under Meta’s current pricing, replies inside the 24-hour customer service window are free for the first 1,000 per number each month, then charged per message.',
+  /** Who bills Meta's charges, and what happens without a payment method. */
+  billedByMeta:
+    'Meta bills its charges to your own WhatsApp Business Account. Without a payment method there, Meta stops delivering messages, replies included.',
+  ratesChange: 'Meta sets these rates and may change them.',
+} as const
+
+/** The hero's trust line. Text only: no Meta or WhatsApp logos, and no claim that Meta endorses UpChatz. */
+export function trustBadgesFor(isMetaTechProvider: boolean): string[] {
+  return ['Official WhatsApp Business API', ...(isMetaTechProvider ? ['Meta Tech Provider'] : []), metaFees.highlight]
+}
+
+export const trustBadges = trustBadgesFor(site.isMetaTechProvider)
+
+/**
  * Marketing copy per plan. Prices are not here: Razorpay plans are the only source, read from the
  * API (`/api/v1/billing/public-plans/` on the landing page, `/api/v1/billing/plans/` in the dashboard)
- * and matched to this copy by `id`.
+ * and matched to this copy by `id`. Contents follow docs/contracts/billing-razorpay.md ("Plan
+ * catalogue"); list only features that are built.
  */
 export type Plan = {
   id: string
@@ -122,46 +158,46 @@ export type Plan = {
 
 export const plans: Plan[] = [
   {
-    id: 'starter',
-    name: 'Starter',
-    blurb: 'For small shops and clinics starting with WhatsApp.',
-    limits: ['1 WhatsApp number', '2 team members', '5,000 contacts'],
+    id: 'sell',
+    name: 'Sell',
+    blurb: 'A WhatsApp store for shops, home businesses and service providers.',
+    limits: ['1 WhatsApp number', '3 team members', 'Unlimited contacts'],
     features: [
-      'Bulk campaigns',
-      'Template manager',
-      'Shared team inbox',
-      'Basic auto-replies',
-      'Opt-in & opt-out tracking',
-      'Email support',
+      'Catalog and shop bot with a cart in chat',
+      'Cash on delivery, and payment links from your own Razorpay or Cashfree',
+      'Orders, and bookings with advance payment',
+      'Offer codes and order alerts on your WhatsApp',
+      'Shared team inbox and templates',
+      'Welcome and away messages, opt-in and opt-out',
+      'Analytics reports',
     ],
   },
   {
-    id: 'growth',
-    name: 'Growth',
-    blurb: 'For growing brands sending every day.',
-    limits: ['2 WhatsApp numbers', '5 team members', '25,000 contacts'],
+    id: 'engage',
+    name: 'Engage',
+    blurb: 'Campaigns and automations for marketing and lead follow-up.',
+    limits: ['1 WhatsApp number', '3 team members', 'Unlimited contacts'],
     features: [
-      'Everything in Starter',
-      'Scheduled & recurring campaigns',
-      'Keyword automations',
-      'Delivery, read & reply analytics',
-      'REST API & webhooks',
-      'Chat & email support',
+      'Campaigns, sent now or scheduled',
+      'Keyword automations and opt-in requests',
+      'Shared team inbox and templates',
+      'CSV contact import with tags',
+      'Welcome and away messages, opt-in and opt-out',
+      'Analytics reports',
+    ],
+  },
+  {
+    id: 'complete',
+    name: 'Complete',
+    blurb: 'Sell and Engage together, for businesses that sell and market on WhatsApp.',
+    limits: ['2 WhatsApp numbers', '5 team members', 'Unlimited contacts'],
+    features: [
+      'Everything in Sell',
+      'Everything in Engage',
+      'Shared team inbox and templates',
+      'Welcome and away messages, opt-in and opt-out',
+      'Analytics reports',
     ],
     recommended: true,
-  },
-  {
-    id: 'pro',
-    name: 'Pro',
-    blurb: 'For teams running WhatsApp as a core channel.',
-    limits: ['5 WhatsApp numbers', '15 team members', '1,00,000 contacts'],
-    features: [
-      'Everything in Growth',
-      'Advanced automation flows',
-      'Custom roles & per-number access',
-      'Audit log',
-      'Onboarding call & verification help',
-      'Priority phone support',
-    ],
   },
 ]

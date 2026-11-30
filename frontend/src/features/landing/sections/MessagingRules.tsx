@@ -19,7 +19,7 @@ const categories = [
     name: 'Utility',
     kind: 'Template',
     examples: 'Order and delivery updates, payment reminders, appointment confirmations',
-    charge: 'Charged by Meta, but free inside an open customer service window',
+    charge: 'Charged by Meta per delivered message, also inside an open service window',
   },
   {
     name: 'Authentication',
@@ -31,7 +31,7 @@ const categories = [
     name: 'Service',
     kind: 'Free-form reply',
     examples: 'Any reply to a customer who messaged you within the last 24 hours',
-    charge: 'Free under Meta’s current pricing',
+    charge: 'First 1,000 per number each month free under Meta’s current pricing, then charged per message',
   },
 ]
 
@@ -67,8 +67,11 @@ function ServiceWindowTimeline() {
             <p className="font-mono text-[12px] text-muted sm:text-[11.5px]">Hour 0</p>
           </div>
           <div className="sm:w-[40%]">
-            <p className="font-medium text-accent-2">Window open — reply freely</p>
-            <p className="text-muted">Text, media, documents, buttons. Service replies are free.</p>
+            <p className="font-medium text-accent-2">Window open — reply with anything</p>
+            <p className="text-muted">
+              Text, media, documents, buttons. The first 1,000 service replies per number each month are free under
+              Meta’s current pricing.
+            </p>
           </div>
           <div className="sm:w-[40%] sm:text-right">
             <p className="font-medium">After 24 hours</p>

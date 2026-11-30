@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { ArrowUpRight, Building2, LifeBuoy, MessagesSquare } from 'lucide-react'
-import { legalReady, sectionHref, site, telHref, whatsappHref } from '../../config/site'
+import { legalReady, site, telHref, whatsappHref } from '../../config/site'
 import { PageLayout } from './PageLayout'
 import { BulletList, ProseSection, TextLink } from './prose'
 
@@ -123,8 +123,8 @@ export function ContactPage() {
 
         <ProseSection id="response" title="When to expect a reply">
           <p>
-            We aim to reply within one business day (Monday to Friday, Indian working hours). Response times can vary with your plan (see{' '}
-            <TextLink href={sectionHref('pricing')}>pricing</TextLink>) and with volume on busy days.
+            We aim to reply within one business day (Monday to Friday, Indian working hours). Replies can take longer on
+            busy days.
           </p>
         </ProseSection>
 

@@ -47,7 +47,11 @@ const cards = [
 const limits: Array<[string, string, string]> = [
   ['Start sending messages', 'Yes', 'Yes'],
   ['Replying to customers who message you', 'Not limited by tier', 'Not limited by tier'],
-  ['Business-initiated messages', 'Up to 250 unique customers per 24 hours', 'Higher tiers that grow automatically with good quality, up to unlimited'],
+  [
+    'Business-initiated messages',
+    'Up to 250 unique customers per 24 hours',
+    'Tiers of 2,000, 10K and 100K, then unlimited, raised as quality holds; shared across your business portfolio',
+  ],
   ['Phone numbers', 'A small number', 'More numbers per business'],
   ['Verified business badge', 'Not eligible', 'Eligible to apply'],
   ['What Meta asks for', 'Nothing extra', 'Business documents such as GST certificate, Udyam or incorporation certificate'],

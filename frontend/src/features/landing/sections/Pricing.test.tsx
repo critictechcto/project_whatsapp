@@ -5,7 +5,9 @@ import { plans } from '../../../config/site'
 import { formatINR } from '../../../lib/format'
 import { server } from '../../../mocks/node'
 import { apiUrl, http } from '../../../mocks/utils'
-import { monthsFree, publicPlansUrl } from '../lib/pricing'
+import { annualSavingPercent, parsePublicPlans, publicPlansUrl } from '../lib/pricing'
+import { fixtureAnnual, fixtureMonthly, publicPlansBody, publicPlansHandler } from '../lib/publicPlansFixture'
+import { CostEstimate } from './CostEstimate'
 import { Pricing } from './Pricing'
 
 function mockReducedMotion(reduce: boolean) {
@@ -24,27 +26,12 @@ function mockReducedMotion(reduce: boolean) {
   )
 }
 
-// Rupee prices the public plans endpoint returns (paise in the API); the billing mocks serve the same.
-const monthly = { starter: 999, growth: 2499, pro: 5999 } as Record<string, number>
-const annual = (id: string) => monthly[id] * 10
-const monthlyPrices = plans.map((plan) => formatINR(monthly[plan.id]))
+// Rupee prices the public plans endpoint returns (paise in the API).
+const annual = (id: string) => fixtureAnnual[id]
+const monthlyPrices = plans.map((plan) => formatINR(fixtureMonthly[plan.id]))
 const annualPerMonth = plans.map((plan) => formatINR(Math.round(annual(plan.id) / 12)))
 
-const publicPlans = (overrides: Record<string, { monthly_price_paise?: number | null; annual_price_paise?: number | null }> = {}) =>
-  http.untyped.get(apiUrl('/api/v1/billing/public-plans/'), () =>
-    HttpResponse.json({
-      gst_rate_percent: 0,
-      plans: plans.map((plan) => ({
-        id: plan.id,
-        name: plan.name,
-        monthly_price_paise: monthly[plan.id] * 100,
-        annual_price_paise: annual(plan.id) * 100,
-        limits: { whatsapp_numbers: 1, members: 2, contacts: 5000 },
-        features: [],
-        ...overrides[plan.id],
-      })),
-    }),
-  )
+const publicPlans = publicPlansHandler
 
 function shownPrices() {
   return screen.queryAllByTestId('plan-price').map((price) => price.textContent)
@@ -67,7 +54,7 @@ describe('Pricing', () => {
     server.use(publicPlans())
     render(<Pricing />)
 
-    // First render (and the prerendered page): no numbers, a note instead, and no months-free promise.
+    // First render (and the prerendered page): no numbers, a note instead, and no saving promise.
     expect(shownPrices()).toEqual([])
     expect(screen.getAllByTestId('plan-price-placeholder')).toHaveLength(plans.length)
     expect(screen.getAllByText('Price shown after sign-up')).toHaveLength(plans.length)
@@ -76,17 +63,17 @@ describe('Pricing', () => {
     await screen.findAllByTestId('plan-price')
     expect(shownPrices()).toEqual(annualPerMonth)
     expect(screen.queryByTestId('plan-price-placeholder')).not.toBeInTheDocument()
-    expect(screen.getByText(`Billed ${formatINR(annual('growth'))} yearly`)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Annual · 2 months free' })).toBeInTheDocument()
+    expect(screen.getByText(`Billed ${formatINR(annual('complete'))} yearly`)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Annual · Save 20%' })).toBeInTheDocument()
   })
 
   it('checks the prices again when the visitor comes back to the tab', async () => {
     mockReducedMotion(true)
     server.use(publicPlans())
     await renderWithPrices()
-    expect(shownPrices()).toContain(formatINR(Math.round(annual('growth') / 12)))
+    expect(shownPrices()).toContain(formatINR(Math.round(annual('complete') / 12)))
 
-    server.use(publicPlans({ growth: { monthly_price_paise: 1999_00, annual_price_paise: 19990_00 } }))
+    server.use(publicPlans({ complete: { monthly_price_paise: 2499_00, annual_price_paise: 23990_00 } }))
     const now = Date.now()
     vi.spyOn(Date, 'now').mockReturnValue(now + 31_000)
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
@@ -94,7 +81,7 @@ describe('Pricing', () => {
       document.dispatchEvent(new Event('visibilitychange'))
     })
 
-    await vi.waitFor(() => expect(shownPrices()).toContain(formatINR(Math.round(19990 / 12))))
+    await vi.waitFor(() => expect(shownPrices()).toContain(formatINR(Math.round(23990 / 12))))
   })
 
   it('keeps the placeholders when the prices cannot be loaded', async () => {
@@ -119,7 +106,7 @@ describe('Pricing', () => {
 
   it('says when one billing period of a plan is not available', async () => {
     mockReducedMotion(true)
-    server.use(publicPlans({ pro: { annual_price_paise: null } }))
+    server.use(publicPlans({ complete: { annual_price_paise: null } }))
     await renderWithPrices()
 
     expect(shownPrices()).toEqual(annualPerMonth.slice(0, 2))
@@ -136,6 +123,35 @@ describe('Pricing', () => {
     )
     render(<Pricing />)
     expect(await screen.findByText(/exclude 18% GST/)).toBeInTheDocument()
+  })
+
+  it('states 0% markup, then shows Meta’s current rates from the same response', async () => {
+    mockReducedMotion(true)
+    server.use(publicPlans())
+    render(<Pricing />)
+
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('0% markup on Meta’s fees')
+    expect(screen.getAllByText(/adds 0% markup on Meta’s message charges and no extra per-message or wallet fees/).length).toBeGreaterThan(0)
+    expect(screen.getByText(/replies inside the 24-hour customer service window are free for the first 1,000/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Estimate your monthly cost' })).toHaveAttribute('href', '#cost')
+
+    expect(await screen.findByText(/marketing ₹0\.8631, utility ₹0\.115, authentication ₹0\.115/)).toBeInTheDocument()
+    expect(screen.getByText(/the first 1,000 per number each month are free, then ₹0\.115 each/)).toBeInTheDocument()
+  })
+
+  it('shares one request with the cost estimate section', async () => {
+    mockReducedMotion(true)
+    const requests = vi.fn()
+    server.use(publicPlans({}, { onRequest: requests }))
+    render(
+      <>
+        <Pricing />
+        <CostEstimate />
+      </>,
+    )
+    await screen.findAllByTestId('plan-price')
+    await screen.findByTestId('cost-total')
+    expect(requests).toHaveBeenCalledTimes(1)
   })
 
   it('rolls to the exact prices when the billing period changes', async () => {
@@ -212,11 +228,29 @@ describe('pricing source', () => {
     expect(publicPlansUrl()).toBeNull()
   })
 
-  it('computes months free from the two prices', () => {
-    expect(monthsFree({ monthly: 2499, annual: 24990 })).toBe(2)
-    expect(monthsFree({ monthly: 1000, annual: 9000 })).toBe(3)
-    expect(monthsFree({ monthly: 1000, annual: 12000 })).toBeNull()
-    expect(monthsFree({ monthly: 1000, annual: null })).toBeNull()
-    expect(monthsFree(undefined)).toBeNull()
+  it('advertises the largest annual saving across the plans, rounded down', () => {
+    const plan = (monthly: number | null, annual: number | null) => ({ monthly, annual, numbers: 1, features: [] })
+    // The real catalogue: 14,390 / 9,590 / 19,190 a year against 1,499 / 999 / 1,999 a month is 20% off.
+    expect(annualSavingPercent(parsePublicPlans(publicPlansBody()).byPlan)).toBe(20)
+    expect(annualSavingPercent({ a: plan(1000, 12000 * 0.8) })).toBe(20)
+    expect(annualSavingPercent({ a: plan(1000, 9500), b: plan(1000, 10790) })).toBe(20)
+    expect(annualSavingPercent({ a: plan(1000, 12000) })).toBeNull()
+    expect(annualSavingPercent({ a: plan(1000, null), b: plan(null, 9000) })).toBeNull()
+    expect(annualSavingPercent(undefined)).toBeNull()
+  })
+
+  it('reads Meta’s rates defensively', () => {
+    expect(parsePublicPlans(publicPlansBody()).metaRates).toEqual({
+      marketing: 0.8631,
+      utility: 0.115,
+      authentication: 0.115,
+      service: 0.115,
+      freeServicePerNumber: 1000,
+      asOf: '2026-10-01',
+    })
+    expect(parsePublicPlans(publicPlansBody({}, null)).metaRates).toBeNull()
+    expect(parsePublicPlans(publicPlansBody({}, { marketing: 'abc' })).metaRates).toBeNull()
+    const sell = parsePublicPlans(publicPlansBody()).byPlan.sell
+    expect(sell).toEqual({ monthly: 1499, annual: 14390, numbers: 1, features: ['commerce', 'analytics'] })
   })
 })

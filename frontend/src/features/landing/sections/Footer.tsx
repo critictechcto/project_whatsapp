@@ -30,7 +30,7 @@ function footerColumns(): { title: string; links: FooterLink[] }[] {
     {
       title: 'Resources',
       links: [
-        { label: 'Developers', href: sectionHref('developers') },
+        { label: 'Cost estimate', href: sectionHref('cost') },
         { label: 'WhatsApp rules', href: sectionHref('rules') },
         { label: 'Setup requirements', href: sectionHref('requirements') },
         { label: 'FAQ', href: sectionHref('faq') },

@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarClock, Moon, Repeat, Users } from 'lucide-react'
+import { ArrowRight, CalendarClock, FileText, CirclePause, Users } from 'lucide-react'
 import { Badge } from '../../../components/ui/Badge'
 import { ChatBubble } from './ChatBubble'
 import { Window } from './Window'
@@ -6,14 +6,14 @@ import { Window } from './Window'
 export function ScheduleMockup() {
   const rows = [
     { icon: CalendarClock, label: 'Send on', value: 'Tomorrow, 10:00 AM IST' },
-    { icon: Repeat, label: 'Repeat', value: 'Monthly, on the same date' },
+    { icon: FileText, label: 'Template', value: 'term_fee_reminder · Utility' },
     { icon: Users, label: 'Audience', value: 'Class 7 parents · 842 contacts' },
-    { icon: Moon, label: 'Quiet hours', value: 'No sends 9:00 PM – 9:00 AM' },
+    { icon: CirclePause, label: 'Until then', value: 'Pause, resume or cancel' },
   ]
   const upcoming = [
     ['Tomorrow', 'Term fee reminder', 'Scheduled'],
-    ['Next month', 'Term fee reminder', 'Scheduled'],
-    ['In 2 months', 'Term fee reminder', 'Scheduled'],
+    ['Fri 6:00 PM', 'Annual day invite', 'Scheduled'],
+    ['15 Dec', 'Holiday notice', 'Scheduled'],
   ]
 
   return (
@@ -28,7 +28,7 @@ export function ScheduleMockup() {
         ))}
       </dl>
       <div className="border-t border-line bg-paper/60 px-4 py-3">
-        <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted">Upcoming runs</p>
+        <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted">Upcoming campaigns</p>
         <ul className="mt-2 space-y-1.5">
           {upcoming.map(([date, name, status]) => (
             <li key={date} className="flex items-center gap-3 text-[12px]">
@@ -175,9 +175,9 @@ export function TeamMockup() {
     { number: '+91 80XXX 55120', label: 'Support', quality: 'Medium', tone: 'amber' as const },
   ]
   const members = [
-    { name: 'Divya Krishnan', role: 'Admin', access: 'All numbers' },
-    { name: 'Senthil Kumar', role: 'Agent', access: 'Support only' },
-    { name: 'Farah Khan', role: 'Viewer', access: 'Reports only' },
+    { name: 'Divya Krishnan', role: 'Admin', access: 'Settings and team' },
+    { name: 'Senthil Kumar', role: 'Agent', access: 'Inbox and replies' },
+    { name: 'Farah Khan', role: 'Viewer', access: 'Read only' },
   ]
 
   return (

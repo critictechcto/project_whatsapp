@@ -39,7 +39,7 @@ const items = [
   {
     icon: FileText,
     title: 'Export and deletion',
-    body: 'Export your contacts and message history whenever you like, and ask us to delete your workspace data when you leave.',
+    body: 'Ask us for an export of your contacts and message history, and to delete your workspace data when you leave.',
   },
 ]
 
