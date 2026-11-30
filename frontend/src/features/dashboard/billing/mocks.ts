@@ -1,6 +1,7 @@
 import type { Schemas } from '../../../api/types'
-import { plans as sitePlans, site } from '../../../config/site'
+import { site } from '../../../config/site'
 import { db } from '../../../mocks/db'
+import { MOCK_TRIAL_PLAN_ID, mockMetaRates, mockPlanById, mockPlans } from '../../../mocks/plans'
 import { daysAgo, ids } from '../../../mocks/seed'
 import { authorize, errorResponse, http, mockDelay, notFound, nowIso, paginate, uuid, validationError } from '../../../mocks/utils'
 import type { AreaMockHandlers } from '../registry/types'
@@ -40,39 +41,8 @@ export function setMockCheckoutProvider(provider: Provider) {
   checkoutProvider = provider
 }
 
-const planLimits: Record<string, Plan['limits']> = {
-  sell: { whatsapp_numbers: 1, members: 3, contacts: null },
-  engage: { whatsapp_numbers: 1, members: 3, contacts: null },
-  complete: { whatsapp_numbers: 2, members: 5, contacts: null },
-}
-
-/** Feature keys as the API returns them (backend `apps/billing/plans.py`). */
-const engageFeatures = ['campaigns', 'scheduled_campaigns', 'keyword_automations']
-const planFeatures: Record<string, string[]> = {
-  sell: ['commerce', 'analytics'],
-  engage: [...engageFeatures, 'analytics'],
-  complete: ['commerce', ...engageFeatures, 'analytics'],
-}
-
-/**
- * Mock monthly prices in rupees. The real prices live only in Razorpay plans (the API reads them);
- * annual is ten months' worth, like the demo Razorpay plans.
- */
-const mockMonthlyRupees: Record<string, number> = { sell: 1499, engage: 999, complete: 1999 }
-
-const apiPlans: Plan[] = sitePlans.map((plan) => {
-  const monthly = (mockMonthlyRupees[plan.id] ?? 0) * 100
-  return {
-    id: plan.id,
-    name: plan.name,
-    monthly_price_paise: monthly || null,
-    annual_price_paise: monthly ? monthly * 10 : null,
-    limits: planLimits[plan.id] ?? { whatsapp_numbers: null, members: null, contacts: null },
-    features: planFeatures[plan.id] ?? [],
-  }
-})
-
-const planById = (id: string) => apiPlans.find((plan) => plan.id === id)
+/** Plans a checkout may buy: only the active ones (legacy plans left checkout). */
+const activePlanById = (id: string) => mockPlans.find((plan) => plan.id === id)
 
 type RazorpayCheckout = { provider: 'razorpay'; subscriptionId: string; plan: Plan; interval: Interval }
 /** A one-time payment: a Razorpay order (`order_…`) or a Cashfree order (`upc_…`). */
@@ -101,7 +71,7 @@ const emptyProfile: Profile = {
 
 function trial(endsAt: string): Subscription {
   return {
-    plan: planById('complete')!,
+    plan: mockPlanById(MOCK_TRIAL_PLAN_ID)!,
     status: 'trialing',
     interval: 'monthly',
     trial_ends_at: endsAt,
@@ -171,7 +141,8 @@ function build(): Map<string, BillingRecord> {
     orders: new Map(),
     activateAt: null,
   })
-  const starter = planById('sell')!
+  // Kaveri is still on the retired Starter plan, paid once for a year.
+  const starter = mockPlanById('starter')!
   records.set(ids.kaveriClinic, {
     subscription: {
       plan: starter,
@@ -232,6 +203,25 @@ function recordFor(workspaceId: string): BillingRecord {
     records.set(workspaceId, record)
   }
   return record
+}
+
+/** Test and demo hook: put a workspace on another plan (active or legacy) without a checkout. */
+export function setMockPlan(workspaceId: string, planId: string) {
+  const plan = mockPlanById(planId)
+  if (!plan) throw new Error(`Unknown mock plan ${planId}`)
+  const record = recordFor(workspaceId)
+  record.subscription = { ...record.subscription, plan }
+}
+
+const ENTITLED_STATUSES: readonly Subscription['status'][] = ['trialing', 'active', 'pending']
+
+/**
+ * Whether the workspace's plan includes a feature, like the backend's `entitlements.has_feature`.
+ * Other areas' mocks gate on this (409 `feature_not_available`), see `mocks/handlers/entitlements.ts`.
+ */
+export function mockHasFeature(workspaceId: string, feature: string): boolean {
+  const { subscription } = recordFor(workspaceId)
+  return ENTITLED_STATUSES.includes(subscription.status) && subscription.plan.features.includes(feature)
 }
 
 /** The subscription as the API returns it: derived fields follow the current state. */
@@ -344,23 +334,12 @@ export const handlers: AreaMockHandlers = [
   http.get('/api/v1/billing/plans/', ({ request, response }) => {
     const ctx = authorize(request)
     if (ctx instanceof Response) return response.untyped(ctx)
-    return response(200).json(apiPlans)
+    return response(200).json(mockPlans)
   }),
 
   // Public: no auth and no workspace header (the landing pricing section reads it).
   http.get('/api/v1/billing/public-plans/', ({ response }) =>
-    response(200).json({
-      gst_rate_percent: site.gstRate,
-      plans: apiPlans,
-      meta_rates: {
-        marketing: '0.8631',
-        utility: '0.1150',
-        authentication: '0.1150',
-        service: '0.1150',
-        free_service_per_number: 1000,
-        as_of: '2026-10-01',
-      },
-    }),
+    response(200).json({ gst_rate_percent: site.gstRate, plans: mockPlans, meta_rates: mockMetaRates }),
   ),
 
   http.get('/api/v1/billing/subscription/', ({ request, response }) => {
@@ -377,7 +356,7 @@ export const handlers: AreaMockHandlers = [
     if (ctx instanceof Response) return response.untyped(ctx)
     const record = recordFor(ctx.workspace.id)
     const body = (await request.json()) as Partial<Schemas['CheckoutRequest']>
-    const plan = planById(String(body.plan_id ?? ''))
+    const plan = activePlanById(String(body.plan_id ?? ''))
     const errors: Record<string, string[]> = {}
     if (!plan) errors.plan_id = ['Unknown plan.']
     if (body.interval !== 'monthly' && body.interval !== 'annual') errors.interval = [`"${String(body.interval)}" is not a valid choice.`]

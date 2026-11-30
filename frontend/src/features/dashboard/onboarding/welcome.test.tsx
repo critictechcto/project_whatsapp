@@ -136,10 +136,19 @@ describe('welcome flow', () => {
 
     await user.click(await within(dialog).findByRole('button', { name: 'Take a quick tour' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: welcomeName })).not.toBeInTheDocument())
+    // Escape only skips the tour once it is open; pressing it earlier leaves the page behind the modal tour.
+    await screen.findByRole('dialog', { name: 'Inbox' }, { timeout: 10_000 })
     await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Inbox' })).not.toBeInTheDocument())
 
     const section = (await screen.findByRole('heading', { level: 2, name: 'Get started' }, { timeout: 10_000 })).closest('section')!
-    await waitFor(() => expect(stepTitles(section.querySelector('ol')!).slice(0, 3)).toEqual(['Connect WhatsApp', 'Add contacts', 'Create a template']))
+    await waitFor(() => expect(stepTitles(section.querySelector('ol')!).slice(0, 4)).toEqual([
+        'Connect WhatsApp',
+        'Add a payment method in WhatsApp Manager',
+        'Add contacts',
+        'Create a template',
+      ]),
+    )
   })
 
   it('ends with only the tour button, which starts the tour', async () => {

@@ -1,5 +1,4 @@
 /** Mock handlers for `/api/v1/offers/` (docs/contracts/services-and-offers.md, "Offers"). */
-import { ids } from '../../../mocks/seed'
 import {
   authorize,
   errorResponse,
@@ -13,6 +12,7 @@ import {
   type MockErrorResponse,
   type WorkspaceContext,
 } from '../../../mocks/utils'
+import { mockHasFeature } from '../billing/mocks'
 import { catalogMock } from '../catalog/mockState'
 import type { AreaMockHandlers } from '../registry/types'
 import { normalisePhone } from './format'
@@ -24,11 +24,11 @@ const RESERVED_CODES = ['MENU', 'SHOP', 'CART', 'ORDER', 'HI', 'YES', 'NO', 'STO
 const CODE = /^[A-Za-z0-9_-]{2,20}$/
 const CLAIM_STATUSES: readonly string[] = ['claimed', 'applied', 'redeemed', 'expired']
 
-/** Kaveri Dental Clinic's plan doesn't include commerce (as in the analytics mocks). */
+/** Plans without commerce get 409 `feature_not_available` (also checked in front, by `mocks/handlers/entitlements.ts`). */
 function gate(request: Request, minRole: 'viewer' | 'agent' | 'admin' = 'viewer'): WorkspaceContext | MockErrorResponse {
   const ctx = authorize(request, minRole)
   if (ctx instanceof Response) return ctx
-  if (ctx.workspace.id === ids.kaveriClinic) {
+  if (!mockHasFeature(ctx.workspace.id, 'commerce')) {
     return errorResponse(409, 'feature_not_available', 'Selling on WhatsApp is not included in your plan.', { feature: 'commerce' })
   }
   return ctx

@@ -1,6 +1,9 @@
 import type { UseQueryResult } from '@tanstack/react-query'
 import { PageHeader } from '../../../components/app'
+import { metaFees } from '../../../config/site'
 import { useWorkspace } from '../../../lib/workspace'
+import { MetaPaymentIssueBanner } from '../analytics/components/PaymentIssueBanner'
+import { WHATSAPP_MANAGER_URL } from '../analytics/metaSpend'
 import { useMe } from '../auth/session'
 import { useOnboarding, useUpdateOnboarding } from '../onboarding/api'
 import { COMMERCE_STEPS, goalSteps, type ChecklistStepId } from '../onboarding/goalSteps'
@@ -16,8 +19,10 @@ import {
   useTemplateSummary,
 } from './api'
 import { OrdersTodayCard, StoreSetupCard } from './components/CommerceCards'
+import { MetaSpendCard } from './components/MetaSpendCard'
 import { CampaignsCard, ConnectionCard, ConversationsCard, SubscriptionCard, TemplatesCard } from './components/OverviewCards'
 import { SetupChecklist, type SetupStep, type StepState } from './components/SetupChecklist'
+import { useMetaPaymentStep } from './metaPaymentStep'
 
 type QueryState<T> = Pick<UseQueryResult<T>, 'isPending' | 'isError' | 'data'>
 
@@ -38,7 +43,7 @@ function storeItemState(query: QueryState<{ items: readonly { key: string; done:
 
 /** Workspace home: getting-started steps and overview cards, all computed from real list endpoints. */
 export function HomePage() {
-  const { workspace } = useWorkspace()
+  const { workspace, workspaceId } = useWorkspace()
   const me = useMe()
   const firstName = me.data?.full_name?.split(' ')[0]
 
@@ -51,6 +56,7 @@ export function HomePage() {
   const storeChecklist = useStoreChecklist()
   const onboarding = useOnboarding()
   const updateOnboarding = useUpdateOnboarding()
+  const [paymentStepDone, setPaymentStepDone] = useMetaPaymentStep(workspaceId)
 
   const teamState = ((): StepState => {
     const members = stepState(team.members, Boolean)
@@ -80,6 +86,19 @@ export function HomePage() {
     if (state === 'missing' || (commerceUnavailable && COMMERCE_STEPS.includes(step.id))) return []
     return [{ ...step, state }]
   })
+  // Manual step, never ticked from data: no failed messages doesn't prove a valid payment method.
+  const paymentStep: SetupStep = {
+    id: 'meta-payment',
+    title: 'Add a payment method in WhatsApp Manager',
+    why: metaFees.billedByMeta,
+    description: "Under Meta's current rules, Indian accounts must be billed in INR from 1 January 2027.",
+    href: WHATSAPP_MANAGER_URL,
+    cta: 'Open WhatsApp Manager',
+    state: paymentStepDone ? 'done' : 'todo',
+    onToggleDone: setPaymentStepDone,
+  }
+  const whatsappIndex = steps.findIndex((step) => step.id === 'whatsapp')
+  steps.splice(whatsappIndex + 1, 0, paymentStep)
 
   return (
     <div className="flex flex-col gap-6">
@@ -88,6 +107,8 @@ export function HomePage() {
         title={firstName ? `Welcome, ${firstName}` : 'Welcome'}
         description="Your WhatsApp workspace at a glance."
       />
+
+      <MetaPaymentIssueBanner />
 
       {!onboarding.data?.checklist_dismissed && (
         <SetupChecklist steps={steps} onHide={() => updateOnboarding.mutate({ checklist_dismissed: true })} />
@@ -101,6 +122,7 @@ export function HomePage() {
         <TemplatesCard />
         <CampaignsCard />
         <SubscriptionCard />
+        <MetaSpendCard />
       </div>
     </div>
   )
