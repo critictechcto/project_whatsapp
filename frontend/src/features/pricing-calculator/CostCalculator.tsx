@@ -1,11 +1,9 @@
 import { useId, useState, type ReactNode } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
-import { Container } from '../../../components/ui/Container'
-import { Reveal } from '../../../components/ui/Reveal'
-import { SectionHeader } from '../../../components/ui/SectionHeader'
-import { metaFees, plans, site } from '../../../config/site'
-import { cn } from '../../../lib/cn'
-import { formatINR, formatNumber } from '../../../lib/format'
+import { Reveal } from '../../components/ui/Reveal'
+import { metaFees, plans, site } from '../../config/site'
+import { cn } from '../../lib/cn'
+import { formatINR, formatNumber } from '../../lib/format'
 import {
   DEFAULT_MARKUP_PERCENT,
   DEFAULT_STORE_ADD_ON,
@@ -14,9 +12,11 @@ import {
   hasStore,
   MAX_MARKUP_PERCENT,
   planPerMonth,
+  TYPICAL_PLAN_PER_MONTH,
   type MessageCategory,
-} from '../lib/costEstimate'
-import { usePublicPrices, type MetaRates, type PublicPrices } from '../lib/pricing'
+} from '../landing/lib/costEstimate'
+import { usePublicPrices, type MetaRates, type PublicPrices } from '../landing/lib/pricing'
+import { formatAsOf, formatRate } from './format'
 
 type Billing = 'monthly' | 'annual'
 
@@ -33,17 +33,6 @@ const startingCounts: Record<MessageCategory, string> = {
   utility: '1000',
   authentication: '0',
   service: '1500',
-}
-
-const rateFormat = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
-const formatRate = (rate: number) => `₹${rateFormat.format(rate)}`
-
-/** "2026-10-01" → "1 October 2026" (read as a calendar date, so no time zone can shift it). */
-function formatAsOf(iso: string) {
-  const [year, month, day] = iso.split('-').map(Number)
-  return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(
-    new Date(Date.UTC(year, month - 1, day)),
-  )
 }
 
 const digitsOnly = (value: string) => value.replace(/\D/g, '').slice(0, 7)
@@ -160,7 +149,7 @@ function includedItems(features: string[]) {
   ].filter((row) => row.show)
 }
 
-function Calculator({ prices, rates }: { prices: PublicPrices; rates: MetaRates }) {
+function Calculator({ prices, rates, className }: { prices: PublicPrices; rates: MetaRates; className?: string }) {
   const available = plans.filter((plan) => prices.byPlan[plan.id])
   const recommended = available.find((plan) => plan.recommended) ?? available[0]
   const [planId, setPlanId] = useState(recommended.id)
@@ -169,6 +158,7 @@ function Calculator({ prices, rates }: { prices: PublicPrices; rates: MetaRates 
   const [numbersInput, setNumbersInput] = useState<string | null>(null)
   const [markup, setMarkup] = useState(DEFAULT_MARKUP_PERCENT)
   const [addOnInput, setAddOnInput] = useState(String(DEFAULT_STORE_ADD_ON))
+  const [typicalPlanInput, setTypicalPlanInput] = useState(String(TYPICAL_PLAN_PER_MONTH))
   const markupId = useId()
 
   const plan = available.find((candidate) => candidate.id === planId) ?? recommended
@@ -190,12 +180,13 @@ function Calculator({ prices, rates }: { prices: PublicPrices; rates: MetaRates 
           },
           numbers: toCount(numbers),
           rates,
+          typicalPlanPerMonth: toCount(typicalPlanInput),
           markupPercent: markup,
           storeAddOn: store ? toCount(addOnInput) : 0,
         })
 
   return (
-    <Reveal className="mt-10 rounded-xl border border-line bg-card p-5 md:mt-14 md:p-8">
+    <Reveal className={cn('rounded-xl border border-line bg-card p-5 md:p-8', className)}>
       <div className="grid gap-8 lg:grid-cols-12 lg:gap-10">
         <div className="space-y-5 lg:col-span-5">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
@@ -235,8 +226,17 @@ function Calculator({ prices, rates }: { prices: PublicPrices; rates: MetaRates 
           </fieldset>
 
           <fieldset>
-            <legend className="text-[15px] font-semibold">Example assumptions for a typical provider</legend>
+            <legend className="text-[15px] font-semibold">A typical provider, on average</legend>
+            <p className="mt-1 text-[13px] leading-snug text-muted">
+              Averages of public prices from popular Indian WhatsApp API providers. Change them to compare a quote you have.
+            </p>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
+              <NumberField
+                label="Plan price, per month"
+                prefix="₹"
+                value={typicalPlanInput}
+                onChange={setTypicalPlanInput}
+              />
               <div>
                 <div className="flex items-baseline justify-between gap-3 text-[13px] font-medium">
                   <label htmlFor={markupId}>Markup on Meta’s rates</label>
@@ -282,8 +282,8 @@ function Calculator({ prices, rates }: { prices: PublicPrices; rates: MetaRates 
                       You save about {formatINR(estimate.savingPerMonth)} a month
                     </p>
                     <p className="mt-1.5 text-[14.5px] text-paper/75">
-                      {formatINR(estimate.savingPerYear)} a year, {estimate.savingPercent}% less than the typical-provider
-                      example.
+                      {formatINR(estimate.savingPerYear)} a year, {estimate.savingPercent}% less than a typical provider on
+                      average.
                     </p>
                   </>
                 ) : (
@@ -309,14 +309,18 @@ function Calculator({ prices, rates }: { prices: PublicPrices; rates: MetaRates 
                       {site.name}
                     </th>
                     <th scope="col" className="pb-2 pl-2 text-right font-medium">
-                      Typical provider <span className="whitespace-nowrap">(example)</span>
+                      Typical provider <span className="whitespace-nowrap">(average)</span>
                     </th>
                   </tr>
                 </thead>
                 <tbody className="tabular-nums">
                   <tr className="border-b border-line-2">
                     <th scope="row" className="py-2.5 text-left font-normal text-muted">
-                      {plan.name} plan{billing === 'annual' ? ', billed yearly' : ''}
+                      Plan
+                      <span className="block text-[12px]">
+                        {site.name} {plan.name}
+                        {billing === 'annual' ? ', billed yearly' : ''}
+                      </span>
                     </th>
                     <td className="py-2.5 pl-2 text-right">{formatINR(estimate.planPerMonth)}</td>
                     <td className="py-2.5 pl-2 text-right text-muted">{formatINR(estimate.typical.plan)}</td>
@@ -384,8 +388,9 @@ function Calculator({ prices, rates }: { prices: PublicPrices; rates: MetaRates 
           <p className="mt-5 text-[12.5px] leading-relaxed text-muted">
             Estimate, before GST. Meta’s rates for India as of {formatAsOf(rates.asOf)}, under Meta’s current pricing;{' '}
             {metaFees.ratesChange} Meta bills its charges to your own WhatsApp Business Account. The typical-provider
-            column is an example built from the assumptions you can change above, with the same plan price; it is not a
-            quote from any provider.
+            column uses averages of the entry-plan prices, markups on Meta’s rates and add-on prices that popular Indian
+            WhatsApp API providers publish, checked in November 2026; it is not a quote from any provider, and a provider’s
+            plan may include different features.
           </p>
         </div>
       </div>
@@ -425,11 +430,11 @@ function Calculator({ prices, rates }: { prices: PublicPrices; rates: MetaRates 
 }
 
 /** Stands in for the estimate until prices and Meta's rates arrive (and when they can't be loaded). */
-function EstimatePlaceholder({ unavailable }: { unavailable: boolean }) {
+function EstimatePlaceholder({ unavailable, className }: { unavailable: boolean; className?: string }) {
   return (
     <div
       data-testid="cost-estimate-placeholder"
-      className="mt-10 rounded-xl border border-dashed border-line bg-card p-6 md:mt-14 md:p-8"
+      className={cn('rounded-xl border border-dashed border-line bg-card p-6 md:p-8', className)}
     >
       <p className="text-[15px] font-medium">
         {unavailable
@@ -439,34 +444,24 @@ function EstimatePlaceholder({ unavailable }: { unavailable: boolean }) {
       <p className="mt-1.5 max-w-2xl text-[14px] leading-relaxed text-muted">
         {unavailable
           ? 'They couldn’t be loaded here. You’ll see plan prices after sign-up.'
-          : `Your estimate will show your ${site.name} plan plus Meta’s charges at cost, next to an example with a markup.`}
+          : `Your estimate will show your ${site.name} plan plus Meta’s charges at cost, next to what a typical provider charges on average.`}
       </p>
     </div>
   )
 }
 
-export function CostEstimate() {
-  // Shares the pricing section's request; the prerendered page shows the placeholder.
+/**
+ * The calculator, or its placeholder until prices and Meta's rates arrive. Shares the pricing
+ * section's request; the prerendered page shows the placeholder.
+ */
+export function CostCalculator({ className }: { className?: string }) {
   const pricing = usePublicPrices()
   const prices = pricing.status === 'ready' ? pricing.prices : null
   const rates = prices?.metaRates ?? null
   const hasPlans = prices !== null && plans.some((plan) => prices.byPlan[plan.id])
-
-  return (
-    <section id="cost" className="border-t border-line py-16 md:py-28">
-      <Container>
-        <SectionHeader
-          index="10"
-          eyebrow="Cost estimate"
-          title="Your monthly total, before you start."
-          description={`${metaFees.promise} Enter the messages you expect to send to see your plan plus Meta’s charges, next to an example of what a markup and add-ons can add.`}
-        />
-        {prices && rates && hasPlans ? (
-          <Calculator prices={prices} rates={rates} />
-        ) : (
-          <EstimatePlaceholder unavailable={pricing.status === 'unavailable'} />
-        )}
-      </Container>
-    </section>
+  return prices && rates && hasPlans ? (
+    <Calculator prices={prices} rates={rates} className={className} />
+  ) : (
+    <EstimatePlaceholder unavailable={pricing.status === 'unavailable'} className={className} />
   )
 }

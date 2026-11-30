@@ -8,7 +8,7 @@ import { SectionHeader } from '../../../components/ui/SectionHeader'
 import { SnapPager } from '../../../components/ui/SnapPager'
 import { useSnapRow } from '../../../components/ui/useSnapRow'
 import { TiltCard } from '../../../components/ui/TiltCard'
-import { metaFees, plans, sectionHref, site } from '../../../config/site'
+import { metaFees, plans, site } from '../../../config/site'
 import { cn } from '../../../lib/cn'
 import { formatINR, formatNumber } from '../../../lib/format'
 import { prefersReducedMotion } from '../../../lib/motion'
@@ -306,7 +306,7 @@ export function Pricing() {
           </dl>
           <p className="md:col-span-12">
             <a
-              href={sectionHref('cost')}
+              href={site.links.pricingCalculator}
               className="inline-flex min-h-11 items-center gap-2 text-[15px] font-medium text-ink underline decoration-line underline-offset-4 hover:decoration-ink"
             >
               Estimate your monthly cost

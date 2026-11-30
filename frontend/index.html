@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>UpChatz — WhatsApp messaging for Indian businesses</title>
+    <title>UpChatz — WhatsApp Business API for Indian businesses</title>
     <meta
       name="description"
-      content="Send campaigns, reminders and order updates on WhatsApp using the official WhatsApp Business Platform. Connect your number in minutes, answer replies from a shared team inbox."
+      content="Official WhatsApp Business API for Indian businesses: campaigns, a shared team inbox, automations and a WhatsApp store, with 0% markup on Meta’s fees."
     />
     <meta name="theme-color" content="#f6f3ec" />
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
@@ -21,7 +21,7 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="UpChatz" />
     <meta property="og:locale" content="en_IN" />
-    <meta property="og:title" content="UpChatz — WhatsApp messaging for Indian businesses" />
+    <meta property="og:title" content="UpChatz — WhatsApp Business API for Indian businesses" />
     <meta
       property="og:description"
       content="Official WhatsApp Business Platform. Bulk campaigns, scheduled messages, shared inbox and automations."
@@ -48,6 +48,8 @@
     </style>
     <script>
       ;(function (base, path, html) {
+        // Other prerendered pages (the pricing calculator) carry their own markup: show it.
+        if (html.hasAttribute('data-prerendered')) return
         if (path !== base && path !== base.replace(/\/$/, '') && path !== base + 'index.html') {
           html.setAttribute('data-shell', '')
           return

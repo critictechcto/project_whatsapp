@@ -4,10 +4,15 @@ import { Button } from '../../../components/ui/Button'
 import { MagneticButton } from '../../../components/ui/MagneticButton'
 import { Container } from '../../../components/ui/Container'
 import { Logo } from '../../../components/ui/Logo'
-import { isLandingPath, sectionHref, site } from '../../../config/site'
+import { isLandingPath, isPricingCalculatorPath, sectionHref, site } from '../../../config/site'
 import { cn } from '../../../lib/cn'
 
-const navIds: string[] = site.nav.map((item) => item.id)
+type NavLink = (typeof site.nav)[number]
+const isPageLink = (item: NavLink): item is Extract<NavLink, { href: string }> => 'href' in item
+const navHref = (item: NavLink) => (isPageLink(item) ? item.href : sectionHref(item.id))
+// Scroll spy covers landing sections only; a page link is current while that page is open.
+const navIds: string[] = site.nav.filter((item) => !isPageLink(item)).map((item) => item.id)
+const pageCurrent = (item: NavLink) => isPageLink(item) && item.id === 'pricing-calculator' && isPricingCalculatorPath()
 
 /**
  * The id of the nav section crossing a band just above the middle of the viewport, or null. Observes
@@ -74,12 +79,12 @@ export function Navbar() {
         <nav aria-label="Primary" className="hidden lg:block">
           <ul className="flex items-center gap-7">
             {site.nav.map((item) => {
-              const current = active === item.id
+              const current = active === item.id || pageCurrent(item)
               return (
                 <li key={item.id}>
                   <a
-                    href={sectionHref(item.id)}
-                    aria-current={current ? 'true' : undefined}
+                    href={navHref(item)}
+                    aria-current={current ? (isPageLink(item) ? 'page' : 'true') : undefined}
                     className={cn(
                       'relative text-[14px] transition-colors hover:text-ink',
                       current
@@ -124,8 +129,8 @@ export function Navbar() {
                 {site.nav.map((item) => (
                   <li key={item.id} className="border-b border-line-2">
                     <a
-                      href={sectionHref(item.id)}
-                      aria-current={active === item.id ? 'true' : undefined}
+                      href={navHref(item)}
+                      aria-current={active === item.id ? 'true' : pageCurrent(item) ? 'page' : undefined}
                       onClick={() => setOpen(false)}
                       className={cn('block py-3.5 text-[16px]', active === item.id && 'text-accent-2')}
                     >

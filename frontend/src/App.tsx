@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react'
-import { isLandingPath } from './config/site'
+import { isLandingPath, isPricingCalculatorPath } from './config/site'
 import { LandingPage } from './features/landing/LandingPage'
 import { sitePageFor } from './features/site-pages/paths'
 
@@ -17,6 +17,9 @@ const DashboardApp = lazy(async () => {
   }
   return import('./features/dashboard/DashboardApp')
 })
+
+// The WhatsApp API pricing calculator: prerendered and hydrated like the landing page, own chunk.
+const PricingCalculatorPage = lazy(() => import('./features/pricing-calculator/PricingCalculatorPage'))
 
 // Privacy, terms, contact and 404 pages: their own chunk, so the landing bundle carries none of their text.
 const SitePage = lazy(() => import('./features/site-pages/SitePage'))
@@ -50,9 +53,9 @@ function ToAppHost({ appUrl }: { appUrl: string }) {
   return null
 }
 
-export default function App() {
-  // The build-time prerender has no window and renders the landing page.
-  const pathname = typeof window === 'undefined' ? import.meta.env.BASE_URL : window.location.pathname
+/** `path` is for the build-time prerender (entry-server.tsx), which has no window; browsers use the URL. */
+export default function App({ path }: { path?: string }) {
+  const pathname = path ?? (typeof window === 'undefined' ? import.meta.env.BASE_URL : window.location.pathname)
   if (isDashboardPath(pathname)) {
     const appUrl = import.meta.env.VITE_APP_URL
     if (appUrl && new URL(appUrl).origin !== window.location.origin) return <ToAppHost appUrl={appUrl} />
@@ -67,6 +70,13 @@ export default function App() {
     return <ToDashboard />
   } else {
     if (isLandingPath(pathname)) return <LandingPage />
+    if (isPricingCalculatorPath(pathname)) {
+      return (
+        <Suspense fallback={null}>
+          <PricingCalculatorPage />
+        </Suspense>
+      )
+    }
     // Unknown paths (GitHub Pages serves the shell as 404.html) get the not-found page.
     return (
       <Suspense fallback={null}>

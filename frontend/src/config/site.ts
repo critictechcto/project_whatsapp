@@ -2,6 +2,8 @@
 // Brand: UpChatz (upchatz.com).
 
 const BASE_URL = import.meta.env.BASE_URL
+/** URL segment of the standalone pricing calculator page: what people search for, so keep it stable. */
+export const PRICING_CALCULATOR_SLUG = 'whatsapp-api-pricing-calculator'
 /** Where the dashboard lives when it is not this site (`VITE_APP_URL`, e.g. https://app.upchatz.com). */
 const APP_BASE = import.meta.env.VITE_APP_URL ? `${import.meta.env.VITE_APP_URL.replace(/\/+$/, '')}/` : BASE_URL
 
@@ -62,17 +64,19 @@ export const site = {
     contactSales: 'mailto:sales@upchatz.com',
     // Static pages. GitHub Pages serves them from `<page>/index.html` (see deploy-pages.yml).
     privacy: `${BASE_URL}privacy/`,
+    // Prerendered SEO page (scripts/prerender.mjs writes `<slug>/index.html`).
+    pricingCalculator: `${BASE_URL}${PRICING_CALCULATOR_SLUG}/`,
     terms: `${BASE_URL}terms/`,
     contact: `${BASE_URL}contact/`,
   },
   legal,
-  /** Landing page sections linked from the navbar; build hrefs with `sectionHref(id)`. */
+  /** Navbar links: landing sections by `id` (hrefs from `sectionHref(id)`), or pages by `href`. */
   nav: [
     { label: 'Product', id: 'product' },
     { label: 'Sell on WhatsApp', id: 'seller' },
     { label: 'How it works', id: 'how-it-works' },
     { label: 'Pricing', id: 'pricing' },
-    { label: 'Cost estimate', id: 'cost' },
+    { label: 'Cost calculator', id: 'pricing-calculator', href: `${BASE_URL}${PRICING_CALCULATOR_SLUG}/` },
     { label: 'FAQ', id: 'faq' },
   ],
 } as const
@@ -103,6 +107,12 @@ function currentPathname() {
 }
 
 /** True when `pathname` is the landing page (the deploy base root). */
+/** The standalone WhatsApp API pricing calculator page, prerendered like the landing page. */
+export function isPricingCalculatorPath(pathname: string = currentPathname()) {
+  const page = `${BASE_URL}${PRICING_CALCULATOR_SLUG}`
+  return pathname === page || pathname === `${page}/` || pathname === `${page}/index.html`
+}
+
 export function isLandingPath(pathname: string = currentPathname()) {
   return pathname === BASE_URL || pathname === BASE_URL.replace(/\/$/, '') || pathname === `${BASE_URL}index.html`
 }
