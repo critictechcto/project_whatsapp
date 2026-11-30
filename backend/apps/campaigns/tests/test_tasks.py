@@ -244,7 +244,7 @@ def test_scheduled_campaign_pauses_when_the_plan_lost_campaigns(
     launched, workspace, commit, fake_graph
 ):
     campaign, _ = launched(1, scheduled_at=timezone.now() + timedelta(hours=1))
-    set_plan(workspace, "sell")  # downgraded to a plan without campaigns
+    set_plan(workspace, "seller")  # downgraded to a plan without campaigns
     Campaign.objects.filter(pk=campaign.pk).update(
         scheduled_at=timezone.now() - timedelta(minutes=1)
     )

@@ -392,7 +392,7 @@ def test_public_plans_need_no_authentication_or_workspace():
     assert response.status_code == 200, response.content
     body = response.json()
     assert body["gst_rate_percent"] == 18
-    assert [plan["id"] for plan in body["plans"]] == ["sell", "engage", "complete"]
+    assert [plan["id"] for plan in body["plans"]] == ["seller", "marketer", "complete"]
     assert body["plans"][2]["monthly_price_paise"] == 199_900
     assert body["plans"][2]["annual_price_paise"] == 1_999_000
     assert body["plans"][2]["limits"] == {"whatsapp_numbers": 2, "members": 5, "contacts": None}
@@ -419,11 +419,11 @@ def test_public_plans_answer_not_modified_until_a_price_changes():
 
 
 def test_public_plans_list_active_plans_only():
-    Plan.objects.filter(slug="sell").update(is_active=False)
+    Plan.objects.filter(slug="seller").update(is_active=False)
 
     body = APIClient().get(PUBLIC_PLANS).json()
 
-    assert [plan["id"] for plan in body["plans"]] == ["engage", "complete"]
+    assert [plan["id"] for plan in body["plans"]] == ["marketer", "complete"]
 
 
 def test_public_plans_include_meta_rates_from_settings(settings):
@@ -490,6 +490,6 @@ def test_plan_list_and_subscription_have_null_prices_for_unbuyable_intervals(aut
         199_900,
         None,
     )
-    assert plans["sell"]["monthly_price_paise"] is None
+    assert plans["seller"]["monthly_price_paise"] is None
     assert subscription.status_code == 200
     assert subscription.json()["plan"]["annual_price_paise"] is None

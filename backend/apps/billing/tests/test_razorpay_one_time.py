@@ -347,7 +347,7 @@ def test_an_active_prepaid_plan_may_pay_once_again(
 ):
     make_prepaid(workspace)
 
-    assert pay_once(auth_client, "sell", "annual")["order_id"] == "order_fake000001"
+    assert pay_once(auth_client, "seller", "annual")["order_id"] == "order_fake000001"
 
 
 def test_autopay_after_a_prepaid_period_ends_clears_prepaid(
@@ -358,7 +358,7 @@ def test_autopay_after_a_prepaid_period_ends_clears_prepaid(
     expired.save()
     subscription_id = (
         auth_client()
-        .post(CHECKOUT, {"plan_id": "sell", "interval": "monthly"}, format="json")
+        .post(CHECKOUT, {"plan_id": "seller", "interval": "monthly"}, format="json")
         .json()["subscription_id"]
     )
     now = timezone.now()
@@ -374,7 +374,7 @@ def test_autopay_after_a_prepaid_period_ends_clears_prepaid(
     )
 
     body = auth_client().get(SUBSCRIPTION).json()
-    assert (body["status"], body["plan"]["id"]) == ("active", "sell")
+    assert (body["status"], body["plan"]["id"]) == ("active", "seller")
     assert (body["provider"], body["payment_mode"], body["auto_renews"]) == (
         "razorpay",
         "autopay",
@@ -391,7 +391,7 @@ def test_cancelling_an_autopay_checkout_after_a_prepaid_plan_cancels_it_at_razor
     expired.save()
     subscription_id = (
         auth_client()
-        .post(CHECKOUT, {"plan_id": "sell", "interval": "monthly"}, format="json")
+        .post(CHECKOUT, {"plan_id": "seller", "interval": "monthly"}, format="json")
         .json()["subscription_id"]
     )
 
@@ -591,13 +591,13 @@ def test_paying_again_for_the_same_plan_extends_the_period(
 
 def test_changing_plan_starts_a_new_period(auth_client, workspace, profile, fake_razorpay):
     make_razorpay_prepaid_active(workspace, plan="complete", interval="monthly", days_left=20)
-    order_id = paid_order(auth_client, fake_razorpay, plan_id="sell", interval="annual")
+    order_id = paid_order(auth_client, fake_razorpay, plan_id="seller", interval="annual")
 
     auth_client().post(VERIFY, verify_body(order_id), format="json")
 
     subscription = Subscription.objects.get(workspace=workspace)
     now = timezone.now()
-    assert (subscription.plan_id, subscription.interval) == ("sell", "annual")
+    assert (subscription.plan_id, subscription.interval) == ("seller", "annual")
     assert approx(subscription.current_period_start, now)
     assert approx(subscription.current_period_end, now + timedelta(days=365))
 
@@ -607,7 +607,7 @@ def test_paying_once_replaces_an_open_autopay_checkout(
 ):
     subscription_id = (
         auth_client()
-        .post(CHECKOUT, {"plan_id": "sell", "interval": "monthly"}, format="json")
+        .post(CHECKOUT, {"plan_id": "seller", "interval": "monthly"}, format="json")
         .json()["subscription_id"]
     )
     order_id = paid_order(auth_client, fake_razorpay)

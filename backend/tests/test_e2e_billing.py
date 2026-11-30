@@ -37,7 +37,7 @@ def _razorpay_plan_ids(settings):
         **settings.RAZORPAY_PLAN_IDS,
         **{
             slug: {"monthly": f"plan_test_{slug}_monthly", "annual": f"plan_test_{slug}_annual"}
-            for slug in ("sell", "engage", "complete")
+            for slug in ("seller", "marketer", "complete")
         },
     }
 

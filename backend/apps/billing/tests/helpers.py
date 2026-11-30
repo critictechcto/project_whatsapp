@@ -123,7 +123,7 @@ def subscription_event(
     event: str,
     subscription_id: str,
     *,
-    plan_id: str = "plan_test_sell_monthly",
+    plan_id: str = "plan_test_seller_monthly",
     status: str = "active",
     current_start: int | None = None,
     current_end: int | None = None,

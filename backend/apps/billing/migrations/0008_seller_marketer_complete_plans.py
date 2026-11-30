@@ -1,4 +1,4 @@
-"""Add the Sell / Engage / Complete catalogue and retire Starter, Growth and Pro (2026-11-30).
+"""Add the Seller / Marketer / Complete catalogue and retire Starter, Growth and Pro (2026-11-30).
 
 A frozen copy of ``apps.billing.plans.DEFAULT_PLANS`` so later catalogue edits don't rewrite
 history. Prices come from Razorpay plans, set in admin. The legacy plans stay (inactive), so
@@ -14,14 +14,14 @@ CAMPAIGNS = "campaigns"
 _MARKETING = ["campaigns", "scheduled_campaigns", "keyword_automations"]
 
 PLANS = {
-    "sell": {
-        "name": "Sell",
+    "seller": {
+        "name": "Seller",
         "limits": {"whatsapp_numbers": 1, "members": 3, "contacts": None},
         "features": ["commerce", "analytics"],
         "sort_order": 10,
     },
-    "engage": {
-        "name": "Engage",
+    "marketer": {
+        "name": "Marketer",
         "limits": {"whatsapp_numbers": 1, "members": 3, "contacts": None},
         "features": [*_MARKETING, "analytics"],
         "sort_order": 20,

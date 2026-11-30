@@ -77,7 +77,7 @@ Billing uses Razorpay, and Razorpay plans are the only source of plan prices. Up
 2. In Django admin (`/admin/` → Billing → Plans), paste each plan's two ids and save. UpChatz fetches each plan and refuses an id that doesn't exist (for example a test id with live keys), has the wrong period or isn't in INR. The dashboard, Pay once, Auto-pay and the public website then use these prices.
    `RAZORPAY_PLAN_IDS` in `.env` still works as a fallback for plans without ids in admin:
    ```
-   RAZORPAY_PLAN_IDS={"sell": {"monthly": "plan_…", "annual": "plan_…"}, "engage": {"monthly": "plan_…", "annual": "plan_…"}, "complete": {"monthly": "plan_…", "annual": "plan_…"}}
+   RAZORPAY_PLAN_IDS={"seller": {"monthly": "plan_…", "annual": "plan_…"}, "marketer": {"monthly": "plan_…", "annual": "plan_…"}, "complete": {"monthly": "plan_…", "annual": "plan_…"}}
    ```
 3. Set the API keys: `RAZORPAY_TEST_API_KEY_ID`/`RAZORPAY_TEST_API_KEY_SECRET` (`rzp_test_…`) and `RAZORPAY_API_KEY_ID`/`RAZORPAY_API_KEY_SECRET` (`rzp_live_…`). `RAZORPAY_ENV` (`test` by default, or `live`) picks the pair; a key from the other mode stops settings from loading, and optionally `RAZORPAY_TIMEOUT` (seconds, default 20).
 4. Set the seller details printed on GST invoices:

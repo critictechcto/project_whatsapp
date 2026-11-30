@@ -1,7 +1,7 @@
 """The default plan catalogue (names, limits, features). Prices come from Razorpay plans
 (``apps.billing.prices``); the marketing copy in ``frontend/src/config/site.ts`` must match.
 
-The data migration ``0008_sell_engage_complete_plans`` seeds the same values;
+The data migration ``0008_seller_marketer_complete_plans`` seeds the same values;
 :func:`ensure_default_plans` re-creates missing rows (for example after a transactional test
 flushed the table) without overwriting plans an admin has edited.
 """
@@ -10,7 +10,7 @@ TRIAL_PLAN_SLUG = "complete"
 TRIAL_DAYS = 14
 
 # Plans split by what the business does (docs/contracts/billing-razorpay.md, "Plan catalogue"):
-# Sell = the WhatsApp store, Engage = campaigns and automations, Complete = both. The inbox,
+# Seller = the WhatsApp store, Marketer = campaigns and automations, Complete = both. The inbox,
 # templates, contacts and welcome/away rules are on every plan. Contacts are unlimited (None).
 # Migration 0008 seeds the same values and retires the legacy starter/growth/pro rows.
 COMMERCE_FEATURE = "commerce"
@@ -21,15 +21,15 @@ LEGACY_PLAN_SLUGS = ("starter", "growth", "pro")
 
 DEFAULT_PLANS: tuple[dict, ...] = (
     {
-        "slug": "sell",
-        "name": "Sell",
+        "slug": "seller",
+        "name": "Seller",
         "limits": {"whatsapp_numbers": 1, "members": 3, "contacts": None},
         "features": [COMMERCE_FEATURE, ANALYTICS_FEATURE],
         "sort_order": 10,
     },
     {
-        "slug": "engage",
-        "name": "Engage",
+        "slug": "marketer",
+        "name": "Marketer",
         "limits": {"whatsapp_numbers": 1, "members": 3, "contacts": None},
         "features": [*_MARKETING_FEATURES, ANALYTICS_FEATURE],
         "sort_order": 20,

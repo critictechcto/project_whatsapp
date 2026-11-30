@@ -30,11 +30,11 @@ CONTACTS = "contacts"
 METRICS = (WHATSAPP_NUMBERS, MEMBERS, CONTACTS)
 
 # Features a plan may include (Plan.features values).
-CAMPAIGNS = "campaigns"  # creating, launching and resuming campaigns; Engage and Complete
+CAMPAIGNS = "campaigns"  # creating, launching and resuming campaigns; Marketer and Complete
 SCHEDULED_CAMPAIGNS = "scheduled_campaigns"
 KEYWORD_AUTOMATIONS = "keyword_automations"
 API_ACCESS = "api_access"
-COMMERCE = "commerce"  # the WhatsApp store (catalog, carts, orders); Sell and Complete
+COMMERCE = "commerce"  # the WhatsApp store (catalog, carts, orders); Seller and Complete
 ANALYTICS = "analytics"  # reports under /api/v1/analytics/; every current plan
 FEATURES = (CAMPAIGNS, SCHEDULED_CAMPAIGNS, KEYWORD_AUTOMATIONS, API_ACCESS, COMMERCE, ANALYTICS)
 

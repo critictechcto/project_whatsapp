@@ -252,7 +252,7 @@ def test_payment_issue_counts_131042_failures_in_the_last_7_days(client, convers
 # --- access, isolation, caching, queries ---------------------------------------------------------
 
 
-@pytest.mark.parametrize("plan", ["sell", "engage", "complete"])
+@pytest.mark.parametrize("plan", ["seller", "marketer", "complete"])
 def test_every_plan_can_read(client, workspace, plan):
     set_plan(workspace, plan)
 

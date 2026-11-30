@@ -1,10 +1,10 @@
 # Pricing research and decisions (2026-11-30)
 
-Why UpChatz sells **Sell / Engage / Complete** at these prices. The plan catalogue (limits, features, slugs) is in `docs/contracts/billing-razorpay.md` → "Plan catalogue". Figures are from vendors' public pricing pages and trade press on 30 Nov 2026, in ₹ per month before GST unless noted. Re-check them before relying on them; vendors change prices often.
+Why UpChatz sells **Seller / Marketer / Complete** at these prices. The plan catalogue (limits, features, slugs) is in `docs/contracts/billing-razorpay.md` → "Plan catalogue". Figures are from vendors' public pricing pages and trade press on 30 Nov 2026, in ₹ per month before GST unless noted. Re-check them before relying on them; vendors change prices often.
 
 ## Decision
 
-| | Sell (WhatsApp store) | Engage (marketing and leads) | Complete (both) |
+| | Seller (WhatsApp store) | Marketer (marketing and leads) | Complete (both) |
 |---|---|---|---|
 | Monthly | ₹1,499 | ₹999 | ₹1,999 |
 | Annual (20% off) | ₹14,390 | ₹9,590 | ₹19,190 |
@@ -21,21 +21,21 @@ Why UpChatz sells **Sell / Engage / Complete** at these prices. The plan catalog
 ### Why split by goal and not by size
 - **The products work independently.** Selling on WhatsApp (store, orders, payments) and marketing (campaigns, automations, leads) are each useful on their own, so customers pay only for the side they use. Each side gets a low entry price.
 - **It matches what customers already tell us.** The plans mirror the onboarding goal picker (`Workspace.Goal`: sell / marketing / support).
-- **Complete is a natural upgrade.** It costs ₹499 less than Sell + Engage bought separately (₹2,498).
+- **Complete is a natural upgrade.** It costs ₹499 less than Seller + Marketer bought separately (₹2,498).
 - **Trade-offs we accept:**
   - A seller who also wants to broadcast offers must move to Complete.
   - More seats or numbers come only through Complete or Enterprise until add-ons exist.
 
 ### Why these prices
-- **Sell at ₹1,499.** Commerce costs more elsewhere:
+- **Seller at ₹1,499.** Commerce costs more elsewhere:
   - AiSensy sells its chatbot/catalog as a ₹2,500 add-on on top of ₹1,500.
   - Interakt starts commerce at Growth, ₹2,799.
   - DoubleTick puts its chatbot on the ₹7,700 plan.
   - Zoko takes 3% of order value.
-- **Engage at ₹999.** Below AiSensy Basic (about ₹1,500), WATI (₹2,699) and Interakt (₹2,799). It offsets the separate Meta bill and is an easy first purchase.
+- **Marketer at ₹999.** Below AiSensy Basic (about ₹1,500), WATI (₹2,699) and Interakt (₹2,799). It offsets the separate Meta bill and is an easy first purchase.
 - **Annual at 20% off.** Inside the market's 10–25% range, and matches Interakt.
   - Complete annual (₹19,190) is above the RBI ₹15,000 limit for recurring debits without extra authentication, so auto-pay renewals need the customer's approval. Pay once is unaffected.
-  - If GST (18%) is ever added, Sell annual also crosses ₹15,000.
+  - If GST (18%) is ever added, Seller annual also crosses ₹15,000.
 
 ## Meta's pricing in India (what customers pay Meta)
 - **Rates per message, before 18% GST:**
@@ -63,8 +63,8 @@ Both give at most ₹50–200 of trial credit. Paying Meta directly is therefore
   - about 9.2 crore registered MSMEs (Udyam, Jul 2026).
   Forecasts for the API market disagree, and none covers WhatsApp alone.
 - **Who we're for:**
-  - Sell: small shops, restaurants, home bakers, D2C sellers, and salons and clinics taking bookings.
-  - Engage: coaching, real estate, services, B2B, and brands running offers.
+  - Seller: small shops, restaurants, home bakers, D2C sellers, and salons and clinics taking bookings.
+  - Marketer: coaching, real estate, services, B2B, and brands running offers.
 - **What they'll pay:** there's no hard data on willingness to pay. Common price bands are ₹999, ₹2,499–2,999 and ₹3,499–3,999 a month, and buyers are very price-sensitive. Expect complaints about Meta charges now that replies are no longer free.
 - **The free alternative is the WhatsApp Business app.** It offers:
   - a free catalog, labels, quick replies and pay-by-QR;
@@ -104,4 +104,4 @@ Both give at most ₹50–200 of trial credit. Paying Meta directly is therefore
 ## Later options (not decided)
 - Seat and number add-ons, or a Pro plan above Complete, once custom roles, the audit log, flows or the developer API are built.
 - A prepaid message wallet (UpChatz billing Meta charges itself). This needs a Meta Solution Partner credit line.
-- A higher Sell plan based on order volume.
+- A higher Seller plan based on order volume.
