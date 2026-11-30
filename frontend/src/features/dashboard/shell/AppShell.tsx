@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import { Menu } from 'lucide-react'
 import { Drawer } from '../../../components/app'
 import { cn } from '../../../lib/cn'
@@ -46,6 +46,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 function ShellFrame({ children }: { children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const closeMenu = useCallback(() => setMenuOpen(false), [])
   const { workspace } = useWorkspace()
   const navigating = useSlowNavigation()
 
@@ -94,7 +95,7 @@ function ShellFrame({ children }: { children: ReactNode }) {
       </div>
 
       <Drawer open={menuOpen} onOpenChange={setMenuOpen} side="left" width="max-w-72" title={site.name}>
-        <SidebarContent className="h-full" onNavigate={() => setMenuOpen(false)} />
+        <SidebarContent className="h-full" onNavigate={closeMenu} />
       </Drawer>
 
       <OnboardingGate />
