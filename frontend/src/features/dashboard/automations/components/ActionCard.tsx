@@ -18,6 +18,7 @@ import { VariableSourceFields } from '../../campaigns/components/VariableSourceF
 import { defaultBodySource } from '../../campaigns/variables'
 import { useTagOptions, useTemplate } from '../../campaigns/wizard/queries'
 import { actionLabels, useCollections, useMembers, type AutomationActionType } from '../api'
+import { useFlows } from '../flows/api'
 import {
   actionTypes,
   DEFAULT_CONFIRMATION,
@@ -28,6 +29,53 @@ import {
   MAX_OPT_IN_TEXT,
   type RuleFormValues,
 } from '../ruleForm'
+
+/** Flow picker for Start a flow. Only active flows can start; a saved choice that's no longer active stays listed. */
+function StartFlowField({ index, readOnly }: { index: number; readOnly: boolean }) {
+  const {
+    control,
+    register,
+    formState: { errors },
+  } = useFormContext<RuleFormValues>()
+  const { workspaceId, can } = useWorkspace()
+  const flows = useFlows(workspaceId)
+  const flowId = useWatch({ control, name: `actions.${index}.flow_id` })
+  const flowsPath = `/app/w/${workspaceId}/automations/flows`
+  const all = flows.data ?? []
+  const active = all.filter((flow) => flow.status === 'active')
+  const current = all.find((flow) => flow.id === flowId && flow.status !== 'active')
+  const options = [
+    ...active.map((flow) => ({ value: flow.id, label: flow.name })),
+    ...(current ? [{ value: current.id, label: `${current.name} (${current.status === 'paused' ? 'paused' : 'not published'})` }] : []),
+  ]
+
+  return (
+    <Field
+      label="Flow"
+      hint="Starts the flow's published version in this conversation. Only active flows are listed."
+      error={errors.actions?.[index]?.flow_id?.message}
+      required
+    >
+      {flows.data && options.length === 0 ? (
+        <p className="text-sm text-muted">
+          {all.length === 0 ? 'No flows yet.' : 'None of your flows is active. Publish a flow to start it from a rule.'}{' '}
+          {can('admin') && (
+            <Link to={flowsPath} className="text-accent-2 underline underline-offset-4">
+              {all.length === 0 ? 'Create a flow' : 'Go to flows'}
+            </Link>
+          )}
+        </p>
+      ) : (
+        <Select
+          {...register(`actions.${index}.flow_id`)}
+          disabled={readOnly || flows.isPending}
+          placeholder={flows.isPending ? 'Loading flows…' : 'Choose a flow'}
+          options={options}
+        />
+      )}
+    </Field>
+  )
+}
 
 type ActionCardProps = {
   index: number
@@ -96,7 +144,7 @@ export function ActionCard({ index, count, onMove, onRemove, readOnly }: ActionC
         <Field label="Do this">
           <Select
             value={type}
-            options={actionTypes.filter((value) => value !== 'start_flow').map((value) => ({ value, label: actionLabels[value] }))}
+            options={actionTypes.map((value) => ({ value, label: actionLabels[value] }))}
             onChange={(event) =>
               setValue(`actions.${index}`, emptyAction(event.target.value as AutomationActionType), { shouldDirty: true })
             }
@@ -267,6 +315,8 @@ export function ActionCard({ index, count, onMove, onRemove, readOnly }: ActionC
             </div>
           </div>
         )}
+
+        {type === 'start_flow' && <StartFlowField index={index} readOnly={readOnly} />}
 
         {type === 'close_conversation' && (
           <p className="text-sm text-muted">Closes the conversation. It opens again when the customer writes back.</p>

@@ -23,6 +23,26 @@ export const routes: AreaRoute[] = [
     lazy: async () => ({ Component: (await import('./RunLogPage')).RunLogPage }),
   },
   {
+    path: 'automations/flows',
+    handle: { title: 'Flows' },
+    lazy: async () => ({ Component: (await import('./flows/FlowsPage')).FlowsPage }),
+  },
+  {
+    path: 'automations/flows/sessions',
+    handle: { title: 'Flow sessions' },
+    lazy: async () => ({ Component: (await import('./flows/FlowSessionsPage')).FlowSessionsPage }),
+  },
+  {
+    path: 'automations/flows/:id',
+    handle: { title: 'Flow' },
+    lazy: async () => ({ Component: (await import('./flows/editor/FlowEditorPage')).FlowEditorPage }),
+  },
+  {
+    path: 'automations/flows/:id/sessions',
+    handle: { title: 'Flow sessions' },
+    lazy: async () => ({ Component: (await import('./flows/FlowSessionsPage')).FlowSessionsPage }),
+  },
+  {
     path: 'automations/:id',
     handle: { title: 'Automation rule' },
     lazy: async () => ({ Component: (await import('./RuleEditorPage')).RuleEditorPage }),
