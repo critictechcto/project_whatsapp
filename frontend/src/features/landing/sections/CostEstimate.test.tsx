@@ -65,12 +65,12 @@ describe('Cost estimate', () => {
     expect(total()).toBe('₹88,493')
   })
 
-  it('drops the store add-on for Engage and shows a neutral line when nothing is saved', async () => {
+  it('drops the store add-on for Marketer and shows a neutral line when nothing is saved', async () => {
     const user = userEvent.setup()
     await renderReady()
     expect(screen.getByLabelText('Store or chatbot add-on, per month')).toHaveValue('2500')
 
-    await user.click(screen.getByRole('button', { name: 'Engage' }))
+    await user.click(screen.getByRole('button', { name: 'Marketer' }))
     expect(screen.queryByLabelText('Store or chatbot add-on, per month')).not.toBeInTheDocument()
     expect(screen.getByLabelText('WhatsApp numbers')).toHaveValue('1')
 
@@ -93,9 +93,9 @@ describe('Cost estimate', () => {
     expect(within(included).getByText('Campaigns and keyword automations')).toBeInTheDocument()
     expect(within(included).getByText('Bookings with advance payment')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Engage' }))
-    const engage = screen.getByRole('table', { name: /Included with the UpChatz Engage plan/ })
-    expect(within(engage).queryByText('Bookings with advance payment')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Marketer' }))
+    const marketer = screen.getByRole('table', { name: /Included with the UpChatz Marketer plan/ })
+    expect(within(marketer).queryByText('Bookings with advance payment')).not.toBeInTheDocument()
   })
 
   it('keeps the checklist and the line-by-line charges behind disclosures on phones', async () => {

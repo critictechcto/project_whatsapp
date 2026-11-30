@@ -205,6 +205,9 @@ export function Pricing() {
                     )}
                     <h3 className="text-[18px] font-semibold">{plan.name}</h3>
                     <p className="mt-1.5 text-[14.5px] text-muted">{plan.blurb}</p>
+                    <p className="mt-3 rounded-md bg-paper-2 px-3 py-2 text-[13px] leading-snug text-ink/80">
+                      <span className="font-semibold text-ink">Best for:</span> {plan.bestFor}
+                    </p>
 
                     <p className="mt-7 flex items-baseline gap-1.5">
                       {shownPrice === null ? <PricePlaceholder /> : <PlanPrice amount={shownPrice} />}

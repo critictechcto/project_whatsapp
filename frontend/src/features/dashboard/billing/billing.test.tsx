@@ -132,7 +132,7 @@ describe('billing', () => {
   }, 30_000)
 
   it('keeps a pay-once plan from switching to auto-pay until its period ends', async () => {
-    setMockPlan(ids.kaveriClinic, 'sell')
+    setMockPlan(ids.kaveriClinic, 'seller')
     signIn(ids.farhan)
     const { user } = renderDashboard(`/app/w/${ids.kaveriClinic}/billing/plans?interval=annual`)
 
@@ -143,7 +143,7 @@ describe('billing', () => {
     await user.click(screen.getByRole('radio', { name: 'Pay once' }))
     expect(screen.queryByText('You can switch to auto-pay when your paid period ends.')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Choose Complete' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Renew Sell' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Renew Seller' })).toBeEnabled()
   })
 
   it('requires a valid phone, pays with Cashfree and activates the plan at once', async () => {
@@ -197,7 +197,7 @@ describe('billing', () => {
       ),
     )
     setMockCheckoutProvider('cashfree')
-    setMockPlan(ids.kaveriClinic, 'sell')
+    setMockPlan(ids.kaveriClinic, 'seller')
     signIn(ids.farhan)
     const { user, router } = renderDashboard(`/app/w/${ids.kaveriClinic}/billing/plans`)
 
@@ -209,12 +209,12 @@ describe('billing', () => {
     expect(router.state.location.pathname).toBe(`/app/w/${ids.kaveriClinic}/billing/plans`)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Choose Complete' })).toBeEnabled())
     // The prepaid plan is still current and can be renewed from here.
-    expect(screen.getByRole('button', { name: 'Choose Sell' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Choose Seller' })).toBeInTheDocument()
   })
 
   it('renews a Cashfree plan from the end of the paid period', async () => {
     setMockCheckoutProvider('cashfree')
-    setMockPlan(ids.kaveriClinic, 'sell')
+    setMockPlan(ids.kaveriClinic, 'seller')
     signIn(ids.farhan)
     const { user } = renderDashboard(`/app/w/${ids.kaveriClinic}/billing`)
 
@@ -225,7 +225,7 @@ describe('billing', () => {
     await user.click(screen.getByRole('button', { name: 'Renew' }))
 
     const renewedEnd = formatDate(new Date(new Date(kaveriPeriodEnd()).getTime() + 365 * 86_400_000).toISOString(), 'Asia/Kolkata')
-    expect(await screen.findByText(`Your Sell plan is paid until ${renewedEnd}.`)).toBeInTheDocument()
+    expect(await screen.findByText(`Your Seller plan is paid until ${renewedEnd}.`)).toBeInTheDocument()
     expect(cashfreeOpened).toHaveBeenCalledTimes(1)
     expect(await screen.findByText(new RegExp(`^Paid until ${renewedEnd}`))).toBeInTheDocument()
   })
@@ -235,7 +235,7 @@ describe('billing', () => {
     const { user } = renderDashboard(`/app/w/${ids.sharmaSweets}/billing/plans`)
 
     const cards = await screen.findAllByRole('listitem', { name: / plan$/ })
-    expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Sell plan', 'Engage plan', 'Complete plan'])
+    expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Seller plan', 'Marketer plan', 'Complete plan'])
     expect(within(cards[0]).getByText('₹1,499')).toBeInTheDocument()
     expect(within(cards[1]).getByText('₹999')).toBeInTheDocument()
     expect(within(cards[2]).getByText('₹1,999')).toBeInTheDocument()
@@ -254,9 +254,9 @@ describe('billing', () => {
   })
 
   it.each([
-    [['sell'], 'Sell'],
-    [['marketing'], 'Engage'],
-    [['support', 'marketing'], 'Engage'],
+    [['sell'], 'Seller'],
+    [['marketing'], 'Marketer'],
+    [['support', 'marketing'], 'Marketer'],
     [['sell', 'support'], 'Complete'],
     [[], 'Complete'],
   ] as const)('preselects a plan from the goals %j during the trial', async (goals, planName) => {
@@ -309,7 +309,7 @@ describe('billing', () => {
     server.use(
       http.untyped.get(apiUrl('/api/v1/billing/plans/'), () =>
         Response.json([
-          { id: 'sell', name: 'Sell', monthly_price_paise: 149900, annual_price_paise: 1439000, ...base },
+          { id: 'seller', name: 'Seller', monthly_price_paise: 149900, annual_price_paise: 1439000, ...base },
           { id: 'complete', name: 'Complete', monthly_price_paise: 199900, annual_price_paise: null, ...base },
         ] satisfies Schemas['Plan'][]),
       ),
@@ -320,7 +320,7 @@ describe('billing', () => {
     expect(await screen.findByText('Not available')).toBeInTheDocument()
     expect(screen.getByText("Annual billing can't be bought right now.")).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Choose Complete' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Choose Sell' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Choose Seller' })).toBeEnabled()
     // The recommended plan has no annual price, so the toggle doesn't promise a saving.
     expect(screen.getByRole('radio', { name: 'Annual' })).toBeInTheDocument()
 

@@ -58,7 +58,7 @@ describe('offer codes list', () => {
   })
 
   it('shows the upgrade panel when the plan lacks commerce', async () => {
-    setMockPlan(ids.sharmaSweets, 'engage')
+    setMockPlan(ids.sharmaSweets, 'marketer')
     signIn()
     renderDashboard(base)
     expect(await screen.findByRole('heading', { name: 'Offer codes come with selling on WhatsApp' })).toBeInTheDocument()

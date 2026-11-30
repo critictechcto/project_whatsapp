@@ -35,7 +35,7 @@ export type MetaRates = {
 
 export type PublicPrices = {
   gstRatePercent: number
-  /** Keyed by plan id ('sell', 'engage', 'complete'), matching `plans` in config/site.ts. */
+  /** Keyed by plan id ('seller', 'marketer', 'complete'), matching `plans` in config/site.ts. */
   byPlan: Record<string, PlanPrices>
   /** Null when the response has no usable rates. */
   metaRates: MetaRates | null

@@ -8,26 +8,26 @@ const ws = `/app/w/${ids.sharmaSweets}`
 const slow = { timeout: 20_000 }
 
 describe('plan gates', () => {
-  it('shows a campaigns upgrade panel on Sell and keeps the nav item', async () => {
-    setMockPlan(ids.sharmaSweets, 'sell')
+  it('shows a campaigns upgrade panel on Seller and keeps the nav item', async () => {
+    setMockPlan(ids.sharmaSweets, 'seller')
     signIn()
     renderDashboard(`${ws}/campaigns`)
     expect(await screen.findByRole('heading', { name: "Campaigns aren't included in your plan" }, slow)).toBeInTheDocument()
-    expect(await screen.findByText('Included in Engage and Complete.', undefined, slow)).toBeInTheDocument()
+    expect(await screen.findByText('Included in Marketer and Complete.', undefined, slow)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Compare plans' })).toHaveAttribute('href', `${ws}/billing/plans`)
     expect(screen.getAllByRole('link', { name: /Campaigns/ }).length).toBeGreaterThan(0)
   })
 
-  it('shows a catalog upgrade panel on Engage', async () => {
-    setMockPlan(ids.sharmaSweets, 'engage')
+  it('shows a catalog upgrade panel on Marketer', async () => {
+    setMockPlan(ids.sharmaSweets, 'marketer')
     signIn()
     renderDashboard(`${ws}/catalog`)
     expect(await screen.findByRole('heading', { name: "Selling on WhatsApp isn't included in your plan" }, slow)).toBeInTheDocument()
-    expect(await screen.findByText('Included in Sell and Complete.', undefined, slow)).toBeInTheDocument()
+    expect(await screen.findByText('Included in Seller and Complete.', undefined, slow)).toBeInTheDocument()
   })
 
-  it('gates orders on Engage too', async () => {
-    setMockPlan(ids.sharmaSweets, 'engage')
+  it('gates orders on Marketer too', async () => {
+    setMockPlan(ids.sharmaSweets, 'marketer')
     signIn()
     renderDashboard(`${ws}/orders`)
     expect(await screen.findByRole('heading', { name: "Selling on WhatsApp isn't included in your plan" }, slow)).toBeInTheDocument()

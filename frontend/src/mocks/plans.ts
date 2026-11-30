@@ -9,19 +9,19 @@ type Plan = Schemas['Plan']
 
 const marketing = ['campaigns', 'scheduled_campaigns', 'keyword_automations']
 
-/** Active plans in display (sort) order: Sell 10, Engage 20, Complete 30. */
+/** Active plans in display (sort) order: Seller 10, Marketer 20, Complete 30. */
 export const mockPlans: Plan[] = [
   {
-    id: 'sell',
-    name: 'Sell',
+    id: 'seller',
+    name: 'Seller',
     monthly_price_paise: 149_900,
     annual_price_paise: 1_439_000,
     limits: { whatsapp_numbers: 1, members: 3, contacts: null },
     features: ['commerce', 'analytics'],
   },
   {
-    id: 'engage',
-    name: 'Engage',
+    id: 'marketer',
+    name: 'Marketer',
     monthly_price_paise: 99_900,
     annual_price_paise: 959_000,
     limits: { whatsapp_numbers: 1, members: 3, contacts: null },
