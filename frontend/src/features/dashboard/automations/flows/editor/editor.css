@@ -1,0 +1,61 @@
+/* Flow canvas: React Flow restyled with the dashboard tokens. */
+.flow-canvas .react-flow {
+  --xy-background-color: var(--color-paper);
+  --xy-edge-stroke: var(--color-muted);
+  --xy-edge-stroke-selected: var(--color-accent);
+  --xy-edge-stroke-width: 1.5;
+  --xy-connectionline-stroke: var(--color-accent);
+  --xy-handle-background-color: var(--color-card);
+  --xy-handle-border-color: var(--color-muted);
+  --xy-minimap-background-color: var(--color-card);
+  --xy-minimap-mask-background-color: rgb(16 39 31 / 0.08);
+  --xy-controls-button-background-color: var(--color-card);
+  --xy-controls-button-background-color-hover: var(--color-paper-2);
+  --xy-controls-button-color: var(--color-ink-2);
+  --xy-controls-button-border-color: var(--color-line);
+  --xy-node-boxshadow-selected: none;
+  font-family: var(--font-sans);
+}
+
+.flow-canvas .react-flow__node-flow {
+  border-radius: 0.75rem;
+}
+
+.flow-canvas .react-flow__node-flow:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.flow-canvas .flow-handle {
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+}
+
+.flow-canvas .flow-handle-target {
+  width: 14px;
+  height: 8px;
+  border-radius: 4px;
+}
+
+.flow-canvas .flow-handle-missing {
+  border-color: var(--color-amber);
+  background: var(--color-amber-soft);
+}
+
+/* Easier to grab on touch screens. */
+@media (pointer: coarse) {
+  .flow-canvas .flow-handle {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+.flow-canvas .react-flow__controls-button {
+  width: 32px;
+  height: 32px;
+}
+
+.flow-canvas .react-flow__edge.selected .react-flow__edge-path {
+  stroke-width: 2.5;
+}
