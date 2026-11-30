@@ -5,6 +5,7 @@
  * messages series, the by-source and by-category rows, the templates table and the commerce report.
  */
 import { db } from '../../../mocks/db'
+import { mockHasFeature } from '../billing/mocks'
 import { ids, seedTemplates } from '../../../mocks/seed'
 import type { Schemas } from '../../../api/types'
 import { addDays, daysInRange, eachDate, previousRange, type DateRange } from './range'
@@ -28,11 +29,6 @@ type DecimalRate = string | null
 /** Days of seeded history, ending today. */
 export const SEEDED_DAYS = 90
 
-/** Plan features per workspace in the mock: Sharma Sweets is on the Growth trial with commerce; Kaveri is on Starter. */
-export const mockPlanFeatures: Record<string, { analytics: boolean; commerce: boolean }> = {
-  [ids.sharmaSweets]: { analytics: true, commerce: true },
-  [ids.kaveriClinic]: { analytics: false, commerce: false },
-}
 
 type Counts = { sent: number; delivered: number; read: number; failed: number }
 type OrderStatus = AnalyticsCommerce['by_status'][number]['status']
@@ -330,7 +326,7 @@ export function totals(workspaceId: string, range: DateRange, today: string): An
   const list = days(workspaceId, range, today)
   const all = zero()
   for (const counts of Object.values(sourceTotals(list))) add(all, counts)
-  const commerce = mockPlanFeatures[workspaceId]?.commerce ?? false
+  const commerce = mockHasFeature(workspaceId, 'commerce')
   const orders = list.flatMap((day) => day.orders)
   return {
     messages_sent: all.sent,

@@ -1,3 +1,4 @@
+import { withPlanFeature } from '../billing/planFeature'
 import type { AreaRoute } from '../registry/types'
 
 /**
@@ -8,11 +9,11 @@ export const routes: AreaRoute[] = [
   {
     path: 'orders',
     handle: { title: 'Orders' },
-    lazy: async () => ({ Component: (await import('./OrdersPage')).OrdersPage }),
+    lazy: () => withPlanFeature('commerce', 'Orders', import('./OrdersPage').then((m) => m.OrdersPage)),
   },
   {
     path: 'orders/:orderId',
     handle: { title: 'Order' },
-    lazy: async () => ({ Component: (await import('./OrderDetailPage')).OrderDetailPage }),
+    lazy: () => withPlanFeature('commerce', 'Orders', import('./OrderDetailPage').then((m) => m.OrderDetailPage)),
   },
 ]

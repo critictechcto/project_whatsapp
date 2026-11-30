@@ -5,15 +5,18 @@ import { useWorkspace } from '../../../lib/workspace'
 import { isFeatureUnavailable, useCommerceReport, useOverview } from './api'
 import { CommerceReport } from './components/CommerceReport'
 import { KpiCards } from './components/KpiCards'
+import { MetaSpendReport } from './components/MetaSpendReport'
 import { MessagesReport } from './components/MessagesReport'
+import { MetaPaymentIssueBanner } from './components/PaymentIssueBanner'
 import { RangeControl } from './components/RangeControl'
 import { ReportError } from './components/ReportStates'
 import { CampaignsReport, TeamReport, TemplatesReport } from './components/TableReports'
 import { UpgradePanel } from './components/UpgradePanel'
+import { currentMonth, isSelectableMonth } from './metaSpend'
 import { formatRangeLabel, previousRange, rangeFromSearch, todayIn } from './range'
 import type { DateRange } from './range'
 
-type ReportTab = 'messages' | 'templates' | 'campaigns' | 'team' | 'commerce'
+type ReportTab = 'messages' | 'templates' | 'campaigns' | 'team' | 'commerce' | 'meta'
 
 const tabLabels: Record<ReportTab, string> = {
   messages: 'Messages',
@@ -21,14 +24,22 @@ const tabLabels: Record<ReportTab, string> = {
   campaigns: 'Campaigns',
   team: 'Team',
   commerce: 'Commerce',
+  meta: 'Meta charges',
 }
 
-/** Workspace analytics: range in the URL (`?from=&to=`), KPIs vs the previous period, one tab per report. */
+/**
+ * Workspace analytics: range in the URL (`?from=&to=`), KPIs vs the previous period, one tab per report.
+ * The Meta charges tab (`?tab=meta&month=YYYY-MM`) works on every plan, so it also shows below the
+ * upgrade panel when the plan lacks analytics.
+ */
 export function AnalyticsPage() {
   const { timeZone } = useWorkspace()
   const [search, setSearch] = useSearchParams()
   const today = todayIn(timeZone)
   const { range, invalid } = rangeFromSearch(search, today)
+  const thisMonth = currentMonth(timeZone)
+  const requestedMonth = search.get('month')
+  const month = isSelectableMonth(requestedMonth, thisMonth) ? requestedMonth : thisMonth
 
   const overview = useOverview(range)
   const locked = overview.isError && isFeatureUnavailable(overview.error, 'analytics')
@@ -42,7 +53,7 @@ export function AnalyticsPage() {
   const requested = search.get('tab') as ReportTab | null
   const tab: ReportTab = requested && tabs.some((item) => item.value === requested) ? requested : 'messages'
 
-  function update(changes: { range?: DateRange; tab?: ReportTab }) {
+  function update(changes: { range?: DateRange; tab?: ReportTab; month?: string }) {
     setSearch(
       (current) => {
         const next = new URLSearchParams(current)
@@ -50,13 +61,17 @@ export function AnalyticsPage() {
           next.set('from', changes.range.from)
           next.set('to', changes.range.to)
         }
+        if (changes.month) {
+          if (changes.month === thisMonth) next.delete('month')
+          else next.set('month', changes.month)
+        }
         if (changes.tab) {
           if (changes.tab === 'messages') next.delete('tab')
           else next.set('tab', changes.tab)
         }
         return next
       },
-      { replace: Boolean(changes.tab) },
+      { replace: Boolean(changes.tab || changes.month) },
     )
   }
 
@@ -67,6 +82,7 @@ export function AnalyticsPage() {
       <div className="flex flex-col gap-6">
         <PageHeader title="Analytics" description="How your WhatsApp messages, campaigns, team and store are doing." />
         <UpgradePanel />
+        <MetaSpendReport month={month} onMonthChange={(next) => update({ month: next })} />
       </div>
     )
   }
@@ -83,6 +99,8 @@ export function AnalyticsPage() {
         }
         actions={<RangeControl range={range} today={today} onChange={(next) => update({ range: next })} />}
       />
+
+      {tab !== 'meta' && <MetaPaymentIssueBanner />}
 
       {invalid && (
         <p role="status" className="rounded-lg border border-amber/25 bg-amber-soft/70 px-3.5 py-2.5 text-sm text-ink-2">
@@ -102,6 +120,7 @@ export function AnalyticsPage() {
         {tab === 'campaigns' && <CampaignsReport range={range} />}
         {tab === 'team' && <TeamReport range={range} />}
         {tab === 'commerce' && <CommerceReport range={range} query={commerce} />}
+        {tab === 'meta' && <MetaSpendReport month={month} onMonthChange={(next) => update({ month: next })} />}
       </Tabs>
     </div>
   )

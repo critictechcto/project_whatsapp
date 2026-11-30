@@ -58,11 +58,23 @@ export const useCampaignsReport = (range: DateRange, enabled = true) => useRepor
 export const useTeamReport = (range: DateRange, enabled = true) => useReport('team', range, enabled)
 export const useCommerceReport = (range: DateRange, enabled = true) => useReport('commerce', range, enabled)
 
-/** 409 `feature_not_available` for a plan feature (`analytics` or `commerce`). */
-export function isFeatureUnavailable(error: unknown, feature: 'analytics' | 'commerce'): boolean {
+export type MetaSpend = Schemas['AnalyticsMetaSpend']
+
+/** Estimated Meta charges for a month (`YYYY-MM`, workspace time zone); any member, any plan. */
+export function useMetaSpend(month: string) {
+  const { workspaceId } = useWorkspace()
+  return useQuery({
+    queryKey: analyticsKeys.custom(workspaceId, 'meta-spend', { month }),
+    queryFn: ({ signal }) => unwrap(api.GET('/api/v1/analytics/meta-spend/', { params: { query: { month } }, signal })),
+    staleTime: 60_000,
+  })
+}
+
+/** 409 `feature_not_available` for a plan feature (`analytics`, `commerce` or, on the campaigns report, `campaigns`). */
+export function isFeatureUnavailable(error: unknown, feature: 'analytics' | 'commerce' | 'campaigns'): boolean {
   if (!isApiError(error, 'feature_not_available')) return false
   const details = error.details as { feature?: unknown } | null
-  // Details may be omitted; the analytics endpoints only gate on these two features.
+  // Details may be omitted; then any 409 `feature_not_available` counts.
   return !details || details.feature === undefined || details.feature === feature
 }
 

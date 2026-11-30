@@ -1,15 +1,16 @@
 import { ChartColumn } from 'lucide-react'
 import { Link } from 'react-router'
 import { buttonClasses } from '../../../../components/app'
-import { plans } from '../../../../config/site'
 import { useWorkspace } from '../../../../lib/workspace'
-
-/** First plan that lists analytics (Growth); later plans include everything before them. */
-const analyticsPlan = plans.find((plan) => plan.features.some((feature) => /analytics/i.test(feature)))
+import { plansWithFeatureLabel } from '../../billing/plans'
+import { usePlans } from '../../billing/queries'
 
 /** Shown instead of the reports when the plan lacks the `analytics` feature (409 `feature_not_available`). */
 export function UpgradePanel() {
   const { workspaceId, can } = useWorkspace()
+  const plans = usePlans()
+  // The offered plans that include analytics come from the API, so retired plans never show here.
+  const includedIn = plans.data ? plansWithFeatureLabel(plans.data, 'analytics') : null
   return (
     <section
       aria-labelledby="analytics-upgrade-title"
@@ -20,7 +21,7 @@ export function UpgradePanel() {
       </div>
       <div className="min-w-0 flex-1">
         <h2 id="analytics-upgrade-title" className="font-display text-lg font-semibold tracking-[-0.01em] text-ink">
-          {analyticsPlan ? `Analytics is included in the ${analyticsPlan.name} plan and above` : 'Analytics is not included in your plan'}
+          {includedIn ? `Analytics is included in ${includedIn}` : 'Analytics is not included in your plan'}
         </h2>
         <p className="mt-1 max-w-2xl text-sm text-muted">
           See delivery, read and reply rates across campaigns, templates and your team, with CSV exports. Your current plan doesn&apos;t
