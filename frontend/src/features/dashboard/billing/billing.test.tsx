@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Schemas } from '../../../api/types'
+import { plans } from '../../../config/site'
 import { formatDate } from '../../../lib/datetime'
 import { server } from '../../../mocks/node'
 import { daysAgo, ids } from '../../../mocks/seed'
@@ -289,15 +290,19 @@ describe('billing', () => {
     expect(screen.queryByRole('button', { name: 'Renew' })).not.toBeInTheDocument()
   })
 
-  it('names plan features instead of showing their keys and hides API access', async () => {
+  it('lists what each plan includes, as on the landing page, and hides API access', async () => {
     signIn()
     renderDashboard(`/app/w/${ids.sharmaSweets}/billing/plans`)
 
-    expect(await screen.findAllByText('Sell on WhatsApp')).toHaveLength(2)
-    // Scoped to the plan cards: the sidebar also has a Campaigns link.
-    const cards = screen.getAllByRole('listitem', { name: / plan$/ })
-    expect(cards.filter((card) => within(card).queryByText('Campaigns'))).toHaveLength(2)
-    expect(screen.getAllByText('Scheduled campaigns')).toHaveLength(2)
+    const seller = await screen.findByRole('listitem', { name: 'Seller plan' })
+    for (const feature of plans.find((plan) => plan.id === 'seller')!.features) {
+      expect(within(seller).getByText(feature)).toBeInTheDocument()
+    }
+    expect(within(seller).getByText('Catalog and shop bot with a cart in chat')).toBeInTheDocument()
+    const marketer = screen.getByRole('listitem', { name: 'Marketer plan' })
+    expect(within(marketer).getByText('Campaigns, sent now or scheduled')).toBeInTheDocument()
+    const complete = screen.getByRole('listitem', { name: 'Complete plan' })
+    expect(within(complete).getByText('Everything in Seller')).toBeInTheDocument()
     expect(screen.getAllByText('Analytics reports')).toHaveLength(3)
     expect(screen.queryByText('scheduled_campaigns')).not.toBeInTheDocument()
     // The developer API isn't built, so `api_access` isn't shown.

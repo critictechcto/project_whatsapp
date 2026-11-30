@@ -264,8 +264,9 @@ export function PlansPage() {
                     </li>
                   ))}
                 </ul>
-                <ul className="mt-3 flex flex-1 flex-col gap-1.5 text-[13px] text-ink-2">
-                  {featureLabels(plan.features).map((feature) => (
+                {/* The same list as the landing page cards; plans without copy (retired ones) list their feature keys. */}
+                <ul className="mt-3 flex flex-1 flex-col gap-2 text-[13.5px] leading-snug text-ink-2">
+                  {(copy?.features ?? featureLabels(plan.features)).map((feature) => (
                     <li key={feature} className="flex gap-2">
                       <Check className="mt-0.5 size-3.5 shrink-0 text-accent" aria-hidden="true" />
                       {feature}
