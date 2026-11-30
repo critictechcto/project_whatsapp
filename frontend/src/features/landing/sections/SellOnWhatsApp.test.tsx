@@ -90,7 +90,7 @@ describe('Sell on WhatsApp section', () => {
     expect(screen.getByRole('heading', { name: 'No website needed' })).toBeInTheDocument()
     expect(screen.getByText(/your own Razorpay or Cashfree account, so buyers pay you directly/)).toBeInTheDocument()
     expect(screen.getByText(/Meta reviews catalogs and products against its commerce policies/)).toBeInTheDocument()
-    expect(screen.getByText(/free under Meta’s current pricing/)).toBeInTheDocument()
+    expect(screen.getByText(/Under Meta’s current pricing, shop replies .* are free for the first 1,000 per number each month/)).toBeInTheDocument()
 
     // The phones are decorative.
     const mockup = stage(container).firstElementChild!

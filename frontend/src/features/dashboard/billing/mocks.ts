@@ -41,20 +41,24 @@ export function setMockCheckoutProvider(provider: Provider) {
 }
 
 const planLimits: Record<string, Plan['limits']> = {
-  starter: { whatsapp_numbers: 1, members: 2, contacts: 5000 },
-  growth: { whatsapp_numbers: 2, members: 5, contacts: 25000 },
-  pro: { whatsapp_numbers: 5, members: 15, contacts: 100000 },
+  sell: { whatsapp_numbers: 1, members: 3, contacts: null },
+  engage: { whatsapp_numbers: 1, members: 3, contacts: null },
+  complete: { whatsapp_numbers: 2, members: 5, contacts: null },
 }
 
 /** Feature keys as the API returns them (backend `apps/billing/plans.py`). */
-const allFeatures = ['scheduled_campaigns', 'keyword_automations', 'api_access', 'commerce', 'analytics']
-const planFeatures: Record<string, string[]> = { starter: ['commerce'], growth: allFeatures, pro: allFeatures }
+const engageFeatures = ['campaigns', 'scheduled_campaigns', 'keyword_automations']
+const planFeatures: Record<string, string[]> = {
+  sell: ['commerce', 'analytics'],
+  engage: [...engageFeatures, 'analytics'],
+  complete: ['commerce', ...engageFeatures, 'analytics'],
+}
 
 /**
  * Mock monthly prices in rupees. The real prices live only in Razorpay plans (the API reads them);
  * annual is ten months' worth, like the demo Razorpay plans.
  */
-const mockMonthlyRupees: Record<string, number> = { starter: 999, growth: 2499, pro: 5999 }
+const mockMonthlyRupees: Record<string, number> = { sell: 1499, engage: 999, complete: 1999 }
 
 const apiPlans: Plan[] = sitePlans.map((plan) => {
   const monthly = (mockMonthlyRupees[plan.id] ?? 0) * 100
@@ -97,7 +101,7 @@ const emptyProfile: Profile = {
 
 function trial(endsAt: string): Subscription {
   return {
-    plan: planById('growth')!,
+    plan: planById('complete')!,
     status: 'trialing',
     interval: 'monthly',
     trial_ends_at: endsAt,
@@ -167,7 +171,7 @@ function build(): Map<string, BillingRecord> {
     orders: new Map(),
     activateAt: null,
   })
-  const starter = planById('starter')!
+  const starter = planById('sell')!
   records.set(ids.kaveriClinic, {
     subscription: {
       plan: starter,
@@ -345,7 +349,18 @@ export const handlers: AreaMockHandlers = [
 
   // Public: no auth and no workspace header (the landing pricing section reads it).
   http.get('/api/v1/billing/public-plans/', ({ response }) =>
-    response(200).json({ gst_rate_percent: site.gstRate, plans: apiPlans }),
+    response(200).json({
+      gst_rate_percent: site.gstRate,
+      plans: apiPlans,
+      meta_rates: {
+        marketing: '0.8631',
+        utility: '0.1150',
+        authentication: '0.1150',
+        service: '0.1150',
+        free_service_per_number: 1000,
+        as_of: '2026-10-01',
+      },
+    }),
   ),
 
   http.get('/api/v1/billing/subscription/', ({ request, response }) => {
