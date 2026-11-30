@@ -32,7 +32,10 @@ describe('Messaging rules section', () => {
 
   it('keeps the hedged pricing copy', () => {
     render(<MessagingRules />)
-    expect(screen.getByText('Free under Meta’s current pricing')).toBeInTheDocument()
+    expect(
+      screen.getByText('First 1,000 per number each month free under Meta’s current pricing, then charged per message'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Charged by Meta per delivered message, also inside an open service window')).toBeInTheDocument()
     expect(screen.getByRole('group', { name: 'Message categories' })).toBeInTheDocument()
   })
 })
