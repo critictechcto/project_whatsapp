@@ -1,5 +1,5 @@
 import type { Role } from '../../../../lib/roles'
-import { visibleNav } from '../../registry'
+import { visibleNavItems } from '../../registry'
 
 /** One way to show a step: the sidebar item it points at (`data-tour` = nav item id) and its copy. */
 export type TourTarget = { target: string; title: string; body: string }
@@ -76,7 +76,7 @@ export type ResolvedStep = TourTarget & { id: string }
  * a centred card and the DOM is not consulted.
  */
 export function resolveSteps(role: Role | undefined, largeScreen: boolean, root: ParentNode = document): ResolvedStep[] {
-  const visible = new Set(visibleNav(role).flatMap((group) => group.items.map((item) => item.id)))
+  const visible = new Set(visibleNavItems(role).map((item) => item.id))
   const steps: ResolvedStep[] = []
   for (const step of TOUR_STEPS) {
     const option = step.targets.find(({ target }) => visible.has(target) && (!largeScreen || findTarget(target, root) !== null))

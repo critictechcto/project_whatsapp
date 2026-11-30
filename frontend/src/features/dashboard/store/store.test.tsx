@@ -32,10 +32,12 @@ describe('store access', () => {
   it('hides Store from agents and blocks every store route', async () => {
     setRole('agent')
     signIn()
-    renderDashboard(`${storePath}/payments`)
+    const { user } = renderDashboard(`${storePath}/payments`)
 
     expect(await screen.findByRole('heading', { name: "You don't have access to this page" }, lazy)).toBeInTheDocument()
     const nav = screen.getByRole('navigation', { name: 'Workspace' })
+    // Store is hidden, so nothing in E-commerce is the current page and the section starts closed.
+    await user.click(within(nav).getByRole('button', { name: 'E-commerce' }))
     expect(within(nav).queryByRole('link', { name: 'Store' })).not.toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: 'Orders' })).toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: 'Catalog' })).toBeInTheDocument()
