@@ -133,7 +133,15 @@ class HttpRazorpayClient(RazorpayTransport):
 
 
 # Test fixtures for the fake's default plans: price before GST per month (annual = 10 months).
-FAKE_MONTHLY_PRICES_PAISE = {"starter": 999_00, "growth": 2_499_00, "pro": 5_999_00}
+FAKE_MONTHLY_PRICES_PAISE = {
+    "sell": 1_499_00,
+    "engage": 999_00,
+    "complete": 1_999_00,
+    # Retired plans, still priced so tests of existing legacy subscriptions can map them.
+    "starter": 999_00,
+    "growth": 2_499_00,
+    "pro": 5_999_00,
+}
 FAKE_ANNUAL_MONTHS = 10
 
 

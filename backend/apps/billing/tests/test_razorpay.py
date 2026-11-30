@@ -309,9 +309,9 @@ def test_webhook_signature():
 
 @pytest.mark.django_db
 def test_plan_id_lookups(settings):
-    assert razorpay.plan_id_for("pro", "annual") == "plan_test_pro_annual"
-    assert razorpay.plan_for_razorpay_plan_id("plan_test_starter_monthly") == (
-        "starter",
+    assert razorpay.plan_id_for("sell", "annual") == "plan_test_sell_annual"
+    assert razorpay.plan_for_razorpay_plan_id("plan_test_engage_monthly") == (
+        "engage",
         "monthly",
     )
     assert razorpay.plan_for_razorpay_plan_id("plan_unknown") is None
@@ -319,24 +319,24 @@ def test_plan_id_lookups(settings):
 
     settings.RAZORPAY_PLAN_IDS = {}
     with pytest.raises(razorpay.RazorpayNotConfigured):
-        razorpay.plan_id_for("pro", "monthly")
+        razorpay.plan_id_for("sell", "monthly")
 
 
 @pytest.mark.django_db
 def test_plan_for_razorpay_plan_id_prefers_plan_fields_then_saved_copies(settings):
-    settings.RAZORPAY_PLAN_IDS = {"growth": {"monthly": "plan_settings_growth"}}
-    Plan.objects.filter(slug="pro").update(razorpay_plan_id_annual="plan_field_pro_year")
-    RazorpayPlan.objects.filter(pk="plan_test_starter_monthly").update(plan="growth")
+    settings.RAZORPAY_PLAN_IDS = {"complete": {"monthly": "plan_settings_complete"}}
+    Plan.objects.filter(slug="sell").update(razorpay_plan_id_annual="plan_field_sell_year")
+    RazorpayPlan.objects.filter(pk="plan_test_engage_monthly").update(plan="complete")
 
-    assert razorpay.plan_for_razorpay_plan_id("plan_field_pro_year") == ("pro", "annual")
+    assert razorpay.plan_for_razorpay_plan_id("plan_field_sell_year") == ("sell", "annual")
     # An older Razorpay plan no longer named anywhere still maps through its saved copy.
-    assert razorpay.plan_for_razorpay_plan_id("plan_test_starter_monthly") == (
-        "growth",
+    assert razorpay.plan_for_razorpay_plan_id("plan_test_engage_monthly") == (
+        "complete",
         "monthly",
     )
-    assert razorpay.plan_for_razorpay_plan_id("plan_settings_growth") == ("growth", "monthly")
-    RazorpayPlan.objects.filter(pk="plan_test_pro_monthly").update(plan=None)
-    assert razorpay.plan_for_razorpay_plan_id("plan_test_pro_monthly") is None
+    assert razorpay.plan_for_razorpay_plan_id("plan_settings_complete") == ("complete", "monthly")
+    RazorpayPlan.objects.filter(pk="plan_test_sell_monthly").update(plan=None)
+    assert razorpay.plan_for_razorpay_plan_id("plan_test_sell_monthly") is None
 
 
 def test_fake_client_records_calls_and_fails_on_demand(fake_razorpay):

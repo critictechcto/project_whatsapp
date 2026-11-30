@@ -15,10 +15,10 @@ from .conftest import PHONE_ID, SIGNUP_CODE, WABA_ID
 pytestmark = pytest.mark.django_db
 
 
-def use_starter(workspace) -> None:
-    """Starter allows one WhatsApp number."""
+def use_sell(workspace) -> None:
+    """Sell allows one WhatsApp number."""
     subscription = billing_services.get_subscription(workspace)
-    Subscription.objects.filter(pk=subscription.pk).update(plan_id="starter")
+    Subscription.objects.filter(pk=subscription.pk).update(plan_id="sell")
     entitlements.clear_cache(workspace)
 
 
@@ -35,7 +35,7 @@ def signup(workspace, user):
 def test_a_new_number_over_the_limit_is_refused_before_anything_is_stored(
     workspace, user, meta_signup
 ):
-    use_starter(workspace)
+    use_sell(workspace)
     PhoneNumberFactory(workspace=workspace, waba__workspace=workspace)
 
     with pytest.raises(QuotaExceeded) as caught:
@@ -49,7 +49,7 @@ def test_a_new_number_over_the_limit_is_refused_before_anything_is_stored(
 def test_reconnecting_a_connected_number_is_not_blocked(
     workspace, user, meta_signup, django_capture_on_commit_callbacks
 ):
-    use_starter(workspace)
+    use_sell(workspace)
     with django_capture_on_commit_callbacks(execute=True):
         signup(workspace, user)  # the first number fits the limit
 
@@ -60,7 +60,7 @@ def test_reconnecting_a_connected_number_is_not_blocked(
 
 
 def test_a_deregistered_number_counts_as_new(workspace, user, meta_signup):
-    use_starter(workspace)
+    use_sell(workspace)
     signup(workspace, user)
     PhoneNumber.objects.filter(phone_number_id=PHONE_ID).update(
         registration_status=PhoneNumber.RegistrationStatus.DEREGISTERED

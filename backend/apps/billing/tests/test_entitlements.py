@@ -7,7 +7,9 @@ from rest_framework.renderers import JSONRenderer
 
 from apps.billing import entitlements, services
 from apps.billing.entitlements import (
+    ANALYTICS,
     API_ACCESS,
+    CAMPAIGNS,
     COMMERCE,
     CONTACTS,
     FEATURES,
@@ -17,6 +19,8 @@ from apps.billing.entitlements import (
     QuotaExceeded,
 )
 from apps.billing.models import Plan, Subscription, UsageRecord
+from apps.billing.plans import DEFAULT_PLANS
+from apps.billing.tests.helpers import legacy_plan
 from apps.contacts.factories import ContactFactory
 from apps.tenants.factories import MembershipFactory
 from apps.whatsapp.factories import PhoneNumberFactory
@@ -25,7 +29,7 @@ from common.exceptions import Conflict, api_exception_handler
 pytestmark = pytest.mark.django_db
 
 
-def set_status(workspace, status: str, plan: str = "growth") -> None:
+def set_status(workspace, status: str, plan: str = "complete") -> None:
     subscription = services.get_subscription(workspace)
     Subscription.objects.filter(pk=subscription.pk).update(status=status, plan_id=plan)
     entitlements.clear_cache(workspace)
@@ -34,6 +38,7 @@ def set_status(workspace, status: str, plan: str = "growth") -> None:
 def test_entitlement_keys():
     assert entitlements.METRICS == ("whatsapp_numbers", "members", "contacts")
     assert set(entitlements.FEATURES) == {
+        entitlements.CAMPAIGNS,
         entitlements.SCHEDULED_CAMPAIGNS,
         entitlements.KEYWORD_AUTOMATIONS,
         entitlements.API_ACCESS,
@@ -42,6 +47,7 @@ def test_entitlement_keys():
     }
     assert entitlements.COMMERCE == "commerce"
     assert entitlements.ANALYTICS == "analytics"
+    assert entitlements.CAMPAIGNS == "campaigns"
 
 
 def test_unknown_keys_are_programming_errors(workspace):
@@ -55,29 +61,73 @@ def test_unknown_keys_are_programming_errors(workspace):
         entitlements.record_usage(workspace, CONTACTS, 1, key="")
 
 
-def test_a_growth_trial_includes_every_feature(workspace):
-    assert all(entitlements.has_feature(workspace, feature) for feature in FEATURES)
+def test_a_complete_trial_includes_every_built_feature(workspace):
+    assert entitlements.get_entitlements(workspace).plan_slug == "complete"
+    assert [f for f in FEATURES if entitlements.has_feature(workspace, f)] == [
+        f for f in FEATURES if f != API_ACCESS
+    ]
     assert entitlements.remaining_quota(workspace, WHATSAPP_NUMBERS) == 2
+    assert entitlements.remaining_quota(workspace, CONTACTS) is None
+
+
+@pytest.mark.parametrize(
+    ("plan", "features"),
+    [
+        ("sell", [COMMERCE, ANALYTICS]),
+        ("engage", [CAMPAIGNS, "scheduled_campaigns", "keyword_automations", ANALYTICS]),
+        (
+            "complete",
+            [CAMPAIGNS, "scheduled_campaigns", "keyword_automations", COMMERCE, ANALYTICS],
+        ),
+    ],
+)
+def test_each_plan_gates_its_features_and_never_limits_contacts(workspace, plan, features):
+    set_status(workspace, "active", plan=plan)
+    ContactFactory.create_batch(2, workspace=workspace)
+
+    assert [f for f in FEATURES if entitlements.has_feature(workspace, f)] == features
+    assert entitlements.remaining_quota(workspace, CONTACTS) is None
+    entitlements.check_quota(workspace, "contacts", 10**6)
+
+
+def test_every_current_plan_has_unlimited_contacts():
+    assert [spec["slug"] for spec in DEFAULT_PLANS] == ["sell", "engage", "complete"]
+    assert all(spec["limits"]["contacts"] is None for spec in DEFAULT_PLANS)
+    assert not any(API_ACCESS in spec["features"] for spec in DEFAULT_PLANS)
+
+
+def test_a_legacy_growth_subscription_keeps_its_limits_and_features(workspace):
+    legacy_plan("growth")
+    set_status(workspace, "active", plan="growth")
+    ContactFactory.create_batch(2, workspace=workspace)
+
+    assert entitlements.get_entitlements(workspace).plan_slug == "growth"
+    assert entitlements.has_feature(workspace, API_ACCESS)
+    assert entitlements.has_feature(workspace, COMMERCE)
+    assert entitlements.remaining_quota(workspace, WHATSAPP_NUMBERS) == 2
+    assert entitlements.remaining_quota(workspace, CONTACTS) == 24998
+    with pytest.raises(QuotaExceeded):
+        entitlements.check_quota(workspace, CONTACTS, amount=24999)
 
 
 @pytest.mark.parametrize("status", ["trialing", "active", "pending"])
 def test_entitled_statuses_get_the_plan(workspace, status):
-    set_status(workspace, status, plan="starter")
+    set_status(workspace, status, plan="sell")
     ContactFactory.create_batch(2, workspace=workspace)
 
-    # Starter only includes the store.
-    assert [f for f in FEATURES if entitlements.has_feature(workspace, f)] == [COMMERCE]
+    # Sell includes the store and analytics.
+    assert [f for f in FEATURES if entitlements.has_feature(workspace, f)] == [COMMERCE, ANALYTICS]
     assert entitlements.remaining_quota(workspace, WHATSAPP_NUMBERS) == 1
-    assert entitlements.remaining_quota(workspace, MEMBERS) == 1  # the owner uses one of two
-    assert entitlements.remaining_quota(workspace, CONTACTS) == 4998
-    entitlements.check_quota(workspace, CONTACTS, amount=4998)
+    assert entitlements.remaining_quota(workspace, MEMBERS) == 2  # the owner uses one of three
+    assert entitlements.remaining_quota(workspace, CONTACTS) is None
+    entitlements.check_quota(workspace, MEMBERS, amount=2)
     with pytest.raises(QuotaExceeded):
-        entitlements.check_quota(workspace, CONTACTS, amount=4999)
+        entitlements.check_quota(workspace, MEMBERS, amount=3)
 
 
 @pytest.mark.parametrize("status", ["halted", "cancelled", "expired"])
 def test_restricted_statuses_freeze_usage(workspace, status):
-    set_status(workspace, status, plan="pro")
+    set_status(workspace, status, plan="sell")
     PhoneNumberFactory(waba__workspace=workspace)
 
     assert not any(entitlements.has_feature(workspace, feature) for feature in FEATURES)
@@ -93,16 +143,18 @@ def test_restricted_statuses_freeze_usage(workspace, status):
 
 
 def test_unlimited_limits(workspace):
-    Plan.objects.filter(slug="growth").update(
-        limits={"whatsapp_numbers": 2, "members": 5, "contacts": None}
+    Plan.objects.filter(slug="complete").update(
+        limits={"whatsapp_numbers": None, "members": 5, "contacts": None}
     )
 
     assert entitlements.remaining_quota(workspace, CONTACTS) is None
+    assert entitlements.remaining_quota(workspace, WHATSAPP_NUMBERS) is None
     entitlements.check_quota(workspace, CONTACTS, amount=10**9)
+    entitlements.check_quota(workspace, WHATSAPP_NUMBERS, amount=10**9)
 
 
 def test_quota_exceeded_error_envelope_has_details(workspace):
-    MembershipFactory.create_batch(4, workspace=workspace)  # 5 members: Growth's limit
+    MembershipFactory.create_batch(4, workspace=workspace)  # 5 members: Complete's limit
 
     with pytest.raises(QuotaExceeded) as excinfo:
         entitlements.check_quota(workspace, MEMBERS)
@@ -134,14 +186,14 @@ def test_plain_quota_exceeded_keeps_the_default_envelope():
 
 
 def test_the_plan_lookup_is_memoised_per_workspace_instance(workspace, django_assert_num_queries):
-    assert entitlements.has_feature(workspace, API_ACCESS)
+    assert entitlements.has_feature(workspace, CAMPAIGNS)
 
     with django_assert_num_queries(0):
-        assert entitlements.has_feature(workspace, API_ACCESS)
-        assert entitlements.get_entitlements(workspace).plan_slug == "growth"
+        assert entitlements.has_feature(workspace, CAMPAIGNS)
+        assert entitlements.get_entitlements(workspace).plan_slug == "complete"
 
     set_status(workspace, "expired")
-    assert not entitlements.has_feature(workspace, API_ACCESS)
+    assert not entitlements.has_feature(workspace, CAMPAIGNS)
 
 
 def test_record_usage_is_idempotent_on_key(workspace, other_workspace):

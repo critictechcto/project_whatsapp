@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.billing import prices, services
 from apps.billing.models import Plan, RazorpayPlan
+from apps.billing.plans import ensure_default_plans
 from apps.billing.razorpay import FakeRazorpayClient, RazorpayError
 
 # Seller in test settings is in Karnataka (29): Maharashtra buyers pay IGST, Karnataka CGST+SGST.
@@ -34,6 +35,13 @@ KARNATAKA_PROFILE = {
     "state_code": "29",
     "postal_code": "560001",
 }
+
+
+def legacy_plan(slug: str = "growth") -> Plan:
+    """The retired plan ``slug`` (inactive), restored by ``ensure_default_plans`` when a flush
+    removed it."""
+    ensure_default_plans()
+    return Plan.objects.get(slug=slug)
 
 
 def seed_razorpay_plans() -> None:
@@ -115,7 +123,7 @@ def subscription_event(
     event: str,
     subscription_id: str,
     *,
-    plan_id: str = "plan_test_pro_monthly",
+    plan_id: str = "plan_test_sell_monthly",
     status: str = "active",
     current_start: int | None = None,
     current_end: int | None = None,
@@ -209,7 +217,7 @@ def post_cashfree_webhook(
 
 
 def make_cashfree_active(
-    workspace, *, plan: str = "growth", interval: str = "monthly", days_left: float = 25
+    workspace, *, plan: str = "complete", interval: str = "monthly", days_left: float = 25
 ):
     """An active prepaid Cashfree plan with ``days_left`` days of its period remaining."""
     subscription = services.get_subscription(workspace)
@@ -227,7 +235,7 @@ def make_cashfree_active(
 
 
 def make_razorpay_prepaid_active(
-    workspace, *, plan: str = "growth", interval: str = "monthly", days_left: float = 25
+    workspace, *, plan: str = "complete", interval: str = "monthly", days_left: float = 25
 ):
     """An active prepaid (one-time) Razorpay plan with ``days_left`` days of its period left."""
     subscription = make_cashfree_active(
@@ -239,7 +247,7 @@ def make_razorpay_prepaid_active(
 
 
 def make_active(workspace, razorpay_id: str = "sub_active1"):
-    """A paid, active Growth subscription 5 days into a 30-day period."""
+    """A paid, active Complete subscription 5 days into a 30-day period."""
     subscription = services.get_subscription(workspace)
     now = timezone.now()
     subscription.status = "active"
