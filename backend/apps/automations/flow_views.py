@@ -1,15 +1,25 @@
 """Chatbot flow API (docs/contracts/flows.md, "API").
 
-Lead stub: routes, roles and OpenAPI shapes are frozen. CRUD and the session reads work; the API
-build (agent A) implements validate, publish, pause, activate, versions, restore, test and end.
+Routes, roles and OpenAPI shapes are frozen: viewers read, admins write. Publishing runs the
+publish checks (``flows/graph.py``) and snapshots the draft into an immutable ``FlowVersion``;
+sessions are run by ``flows/engine.py`` (the test action starts one).
 """
 
-from django.db.models import Count, Q
+import copy
+
+from django.db import transaction
+from django.db.models import Count, F, Max, Prefetch, Q
+from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import status
+from rest_framework import exceptions, serializers, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
+
+from apps.billing import entitlements
+from apps.contacts.models import Contact
+from apps.inbox.models import Conversation
+from common.exceptions import Conflict, FeatureNotAvailable
 
 from .flow_serializers import (
     FlowRestoreSerializer,
@@ -21,9 +31,53 @@ from .flow_serializers import (
     FlowValidationSerializer,
     FlowVersionSerializer,
 )
-from .models import Flow, FlowSession
+from .flows import engine as flow_engine
+from .flows import graph as flow_graph
+from .models import Flow, FlowSession, FlowStepLog, FlowVersion
 from .schema_enums import FLOW_SESSION_STATUSES, FLOW_STATUSES
 from .views import AutomationViewSet
+
+FEATURE_MESSAGE = (
+    "Chatbot flows are not included in your plan. Upgrade your plan to publish and run flows."
+)
+
+
+class FlowInvalid(exceptions.APIException):
+    """400 ``flow_invalid``: the draft fails the publish checks. The error envelope's ``details``
+    is ``{"issues": FlowIssue[]}`` (errors and warnings)."""
+
+    status_code = 400
+    default_code = "flow_invalid"
+    default_detail = "Fix the errors in the flow before publishing it."
+
+    def __init__(self, issues: list[flow_graph.Issue]) -> None:
+        super().__init__()
+        # common.exceptions renders a dict ``detail`` as ``details``. Set it directly: passing it
+        # to APIException would turn None (node_id, field) into the string "None".
+        self.detail = {"issues": [issue.as_dict() for issue in issues]}
+
+
+class FlowNotPublished(Conflict):
+    default_code = "flow_not_published"
+    default_detail = "Publish the flow before activating it."
+
+
+class FlowNotActive(Conflict):
+    default_code = "flow_not_active"
+    default_detail = "Publish or activate the flow before testing it."
+
+
+class NoConversation(Conflict):
+    default_code = "no_conversation"
+    default_detail = "This contact has no conversation yet. They need to message you first."
+
+
+def end_live_sessions(sessions, status: str) -> int:
+    """End the live sessions in ``sessions`` with an ended ``status`` in one update."""
+    now = timezone.now()
+    return sessions.filter(status__in=FlowSession.LIVE_STATUSES).update(
+        status=status, ended_at=now, wait_until=None, updated_at=now
+    )
 
 
 class FlowViewSet(AutomationViewSet):
@@ -81,7 +135,10 @@ class FlowViewSet(AutomationViewSet):
 
     @extend_schema(operation_id="automations_flows_destroy", responses={204: None})
     def destroy(self, request, pk=None):
-        self.get_object().delete()
+        flow = self.get_object()
+        with transaction.atomic():
+            end_live_sessions(FlowSession.objects.filter(flow=flow), FlowSession.Status.EXPIRED)
+            flow.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(
@@ -89,24 +146,75 @@ class FlowViewSet(AutomationViewSet):
     )
     @action(detail=True, methods=["post"])
     def validate(self, request, pk=None):
-        raise NotImplementedError
+        flow = self.get_object()
+        issues = flow_graph.validate_graph(flow.draft_graph, workspace=self.workspace, flow=flow)
+        body = {
+            "valid": not flow_graph.has_errors(issues),
+            "issues": [issue.as_dict() for issue in issues],
+        }
+        return Response(FlowValidationSerializer(body).data)
 
     @extend_schema(operation_id="automations_flows_publish", request=None, responses=FlowSerializer)
     @action(detail=True, methods=["post"])
     def publish(self, request, pk=None):
-        raise NotImplementedError
+        with transaction.atomic():
+            flow = self.locked_flow()
+            self.require_feature()
+            issues = flow_graph.validate_graph(
+                flow.draft_graph, workspace=self.workspace, flow=flow
+            )
+            if flow_graph.has_errors(issues):
+                raise FlowInvalid(issues)
+            number = (flow.versions.aggregate(last=Max("number"))["last"] or 0) + 1
+            version = FlowVersion.objects.create(
+                workspace=self.workspace,
+                flow=flow,
+                number=number,
+                graph=copy.deepcopy(flow.draft_graph),
+                published_by=request.user,
+            )
+            flow.trigger, flow.keywords, flow.keyword_match = flow_graph.normalise_start(
+                flow.draft_graph
+            )
+            flow.published_version = version
+            flow.status = Flow.Status.ACTIVE
+            flow.save(
+                update_fields=[
+                    "published_version",
+                    "trigger",
+                    "keywords",
+                    "keyword_match",
+                    "status",
+                    "updated_at",
+                ]
+            )
+        return self.flow_response(flow)
 
     @extend_schema(operation_id="automations_flows_pause", request=None, responses=FlowSerializer)
     @action(detail=True, methods=["post"])
     def pause(self, request, pk=None):
-        raise NotImplementedError
+        with transaction.atomic():
+            flow = self.locked_flow()
+            if flow.status == Flow.Status.ACTIVE:
+                flow.status = Flow.Status.PAUSED
+                flow.save(update_fields=["status", "updated_at"])
+            end_live_sessions(FlowSession.objects.filter(flow=flow), FlowSession.Status.EXPIRED)
+        return self.flow_response(flow)
 
     @extend_schema(
         operation_id="automations_flows_activate", request=None, responses=FlowSerializer
     )
     @action(detail=True, methods=["post"])
     def activate(self, request, pk=None):
-        raise NotImplementedError
+        with transaction.atomic():
+            flow = self.locked_flow()
+            if flow.published_version_id is None:
+                raise FlowNotPublished()
+            self.require_feature()
+            if flow.status != Flow.Status.ACTIVE:
+                flow.status = Flow.Status.ACTIVE
+                flow.save(update_fields=["status", "updated_at"])
+        return self.flow_response(flow)
 
     @extend_schema(
         operation_id="automations_flows_versions_list",
@@ -114,7 +222,11 @@ class FlowViewSet(AutomationViewSet):
     )
     @action(detail=True, methods=["get"])
     def versions(self, request, pk=None):
-        raise NotImplementedError
+        flow = self.get_object()
+        versions = FlowVersion.objects.filter(flow=flow, workspace=self.workspace).select_related(
+            "published_by"
+        )
+        return self.paginated(versions, FlowVersionSerializer)
 
     @extend_schema(
         operation_id="automations_flows_restore",
@@ -123,7 +235,17 @@ class FlowViewSet(AutomationViewSet):
     )
     @action(detail=True, methods=["post"])
     def restore(self, request, pk=None):
-        raise NotImplementedError
+        flow = self.get_object()
+        serializer = FlowRestoreSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        version = FlowVersion.objects.filter(
+            flow=flow, workspace=self.workspace, pk=serializer.validated_data["version_id"]
+        ).first()
+        if version is None:
+            raise serializers.ValidationError({"version_id": ["Choose a version of this flow."]})
+        flow.draft_graph = copy.deepcopy(version.graph)
+        flow.save(update_fields=["draft_graph", "updated_at"])
+        return self.flow_response(flow)
 
     @extend_schema(
         operation_id="automations_flows_test",
@@ -132,7 +254,63 @@ class FlowViewSet(AutomationViewSet):
     )
     @action(detail=True, methods=["post"])
     def test(self, request, pk=None):
-        raise NotImplementedError
+        flow = self.get_object()
+        serializer = FlowTestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        contact = Contact.objects.filter(
+            workspace=self.workspace, pk=serializer.validated_data["contact_id"]
+        ).first()
+        if contact is None:
+            raise serializers.ValidationError(
+                {"contact_id": ["Choose a contact of this workspace."]}
+            )
+        conversation = self.latest_conversation(flow, contact)
+        if conversation is None:
+            raise NoConversation()
+        if flow.status != Flow.Status.ACTIVE or flow.published_version_id is None:
+            raise FlowNotActive()
+        self.require_feature()
+        try:
+            session = flow_engine.start_session(
+                flow=flow, conversation=conversation, source=FlowSession.Source.TEST
+            )
+        except flow_engine.FlowNotActive as exc:
+            raise FlowNotActive() from exc
+        return Response(
+            FlowTestStartedSerializer({"session_id": session.pk}).data,
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    # Helpers
+
+    def locked_flow(self) -> Flow:
+        """The URL's flow, row-locked for the current transaction (404 outside the workspace).
+
+        The viewset queryset is annotated (GROUP BY), which Postgres can't lock, so this locks a
+        plain row after the usual lookup and permission checks.
+        """
+        flow = self.get_object()
+        return (
+            Flow.objects.select_for_update(of=("self",))
+            .select_related("phone_number")
+            .get(pk=flow.pk, workspace=self.workspace)
+        )
+
+    def flow_response(self, flow: Flow) -> Response:
+        return Response(self.get_serializer(self.get_queryset().get(pk=flow.pk)).data)
+
+    def require_feature(self) -> None:
+        if not entitlements.has_feature(self.workspace, entitlements.CHATBOT_FLOWS):
+            raise FeatureNotAvailable(FEATURE_MESSAGE)
+
+    def latest_conversation(self, flow: Flow, contact: Contact) -> Conversation | None:
+        """The contact's most recent conversation, on the flow's number when it has one."""
+        conversations = Conversation.objects.filter(workspace=self.workspace, contact=contact)
+        if flow.phone_number_id is not None:
+            conversations = conversations.filter(phone_number_id=flow.phone_number_id)
+        return conversations.order_by(
+            F("last_message_at").desc(nulls_last=True), "-created_at"
+        ).first()
 
 
 class FlowSessionViewSet(AutomationViewSet):
@@ -168,10 +346,7 @@ class FlowSessionViewSet(AutomationViewSet):
         operation_id="automations_flow_sessions_retrieve", responses=FlowSessionDetailSerializer
     )
     def retrieve(self, request, pk=None):
-        session = self.get_object()
-        return Response(
-            FlowSessionDetailSerializer(session, context=self.get_serializer_context()).data
-        )
+        return self.detail_response(self.get_object())
 
     @extend_schema(
         operation_id="automations_flow_sessions_end",
@@ -180,4 +355,19 @@ class FlowSessionViewSet(AutomationViewSet):
     )
     @action(detail=True, methods=["post"])
     def end(self, request, pk=None):
-        raise NotImplementedError
+        session = self.get_object()
+        end_live_sessions(FlowSession.objects.filter(pk=session.pk), FlowSession.Status.COMPLETED)
+        return self.detail_response(session)
+
+    def detail_response(self, session: FlowSession) -> Response:
+        """The session with its steps, oldest first."""
+        session = (
+            self.get_queryset()
+            .prefetch_related(
+                Prefetch("steps", queryset=FlowStepLog.objects.order_by("created_at"))
+            )
+            .get(pk=session.pk)
+        )
+        return Response(
+            FlowSessionDetailSerializer(session, context=self.get_serializer_context()).data
+        )
