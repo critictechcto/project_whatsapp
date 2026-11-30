@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * Campaigns started in the range
-         * @description Dates are inclusive and read in the workspace time zone. Readable by every member; needs the plan's `analytics` feature.
+         * @description Dates are inclusive and read in the workspace time zone. Readable by every member; needs the plan's `analytics` feature. Also needs the `campaigns` feature.
          */
         get: operations["analytics_campaigns_retrieve"];
         put?: never;
@@ -84,26 +84,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/analytics/overview/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Totals for the range and the previous period
-         * @description Dates are inclusive and read in the workspace time zone. Readable by every member; needs the plan's `analytics` feature.
-         */
-        get: operations["analytics_overview_retrieve"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/analytics/meta-spend/": {
         parameters: {
             query?: never;
@@ -116,6 +96,26 @@ export interface paths {
          * @description Readable by every member on any plan. An estimate only: Meta bills the workspace's own WABA.
          */
         get: operations["analytics_meta_spend_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analytics/overview/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Totals for the range and the previous period
+         * @description Dates are inclusive and read in the workspace time zone. Readable by every member; needs the plan's `analytics` feature.
+         */
+        get: operations["analytics_overview_retrieve"];
         put?: never;
         post?: never;
         delete?: never;
@@ -483,7 +483,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Active plans with prices before GST (null when an interval can't be bought right now) and the GST rate added at checkout. Public: no authentication or workspace header; throttled per IP. Sent with an ETag and no-cache, so browsers revalidate on every load. */
+        /** @description Active plans with prices before GST (null when an interval can't be bought right now), the GST rate added at checkout and Meta's current message rates (billed by Meta to the business's own WhatsApp account). Public: no authentication or workspace header; throttled per IP. Sent with an ETag and no-cache, so browsers revalidate on every load. */
         get: operations["billing_public_plans_list"];
         put?: never;
         post?: never;
@@ -588,7 +588,7 @@ export interface paths {
         /** @description Bulk template sends to an audience of opted-in contacts. */
         get: operations["campaigns_list"];
         put?: never;
-        /** @description Create a draft campaign. */
+        /** @description Create a draft campaign. Needs the plan's `campaigns` feature (409 `feature_not_available`, `details: {"feature": "campaigns"}`). */
         post: operations["campaigns_create"];
         delete?: never;
         options?: never;
@@ -658,7 +658,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Schedule or start sending. The template must be approved by Meta. */
+        /** @description Schedule or start sending. The template must be approved by Meta. Needs the plan's `campaigns` feature (409 `feature_not_available`, `details: {"feature": "campaigns"}`). Scheduling also needs `scheduled_campaigns` (`details: {"feature": "scheduled_campaigns"}`). */
         post: operations["campaigns_launch_create"];
         delete?: never;
         options?: never;
@@ -709,7 +709,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Bulk template sends to an audience of opted-in contacts. */
+        /** @description Continue a paused campaign: it sends now, or goes back to `scheduled` when it never started and its send time is still ahead. Needs the plan's `campaigns` feature (409 `feature_not_available`, `details: {"feature": "campaigns"}`). */
         post: operations["campaigns_resume_create"];
         delete?: never;
         options?: never;
@@ -2380,26 +2380,6 @@ export interface components {
             by_category: components["schemas"]["AnalyticsCategoryRow"][];
             failure_reasons: components["schemas"]["AnalyticsFailureRow"][];
         };
-        AnalyticsOrderStatusRow: {
-            status: components["schemas"]["OrderStatusEnum"];
-            count: number;
-        };
-        AnalyticsOverview: {
-            range: components["schemas"]["AnalyticsRange"];
-            current: components["schemas"]["AnalyticsTotals"];
-            previous: components["schemas"]["AnalyticsTotals"];
-        };
-        /**
-         * @description * `online` - Online payment
-         *     * `cod` - Cash on delivery (COD)
-         * @enum {string}
-         */
-        AnalyticsPaymentMethodEnum: "online" | "cod";
-        AnalyticsPaymentMethodRow: {
-            payment_method: components["schemas"]["AnalyticsPaymentMethodEnum"] | components["schemas"]["BlankEnum"];
-            orders: number;
-            revenue_paise: number;
-        };
         AnalyticsMetaSpend: {
             /** @description Calendar month `YYYY-MM` in the workspace time zone. */
             month: string;
@@ -2416,9 +2396,12 @@ export interface components {
             payment_issue: components["schemas"]["AnalyticsPaymentIssue"];
         };
         AnalyticsMetaSpendCategory: {
+            /** @description Lower-case pricing category as Meta sent it. */
             category: string;
             messages: number;
+            /** @description Messages Meta marked `billable=true`. */
             billable: number;
+            /** @description Messages Meta hasn't reported `billable` for. */
             unknown: number;
             estimated_paise: number;
         };
@@ -2427,13 +2410,34 @@ export interface components {
             phone_number_id: string;
             display_phone_number: string;
             categories: components["schemas"]["AnalyticsMetaSpendCategory"][];
+            /** @description Service messages counted against the monthly free allowance (display only). */
             service_free_used: number;
             estimated_paise: number;
+        };
+        AnalyticsOrderStatusRow: {
+            status: components["schemas"]["OrderStatusEnum"];
+            count: number;
+        };
+        AnalyticsOverview: {
+            range: components["schemas"]["AnalyticsRange"];
+            current: components["schemas"]["AnalyticsTotals"];
+            previous: components["schemas"]["AnalyticsTotals"];
         };
         AnalyticsPaymentIssue: {
             failed_last_7_days: number;
             /** Format: date-time */
             last_failed_at: string | null;
+        };
+        /**
+         * @description * `online` - Online payment
+         *     * `cod` - Cash on delivery (COD)
+         * @enum {string}
+         */
+        AnalyticsPaymentMethodEnum: "online" | "cod";
+        AnalyticsPaymentMethodRow: {
+            payment_method: components["schemas"]["AnalyticsPaymentMethodEnum"] | components["schemas"]["BlankEnum"];
+            orders: number;
+            revenue_paise: number;
         };
         AnalyticsProductRow: {
             /** Format: uuid */
@@ -2914,7 +2918,7 @@ export interface components {
             readonly email: string;
         };
         CheckoutRequest: {
-            /** @description Plan slug: starter, growth or pro. */
+            /** @description An active plan: sell, engage or complete. Retired plans can't be bought. */
             plan_id: string;
             interval: components["schemas"]["BillingIntervalEnum"];
             /**
@@ -3625,6 +3629,39 @@ export interface components {
             readonly id: string;
             readonly waba_id: string;
             readonly name: string;
+        };
+        /**
+         * @description Meta's current per-message rates for India (``WHATSAPP_RATE_CARD_INR``). Meta bills them
+         *     to the business's own WhatsApp Business Account and may change them.
+         */
+        MetaRates: {
+            /**
+             * Format: decimal
+             * @description Meta's charge per marketing message in INR, before GST.
+             */
+            readonly marketing: string;
+            /**
+             * Format: decimal
+             * @description Meta's charge per utility message in INR, before GST.
+             */
+            readonly utility: string;
+            /**
+             * Format: decimal
+             * @description Meta's charge per authentication message in INR, before GST.
+             */
+            readonly authentication: string;
+            /**
+             * Format: decimal
+             * @description Meta's charge per service message in INR, before GST.
+             */
+            readonly service: string;
+            /** @description Service messages Meta leaves free per phone number per calendar month. */
+            readonly free_service_per_number: number;
+            /**
+             * Format: date
+             * @description When these rates were last checked against Meta's.
+             */
+            readonly as_of: string;
         };
         /**
          * @description * `none` - none
@@ -4864,7 +4901,7 @@ export interface components {
          */
         PhoneRegistrationStatusEnum: "pending" | "registered" | "failed" | "deregistered";
         Plan: {
-            /** @description Plan slug: starter, growth or pro. */
+            /** @description Plan slug, e.g. sell, engage or complete. */
             readonly id: string;
             readonly name: string;
             /** @description Per month, before GST, from the Razorpay plan; null when monthly can't be bought right now. */
@@ -5032,24 +5069,12 @@ export interface components {
             position?: number;
             is_active?: boolean;
         };
-        MetaRates: {
-            /** Format: decimal */
-            readonly marketing: string;
-            /** Format: decimal */
-            readonly utility: string;
-            /** Format: decimal */
-            readonly authentication: string;
-            /** Format: decimal */
-            readonly service: string;
-            readonly free_service_per_number: number;
-            /** Format: date */
-            readonly as_of: string;
-        };
         PublicPlans: {
             /** @description GST added to plan prices at checkout; 0 while not charged. */
             readonly gst_rate_percent: number;
             /** @description Active plans in display order. */
             readonly plans: components["schemas"]["Plan"][];
+            /** @description Meta's message rates, for the landing page cost calculator. */
             readonly meta_rates: components["schemas"]["MetaRates"];
         };
         /**
@@ -6626,6 +6651,13 @@ export interface operations {
                     "application/json": components["schemas"]["Campaign"];
                 };
             };
+            /** @description `feature_not_available`: the plan lacks `campaigns` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     campaigns_retrieve: {
@@ -6781,6 +6813,13 @@ export interface operations {
                     "application/json": components["schemas"]["Campaign"];
                 };
             };
+            /** @description `feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns` for a future send), `invalid_campaign_transition`, `template_not_approved`, `whatsapp_not_connected` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     campaigns_pause_create: {
@@ -6858,6 +6897,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Campaign"];
                 };
+            };
+            /** @description `feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns` to resume into a future schedule), `invalid_campaign_transition`, `template_not_approved`, `whatsapp_not_connected` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

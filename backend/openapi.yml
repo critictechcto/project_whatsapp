@@ -8,7 +8,8 @@ paths:
     get:
       operationId: analytics_campaigns_retrieve
       description: Dates are inclusive and read in the workspace time zone. Readable
-        by every member; needs the plan's `analytics` feature.
+        by every member; needs the plan's `analytics` feature. Also needs the `campaigns`
+        feature.
       summary: Campaigns started in the range
       parameters:
       - in: header
@@ -185,6 +186,38 @@ paths:
           description: '`invalid`: bad range or report'
         '409':
           description: '`feature_not_available`: the plan lacks the feature'
+  /api/v1/analytics/meta-spend/:
+    get:
+      operationId: analytics_meta_spend_retrieve
+      description: 'Readable by every member on any plan. An estimate only: Meta bills
+        the workspace''s own WABA.'
+      summary: Estimated Meta charges for a month
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: query
+        name: month
+        schema:
+          type: string
+        description: Calendar month `YYYY-MM`. Defaults to the current month.
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsMetaSpend'
+          description: ''
+        '400':
+          description: '`invalid`: bad month'
   /api/v1/analytics/overview/:
     get:
       operationId: analytics_overview_retrieve
@@ -1019,9 +1052,10 @@ paths:
     get:
       operationId: billing_public_plans_list
       description: 'Active plans with prices before GST (null when an interval can''t
-        be bought right now) and the GST rate added at checkout. Public: no authentication
-        or workspace header; throttled per IP. Sent with an ETag and no-cache, so
-        browsers revalidate on every load.'
+        be bought right now), the GST rate added at checkout and Meta''s current message
+        rates (billed by Meta to the business''s own WhatsApp account). Public: no
+        authentication or workspace header; throttled per IP. Sent with an ETag and
+        no-cache, so browsers revalidate on every load.'
       tags:
       - billing
       responses:
@@ -1238,7 +1272,8 @@ paths:
           description: ''
     post:
       operationId: campaigns_create
-      description: Create a draft campaign.
+      description: 'Create a draft campaign. Needs the plan''s `campaigns` feature
+        (409 `feature_not_available`, `details: {"feature": "campaigns"}`).'
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -1270,6 +1305,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/Campaign'
           description: ''
+        '409':
+          description: '`feature_not_available`: the plan lacks `campaigns`'
   /api/v1/campaigns/{id}/:
     get:
       operationId: campaigns_retrieve
@@ -1423,7 +1460,10 @@ paths:
   /api/v1/campaigns/{id}/launch/:
     post:
       operationId: campaigns_launch_create
-      description: Schedule or start sending. The template must be approved by Meta.
+      description: 'Schedule or start sending. The template must be approved by Meta.
+        Needs the plan''s `campaigns` feature (409 `feature_not_available`, `details:
+        {"feature": "campaigns"}`). Scheduling also needs `scheduled_campaigns` (`details:
+        {"feature": "scheduled_campaigns"}`).'
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -1461,6 +1501,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/Campaign'
           description: ''
+        '409':
+          description: '`feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns`
+            for a future send), `invalid_campaign_transition`, `template_not_approved`,
+            `whatsapp_not_connected`'
   /api/v1/campaigns/{id}/pause/:
     post:
       operationId: campaigns_pause_create
@@ -1546,7 +1590,9 @@ paths:
   /api/v1/campaigns/{id}/resume/:
     post:
       operationId: campaigns_resume_create
-      description: Bulk template sends to an audience of opted-in contacts.
+      description: 'Continue a paused campaign: it sends now, or goes back to `scheduled`
+        when it never started and its send time is still ahead. Needs the plan''s
+        `campaigns` feature (409 `feature_not_available`, `details: {"feature": "campaigns"}`).'
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -1572,6 +1618,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/Campaign'
           description: ''
+        '409':
+          description: '`feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns`
+            to resume into a future schedule), `invalid_campaign_transition`, `template_not_approved`,
+            `whatsapp_not_connected`'
   /api/v1/catalog/collections/:
     get:
       operationId: catalog_collections_list
@@ -6359,6 +6409,87 @@ components:
       - failure_reasons
       - range
       - series
+    AnalyticsMetaSpend:
+      type: object
+      properties:
+        month:
+          type: string
+          description: Calendar month `YYYY-MM` in the workspace time zone.
+        time_zone:
+          type: string
+        rates_as_of:
+          type: string
+          format: date
+        free_service_per_number:
+          type: integer
+        rates:
+          type: object
+          additionalProperties:
+            type: string
+          description: INR per message before GST, by lower-case category.
+        numbers:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnalyticsMetaSpendNumber'
+        total_estimated_paise:
+          type: integer
+        payment_issue:
+          $ref: '#/components/schemas/AnalyticsPaymentIssue'
+      required:
+      - free_service_per_number
+      - month
+      - numbers
+      - payment_issue
+      - rates
+      - rates_as_of
+      - time_zone
+      - total_estimated_paise
+    AnalyticsMetaSpendCategory:
+      type: object
+      properties:
+        category:
+          type: string
+          description: Lower-case pricing category as Meta sent it.
+        messages:
+          type: integer
+        billable:
+          type: integer
+          description: Messages Meta marked `billable=true`.
+        unknown:
+          type: integer
+          description: Messages Meta hasn't reported `billable` for.
+        estimated_paise:
+          type: integer
+      required:
+      - billable
+      - category
+      - estimated_paise
+      - messages
+      - unknown
+    AnalyticsMetaSpendNumber:
+      type: object
+      properties:
+        phone_number_id:
+          type: string
+          format: uuid
+        display_phone_number:
+          type: string
+        categories:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnalyticsMetaSpendCategory'
+        service_free_used:
+          type: integer
+          description: Service messages counted against the monthly free allowance
+            (display only).
+        estimated_paise:
+          type: integer
+      required:
+      - categories
+      - display_phone_number
+      - estimated_paise
+      - phone_number_id
+      - service_free_used
     AnalyticsOrderStatusRow:
       type: object
       properties:
@@ -6382,6 +6513,18 @@ components:
       - current
       - previous
       - range
+    AnalyticsPaymentIssue:
+      type: object
+      properties:
+        failed_last_7_days:
+          type: integer
+        last_failed_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - failed_last_7_days
+      - last_failed_at
     AnalyticsPaymentMethodEnum:
       enum:
       - online
@@ -7495,7 +7638,8 @@ components:
         plan_id:
           type: string
           minLength: 1
-          description: 'Plan slug: starter, growth or pro.'
+          description: 'An active plan: sell, engage or complete. Retired plans can''t
+            be bought.'
           maxLength: 32
         interval:
           $ref: '#/components/schemas/BillingIntervalEnum'
@@ -9247,6 +9391,53 @@ components:
       - id
       - name
       - waba_id
+    MetaRates:
+      type: object
+      description: |-
+        Meta's current per-message rates for India (``WHATSAPP_RATE_CARD_INR``). Meta bills them
+        to the business's own WhatsApp Business Account and may change them.
+      properties:
+        marketing:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,6}(?:\.\d{0,4})?$
+          readOnly: true
+          description: Meta's charge per marketing message in INR, before GST.
+        utility:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,6}(?:\.\d{0,4})?$
+          readOnly: true
+          description: Meta's charge per utility message in INR, before GST.
+        authentication:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,6}(?:\.\d{0,4})?$
+          readOnly: true
+          description: Meta's charge per authentication message in INR, before GST.
+        service:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,6}(?:\.\d{0,4})?$
+          readOnly: true
+          description: Meta's charge per service message in INR, before GST.
+        free_service_per_number:
+          type: integer
+          readOnly: true
+          description: Service messages Meta leaves free per phone number per calendar
+            month.
+        as_of:
+          type: string
+          format: date
+          readOnly: true
+          description: When these rates were last checked against Meta's.
+      required:
+      - as_of
+      - authentication
+      - free_service_per_number
+      - marketing
+      - service
+      - utility
     MetaReviewStatusEnum:
       enum:
       - none
@@ -11879,7 +12070,7 @@ components:
         id:
           type: string
           readOnly: true
-          description: 'Plan slug: starter, growth or pro.'
+          description: Plan slug, e.g. sell, engage or complete.
         name:
           type: string
           readOnly: true
@@ -12315,8 +12506,14 @@ components:
             $ref: '#/components/schemas/Plan'
           readOnly: true
           description: Active plans in display order.
+        meta_rates:
+          allOf:
+          - $ref: '#/components/schemas/MetaRates'
+          readOnly: true
+          description: Meta's message rates, for the landing page cost calculator.
       required:
       - gst_rate_percent
+      - meta_rates
       - plans
     RecipientStatusEnum:
       enum:
