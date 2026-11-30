@@ -12,6 +12,7 @@ import { Button } from '../../../../components/app'
 import { cn } from '../../../../lib/cn'
 import { usePrefersReducedMotion } from '../../../../lib/motion'
 import { useWorkspace } from '../../../../lib/workspace'
+import { revealNavItem } from '../../shell/navSections'
 import { findTarget, LARGE_SCREEN_QUERY, resolveSteps } from './steps'
 
 function subscribeLargeScreen(onChange: () => void) {
@@ -56,16 +57,28 @@ export default function TourOverlay({ onFinish }: { onFinish: () => void }) {
     if (steps.length === 0) onFinish()
   }, [steps.length, onFinish])
 
+  // A step's item may sit in a collapsed sidebar section: open that section while the step shows
+  // (without remembering it), and close it again when the tour ends.
+  useLayoutEffect(() => {
+    revealNavItem(step && largeScreen ? step.target : null)
+  }, [step, largeScreen])
+  useEffect(() => () => revealNavItem(null), [])
+
   // The spotlight and the popover follow the current step's sidebar item. On large screens the
   // sidebar is always on screen with room to its right, so the popover sits there, vertically
   // centred on the item and kept inside the viewport.
   useLayoutEffect(() => {
     if (!target) return
-    target.scrollIntoView?.({ block: 'nearest' })
     let frame = 0
+    let scrolled = false
     const measure = () => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
+        // In a frame, not now: the item's section may only be opening in this commit.
+        if (!scrolled) {
+          scrolled = true
+          target.scrollIntoView?.({ block: 'nearest' })
+        }
         const rect = target.getBoundingClientRect()
         const height = popoverRef.current?.offsetHeight ?? 0
         const maxTop = Math.max(VIEWPORT_MARGIN, window.innerHeight - height - VIEWPORT_MARGIN)

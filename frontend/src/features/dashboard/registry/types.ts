@@ -17,6 +17,10 @@ export type AreaRouteHandle = {
  */
 export type AreaRoute = RouteObject & { handle?: AreaRouteHandle }
 
+/** Collapsible sidebar sections, by use case. Items without one sit at the top level. */
+export type NavSection = 'commerce' | 'marketing' | 'workspace'
+
+/** @deprecated Use `section`. `'manage'` places an item in the Workspace section; `'main'` is top level. */
 export type NavGroup = 'main' | 'manage'
 
 export type NavItem = {
@@ -25,8 +29,11 @@ export type NavItem = {
   /** Relative to `/app/w/:workspaceId/`; `''` is the workspace home. */
   to: string
   icon: LucideIcon
-  /** Sort order within the group, ascending. */
+  /** Sort order, ascending: among top-level entries, or within the item's section. */
   order: number
+  /** The collapsible section the item sits in; top level when absent. */
+  section?: NavSection
+  /** @deprecated Use `section` (`'manage'` is read as `section: 'workspace'`). */
   group?: NavGroup
   /** Hidden for members below this role. Default `viewer`. */
   minRole?: Role

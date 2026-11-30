@@ -4,7 +4,7 @@ import { getActiveWorkspaceId } from '../../api/client'
 import { createQueryClient } from '../../api/queryClient'
 import { DEMO_EMAIL, DEMO_PASSWORD, ids } from '../../mocks/seed'
 import { preloadDashboardRoutes, renderDashboard, signIn } from '../../test/render'
-import { navItems } from './registry'
+import { navItems, navSections, sectionOf } from './registry'
 import { enterWorkspace } from './shell/workspaceSwitch'
 
 describe('route guards', () => {
@@ -75,6 +75,10 @@ describe('app shell', () => {
     const nav = await screen.findByRole('navigation', { name: 'Workspace' })
 
     for (const item of navItems) {
+      // Pages inside a collapsed section: open the section first.
+      const section = navSections.find((candidate) => candidate.id === sectionOf(item))
+      const toggle = section && within(nav).getByRole('button', { name: section.label })
+      if (toggle?.getAttribute('aria-expanded') === 'false') await user.click(toggle)
       await user.click(within(nav).getByRole('link', { name: item.label }))
       const expected = item.id === 'home' ? 'Welcome, Rohan' : item.label
       expect(await screen.findByRole('heading', { level: 1, name: expected })).toBeInTheDocument()
