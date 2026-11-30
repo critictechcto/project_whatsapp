@@ -7,6 +7,8 @@ export function AutomationsNav() {
   const base = `/app/w/${workspaceId}/automations`
   const items = [
     { to: base, label: 'Rules', end: true },
+    // Not `end`, so it stays active on the editor and the session log under flows/.
+    { to: `${base}/flows`, label: 'Flows', end: false },
     { to: `${base}/business-hours`, label: 'Business hours', end: false },
     { to: `${base}/runs`, label: 'Run log', end: false },
   ]
