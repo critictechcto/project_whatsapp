@@ -160,6 +160,21 @@ export type Plan = {
 
 export const plans: Plan[] = [
   {
+    id: 'marketer',
+    name: 'Marketer',
+    blurb: 'Campaigns and automations for marketing and lead follow-up.',
+    bestFor: 'Coaching, real estate, services and B2B teams sending offers and following up leads',
+    limits: ['1 WhatsApp number', '3 team members', 'Unlimited contacts'],
+    features: [
+      'Campaigns, sent now or scheduled',
+      'Keyword automations and opt-in requests',
+      'Shared team inbox and templates',
+      'CSV contact import with tags',
+      'Welcome and away messages, opt-in and opt-out',
+      'Analytics reports',
+    ],
+  },
+  {
     id: 'seller',
     name: 'Seller',
     blurb: 'A WhatsApp store for shops, home businesses and service providers.',
@@ -171,21 +186,6 @@ export const plans: Plan[] = [
       'Orders, and bookings with advance payment',
       'Offer codes and order alerts on your WhatsApp',
       'Shared team inbox and templates',
-      'Welcome and away messages, opt-in and opt-out',
-      'Analytics reports',
-    ],
-  },
-  {
-    id: 'marketer',
-    name: 'Marketer',
-    blurb: 'Campaigns and automations for marketing and lead follow-up.',
-    bestFor: 'Coaching, real estate, services and B2B teams sending offers and following up leads',
-    limits: ['1 WhatsApp number', '3 team members', 'Unlimited contacts'],
-    features: [
-      'Campaigns, sent now or scheduled',
-      'Keyword automations and opt-in requests',
-      'Shared team inbox and templates',
-      'CSV contact import with tags',
       'Welcome and away messages, opt-in and opt-out',
       'Analytics reports',
     ],

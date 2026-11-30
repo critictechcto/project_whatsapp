@@ -56,7 +56,7 @@ describe('Pricing', () => {
       expect(screen.getByRole('heading', { name: plan.name })).toBeInTheDocument()
       expect(screen.getByText(plan.bestFor)).toBeInTheDocument()
     }
-    expect(plans.map((plan) => plan.name)).toEqual(['Seller', 'Marketer', 'Complete'])
+    expect(plans.map((plan) => plan.name)).toEqual(['Marketer', 'Seller', 'Complete'])
   })
 
   it('shows placeholders until the prices arrive, then the prices from the API', async () => {
