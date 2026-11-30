@@ -1,17 +1,17 @@
-// Test fixture: the public plans response as the backend serves it for the Sell / Engage / Complete
+// Test fixture: the public plans response as the backend serves it for the Seller / Marketer / Complete
 // catalogue (docs/contracts/billing-razorpay.md). Used by the pricing and cost estimate tests only.
 import { HttpResponse } from 'msw'
 import { plans } from '../../../config/site'
 import { apiUrl, http } from '../../../mocks/utils'
 
 /** Rupee prices per plan (paise in the API). */
-export const fixtureMonthly: Record<string, number> = { sell: 1499, engage: 999, complete: 1999 }
-export const fixtureAnnual: Record<string, number> = { sell: 14390, engage: 9590, complete: 19190 }
+export const fixtureMonthly: Record<string, number> = { seller: 1499, marketer: 999, complete: 1999 }
+export const fixtureAnnual: Record<string, number> = { seller: 14390, marketer: 9590, complete: 19190 }
 
-const fixtureNumbers: Record<string, number> = { sell: 1, engage: 1, complete: 2 }
+const fixtureNumbers: Record<string, number> = { seller: 1, marketer: 1, complete: 2 }
 const fixtureFeatures: Record<string, string[]> = {
-  sell: ['commerce', 'analytics'],
-  engage: ['campaigns', 'scheduled_campaigns', 'keyword_automations', 'analytics'],
+  seller: ['commerce', 'analytics'],
+  marketer: ['campaigns', 'scheduled_campaigns', 'keyword_automations', 'analytics'],
   complete: ['commerce', 'campaigns', 'scheduled_campaigns', 'keyword_automations', 'analytics'],
 }
 

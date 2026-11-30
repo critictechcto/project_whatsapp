@@ -49,6 +49,16 @@ afterEach(() => {
 })
 
 describe('Pricing', () => {
+  it('names the Seller, Marketer and Complete plans and says who each is for', () => {
+    server.use(publicPlans())
+    render(<Pricing />)
+    for (const plan of plans) {
+      expect(screen.getByRole('heading', { name: plan.name })).toBeInTheDocument()
+      expect(screen.getByText(plan.bestFor)).toBeInTheDocument()
+    }
+    expect(plans.map((plan) => plan.name)).toEqual(['Seller', 'Marketer', 'Complete'])
+  })
+
   it('shows placeholders until the prices arrive, then the prices from the API', async () => {
     mockReducedMotion(false)
     server.use(publicPlans())
@@ -250,7 +260,7 @@ describe('pricing source', () => {
     })
     expect(parsePublicPlans(publicPlansBody({}, null)).metaRates).toBeNull()
     expect(parsePublicPlans(publicPlansBody({}, { marketing: 'abc' })).metaRates).toBeNull()
-    const sell = parsePublicPlans(publicPlansBody()).byPlan.sell
-    expect(sell).toEqual({ monthly: 1499, annual: 14390, numbers: 1, features: ['commerce', 'analytics'] })
+    const seller = parsePublicPlans(publicPlansBody()).byPlan.seller
+    expect(seller).toEqual({ monthly: 1499, annual: 14390, numbers: 1, features: ['commerce', 'analytics'] })
   })
 })

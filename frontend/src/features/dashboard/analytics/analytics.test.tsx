@@ -305,7 +305,7 @@ describe('Meta charges', () => {
   })
 
   it('replaces the campaigns report with an upgrade note when the plan lacks campaigns', async () => {
-    setMockPlan(ids.sharmaSweets, 'sell')
+    setMockPlan(ids.sharmaSweets, 'seller')
     signIn()
     renderDashboard(`${base}?tab=campaigns`)
     expect(await screen.findByText("Campaigns aren't included in your plan", undefined, slow)).toBeInTheDocument()

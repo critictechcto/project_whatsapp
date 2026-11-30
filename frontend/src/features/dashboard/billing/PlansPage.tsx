@@ -228,6 +228,11 @@ export function PlansPage() {
                   </div>
                 </div>
                 {copy?.blurb && <p className="mt-1 text-[13px] text-muted">{copy.blurb}</p>}
+                {copy?.bestFor && (
+                  <p className="mt-2 rounded-md bg-paper-2 px-2.5 py-1.5 text-[12.5px] leading-snug text-ink/80">
+                    <span className="font-semibold text-ink">Best for:</span> {copy.bestFor}
+                  </p>
+                )}
                 {price === null ? (
                   <>
                     <p className="mt-4 font-display text-3xl font-semibold tracking-[-0.02em] text-muted">Not available</p>

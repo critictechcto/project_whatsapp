@@ -69,7 +69,7 @@ export const site = {
   /** Landing page sections linked from the navbar; build hrefs with `sectionHref(id)`. */
   nav: [
     { label: 'Product', id: 'product' },
-    { label: 'Sell on WhatsApp', id: 'sell' },
+    { label: 'Sell on WhatsApp', id: 'seller' },
     { label: 'How it works', id: 'how-it-works' },
     { label: 'Pricing', id: 'pricing' },
     { label: 'Cost estimate', id: 'cost' },
@@ -151,6 +151,8 @@ export type Plan = {
   id: string
   name: string
   blurb: string
+  /** Who the plan is for, shown on every price card as "Best for …". */
+  bestFor: string
   limits: string[]
   features: string[]
   recommended?: boolean
@@ -158,9 +160,10 @@ export type Plan = {
 
 export const plans: Plan[] = [
   {
-    id: 'sell',
-    name: 'Sell',
+    id: 'seller',
+    name: 'Seller',
     blurb: 'A WhatsApp store for shops, home businesses and service providers.',
+    bestFor: 'Shops, restaurants, home bakers, D2C brands, and salons or clinics taking bookings',
     limits: ['1 WhatsApp number', '3 team members', 'Unlimited contacts'],
     features: [
       'Catalog and shop bot with a cart in chat',
@@ -173,9 +176,10 @@ export const plans: Plan[] = [
     ],
   },
   {
-    id: 'engage',
-    name: 'Engage',
+    id: 'marketer',
+    name: 'Marketer',
     blurb: 'Campaigns and automations for marketing and lead follow-up.',
+    bestFor: 'Coaching, real estate, services and B2B teams sending offers and following up leads',
     limits: ['1 WhatsApp number', '3 team members', 'Unlimited contacts'],
     features: [
       'Campaigns, sent now or scheduled',
@@ -189,11 +193,12 @@ export const plans: Plan[] = [
   {
     id: 'complete',
     name: 'Complete',
-    blurb: 'Sell and Engage together, for businesses that sell and market on WhatsApp.',
+    blurb: 'Seller and Marketer together, for businesses that sell and market on WhatsApp.',
+    bestFor: 'Businesses that sell on WhatsApp and also run campaigns to bring buyers back',
     limits: ['2 WhatsApp numbers', '5 team members', 'Unlimited contacts'],
     features: [
-      'Everything in Sell',
-      'Everything in Engage',
+      'Everything in Seller',
+      'Everything in Marketer',
       'Shared team inbox and templates',
       'Welcome and away messages, opt-in and opt-out',
       'Analytics reports',

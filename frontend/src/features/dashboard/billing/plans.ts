@@ -80,15 +80,15 @@ export const RECOMMENDED_PLAN_ID = 'complete'
 
 /**
  * The plan to preselect for a workspace that hasn't chosen one yet, from its onboarding goals: only
- * `sell` → Sell; `marketing` and/or `support` without `sell` → Engage; `sell` plus another goal, or
+ * `sell` → Seller; `marketing` and/or `support` without `sell` → Marketer; `sell` plus another goal, or
  * no goals → Complete.
  */
 export function suggestedPlanId(goals: readonly WorkspaceGoal[] | undefined): string {
   const chosen = new Set(goals ?? [])
   const sell = chosen.has('sell')
   const other = chosen.has('marketing') || chosen.has('support')
-  if (sell && !other) return 'sell'
-  if (other && !sell) return 'engage'
+  if (sell && !other) return 'seller'
+  if (other && !sell) return 'marketer'
   return RECOMMENDED_PLAN_ID
 }
 
@@ -103,7 +103,7 @@ export function isRetiredPlan(plan: Pick<Plan, 'id'>, offered: readonly Pick<Pla
   return !offered.some((candidate) => candidate.id === plan.id)
 }
 
-/** Names of the offered plans that include a feature, in display order ("Engage and Complete"). */
+/** Names of the offered plans that include a feature, in display order ("Marketer and Complete"). */
 export function plansWithFeatureLabel(plans: readonly Plan[], feature: string): string | null {
   const names = plans.filter((plan) => plan.features.includes(feature)).map((plan) => plan.name)
   if (names.length === 0) return null
