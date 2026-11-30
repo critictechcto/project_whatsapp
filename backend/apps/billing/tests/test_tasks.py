@@ -11,7 +11,13 @@ from django.utils import timezone
 from apps.billing import demo, entitlements, services, tasks
 from apps.billing.gst import is_valid_gstin
 from apps.billing.models import BillingProfile, Invoice, Plan, Subscription
-from apps.billing.plans import DEFAULT_PLANS, LEGACY_PLAN_SLUGS, plan_fields
+from apps.billing.plans import (
+    DEFAULT_PLANS,
+    LEGACY_PLAN_SLUGS,
+    LEGACY_PLANS,
+    ensure_default_plans,
+    plan_fields,
+)
 from apps.billing.schedules import BEAT_SCHEDULE
 from apps.billing.schema_enums import BILLING_INTERVALS, INVOICE_STATUSES, SUBSCRIPTION_STATUSES
 from apps.billing.tests.helpers import legacy_plan
@@ -102,11 +108,48 @@ def test_the_data_migration_seeds_the_default_catalogue():
     assert catalogue.LEGACY_SLUGS == LEGACY_PLAN_SLUGS
 
 
+def test_the_legacy_specs_match_the_migrated_rows():
+    seed = importlib.import_module("apps.billing.migrations.0002_seed_plans")
+    commerce = importlib.import_module("apps.billing.migrations.0003_add_commerce_feature")
+    analytics = importlib.import_module("apps.billing.migrations.0004_add_analytics_feature")
+    catalogue = importlib.import_module("apps.billing.migrations.0008_sell_engage_complete_plans")
+
+    migrated = {}
+    for offset, slug in enumerate(catalogue.LEGACY_SLUGS):
+        fields = seed.PLANS[slug]
+        features = commerce.with_commerce(fields["features"])
+        if slug in analytics.PLAN_SLUGS:
+            features = analytics.with_analytics(features)
+        migrated[slug] = {
+            "name": fields["name"],
+            "limits": fields["limits"],
+            "features": [catalogue.CAMPAIGNS, *features],
+            "is_active": False,
+            "sort_order": 100 + offset,
+        }
+    assert {spec["slug"]: plan_fields(spec, is_active=False) for spec in LEGACY_PLANS} == migrated
+
+
+def test_ensure_default_plans_restores_flushed_rows_without_overwriting():
+    Plan.objects.filter(slug__in=["growth", "sell"]).delete()
+    Plan.objects.filter(slug="pro").update(limits={"members": 50})
+
+    ensure_default_plans()
+
+    rows = {plan.slug: plan for plan in Plan.objects.all()}
+    assert set(rows) >= {"sell", "engage", "complete", *LEGACY_PLAN_SLUGS}
+    assert (rows["growth"].is_active, rows["growth"].sort_order) == (False, 101)
+    assert "campaigns" in rows["growth"].features
+    assert rows["sell"].is_active
+    assert rows["pro"].limits == {"members": 50}
+
+
 def test_the_catalogue_migration_retires_the_legacy_plans_and_is_idempotent():
     catalogue = importlib.import_module("apps.billing.migrations.0008_sell_engage_complete_plans")
     for slug in LEGACY_PLAN_SLUGS:
         legacy_plan(slug)
     Plan.objects.filter(slug__in=LEGACY_PLAN_SLUGS).update(is_active=True)
+    Plan.objects.filter(slug="growth").update(features=["commerce", "analytics"])
     Plan.objects.filter(slug="engage").delete()
 
     catalogue.forward(django_apps, None)
@@ -124,6 +167,8 @@ def test_the_catalogue_migration_retires_the_legacy_plans_and_is_idempotent():
         ("pro", False, 102),
     ]
     assert rows["engage"].limits == {"whatsapp_numbers": 1, "members": 3, "contacts": None}
+    # Legacy subscribers keep sending campaigns now that campaigns are gated.
+    assert rows["growth"].features == ["campaigns", "commerce", "analytics"]
 
 
 def test_commerce_is_on_sell_and_complete_and_analytics_on_every_plan():

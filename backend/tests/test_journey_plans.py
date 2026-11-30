@@ -143,7 +143,7 @@ def test_starter_refuses_scheduling_and_keyword_rules(
         201,
     )
 
-    # During the Growth trial: a keyword rule and a scheduled campaign are fine.
+    # During the Complete trial: a keyword rule and a scheduled campaign are fine.
     trial_rule = ok(seller_api.post(RULES, KEYWORD_RULE), 201)
     later = (timezone.now() + timedelta(hours=2)).isoformat()
     scheduled = campaign_draft(seller_api, seller_number_id, template["id"], contact["id"])
@@ -153,7 +153,7 @@ def test_starter_refuses_scheduling_and_keyword_rules(
     )
     assert ok(launched)["status"] == "scheduled"
 
-    # The seller moves to Starter.
+    # The seller moves to the retired Starter plan (kept for existing subscribers).
     set_subscription(seller_api, plan_id="starter", status="active")
     plan = ok(seller_api.get("/api/v1/billing/subscription/"))["plan"]
     assert plan["id"] == "starter"

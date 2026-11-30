@@ -43,9 +43,9 @@ def test_seller_onboarding_from_sign_up_to_a_connected_number(run_on_commit, fak
 
     # The trial starts from WorkspaceCreated, before anyone looks at billing.
     subscription = Subscription.objects.get(workspace_id=workspace_id)
-    assert (subscription.status, subscription.plan_id) == ("trialing", "growth")
+    assert (subscription.status, subscription.plan_id) == ("trialing", "complete")
     body = ok(owner.get("/api/v1/billing/subscription/"))
-    assert (body["status"], body["plan"]["id"]) == ("trialing", "growth")
+    assert (body["status"], body["plan"]["id"]) == ("trialing", "complete")
     assert body["trial_ends_at"]
 
     # Invite an agent; she signs up from the emailed link and joins.
@@ -82,7 +82,7 @@ def test_seller_onboarding_from_sign_up_to_a_connected_number(run_on_commit, fak
     ok(connect_whatsapp(owner, fake_graph, code="signup-code-2"), 201)
     assert PhoneNumber.objects.filter(workspace_id=workspace_id).count() == 1
 
-    # Growth allows 2 numbers: a second account with two more numbers is refused before storing.
+    # Complete allows 2 numbers: a second account with two more numbers is refused before storing.
     refused = connect_whatsapp(
         owner,
         fake_graph,
@@ -130,33 +130,35 @@ def test_member_limit_counts_open_invitations_and_is_rechecked_on_accept(run_on_
     workspace_id = create_workspace(owner, "Sharma Sweets")
     invite = "/api/v1/workspaces/invitations/"
 
-    # During the Growth trial (5 members) two invitations go out.
+    # During the Complete trial (5 members) three invitations go out.
     mail.outbox.clear()
-    for email in ("a@sharmasweets.in", "b@sharmasweets.in"):
+    for email in ("a@sharmasweets.in", "b@sharmasweets.in", "c@sharmasweets.in"):
         ok(owner.post(invite, {"email": email, "role": "agent"}), 201)
     tokens = {m.to[0]: INVITE_TOKEN_RE.search(m.body).group(1) for m in mail.outbox}
 
-    # The seller picks Starter (2 members): open invitations now fill the plan.
-    Subscription.objects.filter(workspace_id=workspace_id).update(plan_id="starter")
-    refused = owner.post(invite, {"email": "c@sharmasweets.in", "role": "agent"})
+    # The seller picks Sell (3 members): open invitations now fill the plan.
+    Subscription.objects.filter(workspace_id=workspace_id).update(plan_id="sell")
+    refused = owner.post(invite, {"email": "d@sharmasweets.in", "role": "agent"})
     assert error(refused, 409, "quota_exceeded")["details"]["metric"] == "members"
     # Re-inviting the same email replaces the invitation instead of taking another seat, but
-    # the other open invitation still counts.
+    # the other open invitations still count.
     refused = owner.post(invite, {"email": "a@sharmasweets.in", "role": "admin"})
     assert error(refused, 409, "quota_exceeded")["details"] == {
         "metric": "members",
-        "limit": 2,
+        "limit": 3,
         "used": 1,
     }
 
-    # Acceptance re-checks the limit: the first invitee fits, the second doesn't.
+    # Acceptance re-checks the limit: the first two invitees fit, the third doesn't.
     first = sign_up(run_on_commit, "a@sharmasweets.in", "Asha")
     ok(first.post(f"{invite}accept/", {"token": tokens["a@sharmasweets.in"]}))
     second = sign_up(run_on_commit, "b@sharmasweets.in", "Bala")
-    refused = second.post(f"{invite}accept/", {"token": tokens["b@sharmasweets.in"]})
+    ok(second.post(f"{invite}accept/", {"token": tokens["b@sharmasweets.in"]}))
+    third = sign_up(run_on_commit, "c@sharmasweets.in", "Chitra")
+    refused = third.post(f"{invite}accept/", {"token": tokens["c@sharmasweets.in"]})
     assert error(refused, 409, "quota_exceeded")["details"]["metric"] == "members"
-    assert Membership.objects.filter(workspace_id=workspace_id).count() == 2
-    assert ok(second.get("/api/v1/auth/me/"))["memberships"] == []
+    assert Membership.objects.filter(workspace_id=workspace_id).count() == 3
+    assert ok(third.get("/api/v1/auth/me/"))["memberships"] == []
 
     # Revoking the stuck invitation frees nothing (the plan is full) but clears the list.
     [stuck] = results(owner.get(invite))

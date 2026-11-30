@@ -20,7 +20,7 @@ pytestmark = pytest.mark.django_db
 
 INVITATIONS = reverse("tenants:invitation-list")
 ACCEPT = reverse("tenants:invitation-accept")
-STARTER_MEMBERS = 2
+SELL_MEMBERS = 3
 
 
 def use_plan(workspace, plan: str) -> None:
@@ -41,7 +41,8 @@ def invite(client, email: str):
 
 
 def test_pending_invitations_count_toward_the_member_limit(auth_client, workspace):
-    use_plan(workspace, "starter")  # 2 members; the owner is one
+    use_plan(workspace, "sell")  # 3 members
+    MembershipFactory(workspace=workspace)  # with the owner, 2 are used
     client = auth_client()
 
     first = invite(client, "asha@example.com")
@@ -49,13 +50,13 @@ def test_pending_invitations_count_toward_the_member_limit(auth_client, workspac
 
     assert first.status_code == 201, first.content
     error = quota_error(second)
-    assert error["details"] == {"metric": "members", "limit": STARTER_MEMBERS, "used": 1}
+    assert error["details"] == {"metric": "members", "limit": SELL_MEMBERS, "used": 2}
     assert "1 pending invitation counts toward the limit" in error["message"]
     assert not Invitation.objects.filter(email="ravi@example.com").exists()
 
 
 def test_reinviting_the_same_email_does_not_use_another_seat(auth_client, workspace):
-    use_plan(workspace, "starter")
+    use_plan(workspace, "sell")
     client = auth_client()
 
     assert invite(client, "asha@example.com").status_code == 201
@@ -66,7 +67,7 @@ def test_reinviting_the_same_email_does_not_use_another_seat(auth_client, worksp
 
 
 def test_revoked_and_expired_invitations_free_their_seat(auth_client, workspace):
-    use_plan(workspace, "starter")
+    use_plan(workspace, "sell")
     client = auth_client()
     InvitationFactory(workspace=workspace, email="old@example.com", revoked_at=timezone.now())
     InvitationFactory(
@@ -81,12 +82,12 @@ def test_revoked_and_expired_invitations_free_their_seat(auth_client, workspace)
 
 
 def test_full_workspace_cannot_invite(auth_client, workspace):
-    use_plan(workspace, "starter")
-    MembershipFactory(workspace=workspace)
+    use_plan(workspace, "sell")
+    MembershipFactory.create_batch(2, workspace=workspace)
 
     error = quota_error(invite(auth_client(), "asha@example.com"))
 
-    assert error["details"] == {"metric": "members", "limit": STARTER_MEMBERS, "used": 2}
+    assert error["details"] == {"metric": "members", "limit": SELL_MEMBERS, "used": 3}
     assert "pending" not in error["message"]
 
 
@@ -105,20 +106,20 @@ def test_accept_rechecks_the_limit(auth_client, workspace, django_capture_on_com
         assert invite(auth_client(), "asha@example.com").status_code == 201
     token = mail.outbox[-1].body.split("token=")[1].split()[0]
     # The workspace filled up (and moved to a smaller plan) after the invitation was sent.
-    use_plan(workspace, "starter")
-    MembershipFactory(workspace=workspace)
+    use_plan(workspace, "sell")
+    MembershipFactory.create_batch(2, workspace=workspace)
     invitee = UserFactory(email="asha@example.com")
 
     error = quota_error(make_api_client(invitee).post(ACCEPT, {"token": token}))
 
-    assert error["details"] == {"metric": "members", "limit": STARTER_MEMBERS, "used": 2}
+    assert error["details"] == {"metric": "members", "limit": SELL_MEMBERS, "used": 3}
     assert not Membership.objects.filter(workspace=workspace, user=invitee).exists()
     invitation = Invitation.objects.get(workspace=workspace, email="asha@example.com")
     assert invitation.status == Invitation.Status.PENDING
 
 
 def test_accept_within_the_limit_joins(workspace):
-    use_plan(workspace, "starter")
+    use_plan(workspace, "sell")
     invitee = UserFactory(email="asha@example.com")
     InvitationFactory(
         workspace=workspace, email=invitee.email, token_hash=Invitation.hash_token("t-ok")

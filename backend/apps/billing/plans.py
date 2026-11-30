@@ -44,19 +44,59 @@ DEFAULT_PLANS: tuple[dict, ...] = (
 )
 
 
-def plan_fields(spec: dict) -> dict:
+# The retired plans as migrations 0002-0004 and 0008 leave them: inactive, sorted after the
+# current plans, with ``campaigns`` kept for their existing subscribers. Only
+# :func:`ensure_default_plans` uses this, to restore rows a flushed table lost.
+_LEGACY_FULL_FEATURES = [
+    CAMPAIGNS_FEATURE,
+    "scheduled_campaigns",
+    "keyword_automations",
+    "api_access",
+    COMMERCE_FEATURE,
+    ANALYTICS_FEATURE,
+]
+LEGACY_PLANS: tuple[dict, ...] = (
+    {
+        "slug": "starter",
+        "name": "Starter",
+        "limits": {"whatsapp_numbers": 1, "members": 2, "contacts": 5000},
+        "features": [CAMPAIGNS_FEATURE, COMMERCE_FEATURE],
+        "sort_order": 100,
+    },
+    {
+        "slug": "growth",
+        "name": "Growth",
+        "limits": {"whatsapp_numbers": 2, "members": 5, "contacts": 25000},
+        "features": _LEGACY_FULL_FEATURES,
+        "sort_order": 101,
+    },
+    {
+        "slug": "pro",
+        "name": "Pro",
+        "limits": {"whatsapp_numbers": 5, "members": 15, "contacts": 100000},
+        "features": _LEGACY_FULL_FEATURES,
+        "sort_order": 102,
+    },
+)
+
+
+def plan_fields(spec: dict, *, is_active: bool = True) -> dict:
     """Model field values for a ``DEFAULT_PLANS`` entry (no prices: those come from Razorpay)."""
     return {
         "name": spec["name"],
         "limits": dict(spec["limits"]),
         "features": list(spec["features"]),
-        "is_active": True,
+        "is_active": is_active,
         "sort_order": spec["sort_order"],
     }
 
 
 def ensure_default_plans() -> None:
+    """Create the current plans and the retired ones when missing; existing rows are kept as
+    they are (an admin may have edited them)."""
     from .models import Plan
 
     for spec in DEFAULT_PLANS:
         Plan.objects.get_or_create(slug=spec["slug"], defaults=plan_fields(spec))
+    for spec in LEGACY_PLANS:
+        Plan.objects.get_or_create(slug=spec["slug"], defaults=plan_fields(spec, is_active=False))
