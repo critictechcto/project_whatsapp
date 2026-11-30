@@ -536,7 +536,7 @@ def test_session_list_filters(auth_client, workspace):
     assert viewer.get(SESSIONS, {"flow": "nope"}).status_code == 400
     assert viewer.get(SESSIONS, {"status": "nope"}).status_code == 400
 
-    item = viewer.get(SESSIONS, {"status": "waiting_reply"}).json()["results"][0]
+    item = viewer.get(SESSIONS, {"contact": str(waiting.contact_id)}).json()["results"][0]
     assert item["flow"] == {"id": str(flow.pk), "name": flow.name}
     assert item["version_number"] == 1
     assert item["current_node_id"] == "welcome"

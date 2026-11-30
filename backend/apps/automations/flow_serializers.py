@@ -115,6 +115,11 @@ class FlowSerializer(serializers.Serializer):
 
     def validate_draft_graph(self, value: dict) -> dict:
         """Shape only: unique ids, sizes, one start at most, edges between existing nodes."""
+        if self.partial:
+            # PATCH makes nested fields optional too; a graph is always sent whole.
+            full = FlowGraphSerializer(data=self.initial_data.get("draft_graph"))
+            full.is_valid(raise_exception=True)
+            value = full.validated_data
         graph = {
             "nodes": [dict(node) for node in value.get("nodes", [])],
             "edges": [dict(edge) for edge in value.get("edges", [])],
