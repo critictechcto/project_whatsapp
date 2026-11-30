@@ -23,12 +23,17 @@ CONTRACT_COMPONENTS = {
     "AnalyticsOrderStatusRow",
     "AnalyticsPaymentMethodRow",
     "AnalyticsProductRow",
+    "AnalyticsMetaSpend",
+    "AnalyticsMetaSpendNumber",
+    "AnalyticsMetaSpendCategory",
+    "AnalyticsPaymentIssue",
 }
 
 OPERATIONS = {
     f"/api/v1/analytics/{name}/": f"analytics_{name}_retrieve"
     for name in ("overview", "messages", "templates", "campaigns", "team", "commerce", "export")
 }
+OPERATIONS["/api/v1/analytics/meta-spend/"] = "analytics_meta_spend_retrieve"
 
 
 @pytest.fixture(scope="module")
@@ -70,6 +75,37 @@ def test_enums_reuse_contract_names(schema):
         ref("AnalyticsPaymentMethodEnum"),
         ref("BlankEnum"),
     }
+
+
+def test_meta_spend_shape(schema):
+    components = schema["components"]["schemas"]
+    spend = components["AnalyticsMetaSpend"]
+    assert set(spend["required"]) == {
+        "month",
+        "time_zone",
+        "rates_as_of",
+        "free_service_per_number",
+        "rates",
+        "numbers",
+        "total_estimated_paise",
+        "payment_issue",
+    }
+    assert spend["properties"]["rates"]["additionalProperties"] == {"type": "string"}
+    assert spend["properties"]["numbers"]["items"]["$ref"] == ref("AnalyticsMetaSpendNumber")
+    assert spend["properties"]["payment_issue"]["$ref"] == ref("AnalyticsPaymentIssue")
+    number = components["AnalyticsMetaSpendNumber"]["properties"]
+    assert number["categories"]["items"]["$ref"] == ref("AnalyticsMetaSpendCategory")
+    assert set(components["AnalyticsMetaSpendCategory"]["properties"]) == {
+        "category",
+        "messages",
+        "billable",
+        "unknown",
+        "estimated_paise",
+    }
+    issue = components["AnalyticsPaymentIssue"]["properties"]["last_failed_at"]
+    assert issue["nullable"] is True
+    operation = schema["paths"]["/api/v1/analytics/meta-spend/"]["get"]
+    assert [p["name"] for p in operation["parameters"] if p["in"] == "query"] == ["month"]
 
 
 def test_rates_are_nullable_decimal_strings(schema):

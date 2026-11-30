@@ -76,7 +76,9 @@ def orders_in(workspace, start, end):
 # --- overview ----------------------------------------------------------------------------------
 
 
-def overview(workspace, rng: ReportRange, *, commerce: bool) -> dict:
+def overview(workspace, rng: ReportRange, *, commerce: bool, campaigns: bool = True) -> dict:
+    """``campaigns_sent`` is 0 without the ``campaigns`` feature; orders and revenue are
+    ``None`` without ``commerce``."""
     periods = {
         "current": (rng.start, rng.end),
         "previous": (rng.previous_start, rng.start),
@@ -122,12 +124,16 @@ def overview(workspace, rng: ReportRange, *, commerce: bool) -> dict:
             "contacts_opted_out": lambda s, e: Count("pk", filter=_in("opted_out_at", s, e)),
         },
     )
-    aggregate(
-        Campaign.objects.filter(
-            workspace=workspace, started_at__gte=rng.previous_start, started_at__lt=rng.end
-        ),
-        {"campaigns_sent": lambda s, e: Count("pk", filter=_in("started_at", s, e))},
-    )
+    if campaigns:
+        aggregate(
+            Campaign.objects.filter(
+                workspace=workspace, started_at__gte=rng.previous_start, started_at__lt=rng.end
+            ),
+            {"campaigns_sent": lambda s, e: Count("pk", filter=_in("started_at", s, e))},
+        )
+    else:
+        for values in totals.values():
+            values["campaigns_sent"] = 0
     aggregate(
         AutomationRun.objects.filter(
             workspace=workspace,
