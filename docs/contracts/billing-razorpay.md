@@ -91,19 +91,19 @@ Razorpay is the only source of plan prices. UpChatz stores no price of its own: 
 - **Terms page:** no longer lists prices. It points to the pricing page and the dashboard.
 - **Dashboard Plans page:** an interval without a price shows "Not available" and can't be checked out. "Save N%" is computed per plan from its two prices.
 
-## Plan catalogue: Sell / Engage / Complete (decided 2026-11-30)
+## Plan catalogue: Seller / Marketer / Complete (decided 2026-11-30; renamed from Sell / Engage the same day)
 
 Research and reasons: `docs/product/pricing-research.md`. Prices live in Razorpay plans (before GST); the owner creates them and sets their ids in Django admin.
 
 | Slug | Name | Monthly | Annual (20% off) | `whatsapp_numbers` | `members` | `contacts` | Features |
 |---|---|---|---|---|---|---|---|
-| `sell` | Sell | ₹1,499 | ₹14,390 | 1 | 3 | unlimited (`null`) | `commerce`, `analytics` |
-| `engage` | Engage | ₹999 | ₹9,590 | 1 | 3 | unlimited | `campaigns`, `scheduled_campaigns`, `keyword_automations`, `analytics` |
+| `seller` | Seller | ₹1,499 | ₹14,390 | 1 | 3 | unlimited (`null`) | `commerce`, `analytics` |
+| `marketer` | Marketer | ₹999 | ₹9,590 | 1 | 3 | unlimited | `campaigns`, `scheduled_campaigns`, `keyword_automations`, `analytics` |
 | `complete` | Complete | ₹1,999 | ₹19,190 | 2 | 5 | unlimited | `commerce`, `campaigns`, `scheduled_campaigns`, `keyword_automations`, `analytics` |
 
-- Sort order: Sell 10, Engage 20, Complete 30. `TRIAL_PLAN_SLUG = "complete"` (14 days).
+- Sort order: Seller 10, Marketer 20, Complete 30. `TRIAL_PLAN_SLUG = "complete"` (14 days).
 - The inbox, templates, contacts, CSV import, consent, welcome/away rules and number health are on every plan (not gated).
 - Legacy plans `starter`, `growth` and `pro` stay in the table with `is_active=False` (billing migration 0008): they leave `public-plans` and checkout, while existing subscriptions and trials keep them until the business changes plan.
 - Bigger teams: "Talk to sales"; limits are raised per workspace by the owner in admin. No add-ons yet.
-- Dashboard Plans page: when no plan is chosen yet, it preselects from the workspace goals — only `sell` → Sell; `marketing` and/or `support` without `sell` → Engage; `sell` plus another goal → Complete; no goals → Complete.
+- Dashboard Plans page: when no plan is chosen yet, it preselects from the workspace goals — only `sell` → Seller; `marketing` and/or `support` without `sell` → Marketer; `sell` plus another goal → Complete; no goals → Complete.
 - `api_access` is on no plan until the developer API is built.

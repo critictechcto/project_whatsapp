@@ -16,9 +16,9 @@ pytestmark = pytest.mark.django_db
 
 
 def use_sell(workspace) -> None:
-    """Sell allows one WhatsApp number."""
+    """Seller allows one WhatsApp number."""
     subscription = billing_services.get_subscription(workspace)
-    Subscription.objects.filter(pk=subscription.pk).update(plan_id="sell")
+    Subscription.objects.filter(pk=subscription.pk).update(plan_id="seller")
     entitlements.clear_cache(workspace)
 
 

@@ -5,7 +5,7 @@ The backend `apps.analytics` agent implements this document; the dashboard `feat
 ## Access and plans
 
 - Every endpoint is `GET`, readable by any member (viewer and up).
-- Plan feature **`analytics`** (`apps.billing.entitlements.ANALYTICS`) is on **every current plan** (Sell, Engage, Complete; legacy Growth and Pro, not legacy Starter). Without it every endpoint except `meta-spend/` returns 409 `feature_not_available` with `details: {"feature": "analytics"}`.
+- Plan feature **`analytics`** (`apps.billing.entitlements.ANALYTICS`) is on **every current plan** (Seller, Marketer, Complete; legacy Growth and Pro, not legacy Starter). Without it every endpoint except `meta-spend/` returns 409 `feature_not_available` with `details: {"feature": "analytics"}`.
 - The `commerce` report additionally requires the `commerce` feature (409 `feature_not_available`, `details.feature = "commerce"`), and the `campaigns` report (and its export) the `campaigns` feature (`details.feature = "campaigns"`). The `overview/` campaign figures stay but are 0 without campaigns.
 - `meta-spend/` needs no plan feature: every member of any workspace may read it (it helps them avoid surprise Meta bills).
 - Trial workspaces are on Complete, so they see every report.

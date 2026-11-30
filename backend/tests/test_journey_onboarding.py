@@ -136,8 +136,8 @@ def test_member_limit_counts_open_invitations_and_is_rechecked_on_accept(run_on_
         ok(owner.post(invite, {"email": email, "role": "agent"}), 201)
     tokens = {m.to[0]: INVITE_TOKEN_RE.search(m.body).group(1) for m in mail.outbox}
 
-    # The seller picks Sell (3 members): open invitations now fill the plan.
-    Subscription.objects.filter(workspace_id=workspace_id).update(plan_id="sell")
+    # The seller picks Seller (3 members): open invitations now fill the plan.
+    Subscription.objects.filter(workspace_id=workspace_id).update(plan_id="seller")
     refused = owner.post(invite, {"email": "d@sharmasweets.in", "role": "agent"})
     assert error(refused, 409, "quota_exceeded")["details"]["metric"] == "members"
     # Re-inviting the same email replaces the invitation instead of taking another seat, but

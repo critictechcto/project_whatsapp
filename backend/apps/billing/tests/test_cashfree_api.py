@@ -128,10 +128,10 @@ def test_checkout_creates_a_gst_inclusive_cashfree_order(
 def test_checkout_amount_matches_the_intra_state_invoice(auth_client, workspace, fake_cashfree):
     BillingProfile.objects.create(workspace=workspace, phone=PHONE, **KARNATAKA_PROFILE)
 
-    session = checkout(auth_client, "sell", "annual")
+    session = checkout(auth_client, "seller", "annual")
 
     expected = services.checkout_total_paise(
-        services.Plan.objects.get(slug="sell"), "annual", KARNATAKA_PROFILE["state_code"]
+        services.Plan.objects.get(slug="seller"), "annual", KARNATAKA_PROFILE["state_code"]
     )
     assert session["amount_paise"] == expected
     assert fake_cashfree.calls_to("create_order")[0]["body"]["order_amount"] == expected / 100
@@ -376,14 +376,14 @@ def test_renewal_on_the_same_plan_extends_the_period(
 
 def test_plan_change_starts_now(auth_client, workspace, profile, fake_cashfree):
     make_cashfree_active(workspace, plan="complete", interval="monthly", days_left=20)
-    order_id = checkout(auth_client, "sell", "annual")["order_id"]
+    order_id = checkout(auth_client, "seller", "annual")["order_id"]
     fake_cashfree.pay(order_id)
 
     auth_client().post(VERIFY, {"order_id": order_id}, format="json")
 
     subscription = Subscription.objects.get(workspace=workspace)
     now = timezone.now()
-    assert (subscription.plan_id, subscription.interval) == ("sell", "annual")
+    assert (subscription.plan_id, subscription.interval) == ("seller", "annual")
     assert approx(subscription.current_period_start, now)
     assert approx(subscription.current_period_end, now + timedelta(days=365))
 

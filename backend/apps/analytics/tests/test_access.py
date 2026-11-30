@@ -38,17 +38,17 @@ def test_starter_export_is_gated_too(client, workspace):
     assert error(response)["details"] == {"feature": ANALYTICS}
 
 
-@pytest.mark.parametrize("plan", ["engage", "complete"])
+@pytest.mark.parametrize("plan", ["marketer", "complete"])
 @pytest.mark.parametrize("report", [r for r in REPORTS if r != "commerce"])
-def test_engage_and_complete_can_read(client, workspace, plan, report):
+def test_marketer_and_complete_can_read(client, workspace, plan, report):
     set_plan(workspace, plan)
 
     assert client.get(url(report)).status_code == 200
 
 
 @pytest.mark.parametrize("report", [r for r in REPORTS if r != "campaigns"])
-def test_sell_can_read(client, workspace, report):
-    set_plan(workspace, "sell")
+def test_seller_can_read(client, workspace, report):
+    set_plan(workspace, "seller")
 
     assert client.get(url(report)).status_code == 200
 
@@ -66,7 +66,7 @@ def test_campaigns_report_needs_the_campaigns_feature(client, workspace, convers
     campaign = CampaignFactory(phone_number=phone, status="completed")
     backdate(campaign, local("2026-03-14 09:00"), "started_at")
     assert client.get(url("overview")).json()["current"]["campaigns_sent"] == 1
-    set_plan(workspace, "sell")
+    set_plan(workspace, "seller")
 
     response = client.get(url("campaigns"))
     assert response.status_code == 409
@@ -80,7 +80,7 @@ def test_campaigns_report_needs_the_campaigns_feature(client, workspace, convers
     overview = client.get(url("overview")).json()
     assert overview["current"]["campaigns_sent"] == 0
     assert overview["previous"]["campaigns_sent"] == 0
-    assert overview["current"]["orders"] == 0  # Sell keeps commerce
+    assert overview["current"]["orders"] == 0  # Seller keeps commerce
 
 
 @pytest.mark.parametrize("report", REPORTS)
@@ -97,7 +97,7 @@ def test_non_members_get_404(frozen, other_workspace, workspace):
 
 
 def test_commerce_report_needs_the_commerce_feature(client, workspace):
-    set_plan(workspace, "engage")
+    set_plan(workspace, "marketer")
 
     response = client.get(url("commerce"))
     assert response.status_code == 409

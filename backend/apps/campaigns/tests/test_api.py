@@ -499,7 +499,7 @@ def assert_needs_campaigns(response) -> None:
     assert error(response)["details"] == {"feature": entitlements.CAMPAIGNS}
 
 
-def test_sell_plan_cannot_create_launch_or_resume(
+def test_seller_plan_cannot_create_launch_or_resume(
     auth_client, workspace, number, template, tag, make_contact, launched
 ):
     make_contact()
@@ -507,7 +507,7 @@ def test_sell_plan_cannot_create_launch_or_resume(
     client = auth_client()
     assert client.post(url(paused, "pause/")).status_code == 200
     campaign = draft(number, template, tag)
-    set_plan(workspace, "sell")
+    set_plan(workspace, "seller")
 
     assert_needs_campaigns(client.post(url(), body(template, tag), format="json"))
     assert_needs_campaigns(client.post(url(), {}, format="json"))  # before body validation
@@ -531,8 +531,8 @@ def test_sell_plan_cannot_create_launch_or_resume(
     assert client.post(url(paused, "cancel/")).json()["status"] == "cancelled"
 
 
-@pytest.mark.parametrize("plan", ["engage", "complete"])
-def test_engage_and_complete_can_create_launch_and_resume(
+@pytest.mark.parametrize("plan", ["marketer", "complete"])
+def test_marketer_and_complete_can_create_launch_and_resume(
     auth_client, workspace, template, tag, make_contact, fake_graph, plan
 ):
     make_contact()

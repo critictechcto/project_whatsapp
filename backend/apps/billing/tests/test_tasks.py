@@ -23,6 +23,8 @@ from apps.billing.schema_enums import BILLING_INTERVALS, INVOICE_STATUSES, SUBSC
 from apps.billing.tests.helpers import legacy_plan
 from apps.tenants.factories import WorkspaceFactory
 
+CATALOGUE_MIGRATION = "apps.billing.migrations.0008_seller_marketer_complete_plans"
+
 pytestmark = pytest.mark.django_db
 
 
@@ -92,16 +94,16 @@ def test_expire_trials_runs_hourly():
 def test_seeded_plans_are_priced_by_their_razorpay_plans():
     plans = {plan.slug: plan for plan in Plan.objects.filter(is_active=True)}
 
-    assert not hasattr(plans["sell"], "monthly_price_paise")
+    assert not hasattr(plans["seller"], "monthly_price_paise")
     assert [
         (slug, plans[slug].price_paise("monthly"), plans[slug].price_paise("annual"))
-        for slug in ("sell", "engage", "complete")
-    ] == [("sell", 149900, 1499000), ("engage", 99900, 999000), ("complete", 199900, 1999000)]
+        for slug in ("seller", "marketer", "complete")
+    ] == [("seller", 149900, 1499000), ("marketer", 99900, 999000), ("complete", 199900, 1999000)]
     assert plans["complete"].limits == {"whatsapp_numbers": 2, "members": 5, "contacts": None}
 
 
 def test_the_data_migration_seeds_the_default_catalogue():
-    catalogue = importlib.import_module("apps.billing.migrations.0008_sell_engage_complete_plans")
+    catalogue = importlib.import_module(CATALOGUE_MIGRATION)
 
     migrated = {slug: {**fields, "is_active": True} for slug, fields in catalogue.PLANS.items()}
     assert {spec["slug"]: plan_fields(spec) for spec in DEFAULT_PLANS} == migrated
@@ -112,7 +114,7 @@ def test_the_legacy_specs_match_the_migrated_rows():
     seed = importlib.import_module("apps.billing.migrations.0002_seed_plans")
     commerce = importlib.import_module("apps.billing.migrations.0003_add_commerce_feature")
     analytics = importlib.import_module("apps.billing.migrations.0004_add_analytics_feature")
-    catalogue = importlib.import_module("apps.billing.migrations.0008_sell_engage_complete_plans")
+    catalogue = importlib.import_module(CATALOGUE_MIGRATION)
 
     migrated = {}
     for offset, slug in enumerate(catalogue.LEGACY_SLUGS):
@@ -131,34 +133,34 @@ def test_the_legacy_specs_match_the_migrated_rows():
 
 
 def test_ensure_default_plans_restores_flushed_rows_without_overwriting():
-    Plan.objects.filter(slug__in=["growth", "sell"]).delete()
+    Plan.objects.filter(slug__in=["growth", "seller"]).delete()
     Plan.objects.filter(slug="pro").update(limits={"members": 50})
 
     ensure_default_plans()
 
     rows = {plan.slug: plan for plan in Plan.objects.all()}
-    assert set(rows) >= {"sell", "engage", "complete", *LEGACY_PLAN_SLUGS}
+    assert set(rows) >= {"seller", "marketer", "complete", *LEGACY_PLAN_SLUGS}
     assert (rows["growth"].is_active, rows["growth"].sort_order) == (False, 101)
     assert "campaigns" in rows["growth"].features
-    assert rows["sell"].is_active
+    assert rows["seller"].is_active
     assert rows["pro"].limits == {"members": 50}
 
 
 def test_the_catalogue_migration_retires_the_legacy_plans_and_is_idempotent():
-    catalogue = importlib.import_module("apps.billing.migrations.0008_sell_engage_complete_plans")
+    catalogue = importlib.import_module(CATALOGUE_MIGRATION)
     for slug in LEGACY_PLAN_SLUGS:
         legacy_plan(slug)
     Plan.objects.filter(slug__in=LEGACY_PLAN_SLUGS).update(is_active=True)
     Plan.objects.filter(slug="growth").update(features=["commerce", "analytics"])
-    Plan.objects.filter(slug="engage").delete()
+    Plan.objects.filter(slug="marketer").delete()
 
     catalogue.forward(django_apps, None)
     catalogue.forward(django_apps, None)
 
     rows = {plan.slug: plan for plan in Plan.objects.all()}
     assert [plan.slug for plan in Plan.objects.filter(is_active=True).order_by("sort_order")] == [
-        "sell",
-        "engage",
+        "seller",
+        "marketer",
         "complete",
     ]
     assert [(slug, rows[slug].is_active, rows[slug].sort_order) for slug in LEGACY_PLAN_SLUGS] == [
@@ -166,21 +168,21 @@ def test_the_catalogue_migration_retires_the_legacy_plans_and_is_idempotent():
         ("growth", False, 101),
         ("pro", False, 102),
     ]
-    assert rows["engage"].limits == {"whatsapp_numbers": 1, "members": 3, "contacts": None}
+    assert rows["marketer"].limits == {"whatsapp_numbers": 1, "members": 3, "contacts": None}
     # Legacy subscribers keep sending campaigns now that campaigns are gated.
     assert rows["growth"].features == ["campaigns", "commerce", "analytics"]
 
 
-def test_commerce_is_on_sell_and_complete_and_analytics_on_every_plan():
+def test_commerce_is_on_seller_and_complete_and_analytics_on_every_plan():
     features = dict(Plan.objects.filter(is_active=True).values_list("slug", "features"))
 
-    assert sorted(features) == ["complete", "engage", "sell"]
+    assert sorted(features) == ["complete", "marketer", "seller"]
     assert sorted(slug for slug, found in features.items() if "commerce" in found) == [
         "complete",
-        "sell",
+        "seller",
     ]
     assert all("analytics" in found for found in features.values())
-    assert "campaigns" not in features["sell"]
+    assert "campaigns" not in features["seller"]
 
 
 def test_the_analytics_migration_is_idempotent():

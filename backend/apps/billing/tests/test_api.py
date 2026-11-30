@@ -51,7 +51,7 @@ def profile(workspace):
     return BillingProfile.objects.create(workspace=workspace, **MAHARASHTRA_PROFILE)
 
 
-def start_checkout(auth_client, plan_id="sell", interval="monthly") -> str:
+def start_checkout(auth_client, plan_id="seller", interval="monthly") -> str:
     response = auth_client().post(
         CHECKOUT, {"plan_id": plan_id, "interval": interval}, format="json"
     )
@@ -109,7 +109,7 @@ def test_plans_list_prices_limits_and_features(auth_client):
 
     assert response.status_code == 200
     plans = {plan["id"]: plan for plan in response.json()}
-    assert list(plans) == ["sell", "engage", "complete"]
+    assert list(plans) == ["seller", "marketer", "complete"]
     assert plans["complete"] == {
         "id": "complete",
         "name": "Complete",
@@ -124,17 +124,17 @@ def test_plans_list_prices_limits_and_features(auth_client):
             "analytics",
         ],
     }
-    assert plans["sell"] == {
-        "id": "sell",
-        "name": "Sell",
+    assert plans["seller"] == {
+        "id": "seller",
+        "name": "Seller",
         "monthly_price_paise": 149900,
         "annual_price_paise": 1499000,
         "limits": {"whatsapp_numbers": 1, "members": 3, "contacts": None},
         "features": ["commerce", "analytics"],
     }
-    assert plans["engage"] == {
-        "id": "engage",
-        "name": "Engage",
+    assert plans["marketer"] == {
+        "id": "marketer",
+        "name": "Marketer",
         "monthly_price_paise": 99900,
         "annual_price_paise": 999000,
         "limits": {"whatsapp_numbers": 1, "members": 3, "contacts": None},
@@ -144,9 +144,9 @@ def test_plans_list_prices_limits_and_features(auth_client):
 
 
 def test_inactive_plans_are_hidden(auth_client):
-    Plan.objects.filter(slug="sell").update(is_active=False)
+    Plan.objects.filter(slug="seller").update(is_active=False)
 
-    assert [plan["id"] for plan in auth_client().get(PLANS).json()] == ["engage", "complete"]
+    assert [plan["id"] for plan in auth_client().get(PLANS).json()] == ["marketer", "complete"]
 
 
 @pytest.mark.parametrize("slug", ["starter", "growth", "pro"])
@@ -157,7 +157,7 @@ def test_legacy_plans_are_hidden_and_cant_be_bought(auth_client, profile, fake_r
     public = [plan["id"] for plan in APIClient().get(f"{BASE}/public-plans/").json()["plans"]]
     response = auth_client().post(CHECKOUT, {"plan_id": slug, "interval": "monthly"})
 
-    assert listed == public == ["sell", "engage", "complete"]
+    assert listed == public == ["seller", "marketer", "complete"]
     assert "plan_id" in error(response, 400)["details"]
     assert fake_razorpay.calls == []
 
@@ -254,7 +254,7 @@ def test_unregistered_business_may_leave_gstin_blank(auth_client):
     ("body", "field"),
     [
         ({"plan_id": "enterprise", "interval": "monthly"}, "plan_id"),
-        ({"plan_id": "sell", "interval": "weekly"}, "interval"),
+        ({"plan_id": "seller", "interval": "weekly"}, "interval"),
         ({"interval": "annual"}, "plan_id"),
     ],
 )
@@ -263,7 +263,7 @@ def test_checkout_validation(auth_client, body, field):
 
 
 def test_checkout_requires_a_complete_billing_profile(auth_client, workspace, fake_razorpay):
-    body = {"plan_id": "sell", "interval": "annual"}
+    body = {"plan_id": "seller", "interval": "annual"}
 
     first = auth_client().post(CHECKOUT, body, format="json")
     BillingProfile.objects.filter(workspace=workspace).update(legal_name="Asha Traders")
@@ -276,7 +276,7 @@ def test_checkout_requires_a_complete_billing_profile(auth_client, workspace, fa
 
 def test_checkout_creates_a_razorpay_subscription(auth_client, workspace, profile, fake_razorpay):
     response = auth_client().post(
-        CHECKOUT, {"plan_id": "sell", "interval": "annual"}, format="json"
+        CHECKOUT, {"plan_id": "seller", "interval": "annual"}, format="json"
     )
 
     assert response.status_code == 200, response.content
@@ -286,7 +286,7 @@ def test_checkout_creates_a_razorpay_subscription(auth_client, workspace, profil
         "key_id": "rzp_test_key",
         "subscription_id": "sub_fake000001",
         "name": "UpChatz",
-        "description": "Sell plan: ₹14,990 + 18% GST per year",
+        "description": "Seller plan: ₹14,990 + 18% GST per year",
         "prefill": {"name": profile.legal_name, "email": profile.email},
         "order_id": None,
         "payment_session_id": None,
@@ -295,15 +295,15 @@ def test_checkout_creates_a_razorpay_subscription(auth_client, workspace, profil
     }
     [call] = fake_razorpay.calls_to("create_subscription")
     assert call == {
-        "plan_id": "plan_test_sell_annual",
+        "plan_id": "plan_test_seller_annual",
         "total_count": 10,
-        "notes": {"workspace_id": str(workspace.pk), "plan": "sell", "interval": "annual"},
+        "notes": {"workspace_id": str(workspace.pk), "plan": "seller", "interval": "annual"},
     }
     subscription = Subscription.objects.get(workspace=workspace)
     assert subscription.status == "pending"
     assert subscription.razorpay_subscription_id == "sub_fake000001"
     assert subscription.plan_id == "complete"  # the trial plan stays until activation
-    assert (subscription.checkout_plan_id, subscription.checkout_interval) == ("sell", "annual")
+    assert (subscription.checkout_plan_id, subscription.checkout_interval) == ("seller", "annual")
     assert subscription.trial_ends_at is not None
 
 
@@ -321,7 +321,7 @@ def test_checkout_for_another_plan_replaces_the_open_one(
     auth_client, workspace, profile, fake_razorpay
 ):
     first = start_checkout(auth_client, "complete", "monthly")
-    second = start_checkout(auth_client, "engage", "monthly")
+    second = start_checkout(auth_client, "marketer", "monthly")
 
     assert second != first
     assert fake_razorpay.calls_to("cancel_subscription") == [
@@ -330,14 +330,14 @@ def test_checkout_for_another_plan_replaces_the_open_one(
     subscription = Subscription.objects.get(workspace=workspace)
     assert (subscription.razorpay_subscription_id, subscription.checkout_plan_id) == (
         second,
-        "engage",
+        "marketer",
     )
 
 
 def test_checkout_is_refused_while_active(auth_client, workspace, profile, fake_razorpay):
     make_active(workspace)
 
-    response = auth_client().post(CHECKOUT, {"plan_id": "sell", "interval": "monthly"})
+    response = auth_client().post(CHECKOUT, {"plan_id": "seller", "interval": "monthly"})
 
     assert error(response, 409)["code"] == "subscription_active"
     assert fake_razorpay.calls == []
@@ -346,7 +346,7 @@ def test_checkout_is_refused_while_active(auth_client, workspace, profile, fake_
 def test_checkout_reports_razorpay_outages(auth_client, workspace, profile, fake_razorpay):
     fake_razorpay.fail_with = RazorpayError("Razorpay is down")
 
-    response = auth_client().post(CHECKOUT, {"plan_id": "sell", "interval": "monthly"})
+    response = auth_client().post(CHECKOUT, {"plan_id": "seller", "interval": "monthly"})
 
     assert error(response, 503)["code"] == "upstream_unavailable"
     subscription = services.get_subscription(workspace)
@@ -358,7 +358,7 @@ def test_checkout_without_razorpay_plan_ids_is_unavailable(
 ):
     settings.RAZORPAY_PLAN_IDS = {}
 
-    response = auth_client().post(CHECKOUT, {"plan_id": "sell", "interval": "monthly"})
+    response = auth_client().post(CHECKOUT, {"plan_id": "seller", "interval": "monthly"})
 
     body = error(response, 409)
     assert (body["code"], body["message"]) == (
@@ -378,7 +378,7 @@ def test_verify_accepts_a_valid_signature(auth_client, profile):
 
 
 def test_verify_syncs_an_authorised_subscription(auth_client, workspace, profile, fake_razorpay):
-    subscription_id = start_checkout(auth_client, "sell", "monthly")
+    subscription_id = start_checkout(auth_client, "seller", "monthly")
     now = timezone.now()
     fake_razorpay.subscriptions[subscription_id].update(
         status="active",
@@ -390,7 +390,7 @@ def test_verify_syncs_an_authorised_subscription(auth_client, workspace, profile
     response = auth_client().post(VERIFY, verify_body(subscription_id), format="json")
 
     body = response.json()
-    assert (body["status"], body["plan"]["id"], body["interval"]) == ("active", "sell", "monthly")
+    assert (body["status"], body["plan"]["id"], body["interval"]) == ("active", "seller", "monthly")
     assert body["current_period_end"] is not None
     subscription = Subscription.objects.get(workspace=workspace)
     assert subscription.activated_at is not None

@@ -85,7 +85,7 @@ class InvalidCampaignTransition(Conflict):
 
 
 CAMPAIGNS_NOT_AVAILABLE = (
-    "Campaigns aren't included in your plan. Upgrade to Engage or Complete to send campaigns."
+    "Campaigns aren't included in your plan. Upgrade to Marketer or Complete to send campaigns."
 )
 SCHEDULING_NOT_AVAILABLE = "Scheduling campaigns isn't included in your plan. Upgrade to schedule."
 SCHEDULED_START_BLOCKED = (
@@ -94,7 +94,7 @@ SCHEDULED_START_BLOCKED = (
 )
 CAMPAIGNS_START_BLOCKED = (
     "This campaign didn't start at its scheduled time because campaigns aren't included in your "
-    "current plan. Upgrade to Engage or Complete to send it."
+    "current plan. Upgrade to Marketer or Complete to send it."
 )
 
 

@@ -73,8 +73,8 @@ def test_a_complete_trial_includes_every_built_feature(workspace):
 @pytest.mark.parametrize(
     ("plan", "features"),
     [
-        ("sell", [COMMERCE, ANALYTICS]),
-        ("engage", [CAMPAIGNS, "scheduled_campaigns", "keyword_automations", ANALYTICS]),
+        ("seller", [COMMERCE, ANALYTICS]),
+        ("marketer", [CAMPAIGNS, "scheduled_campaigns", "keyword_automations", ANALYTICS]),
         (
             "complete",
             [CAMPAIGNS, "scheduled_campaigns", "keyword_automations", COMMERCE, ANALYTICS],
@@ -91,7 +91,7 @@ def test_each_plan_gates_its_features_and_never_limits_contacts(workspace, plan,
 
 
 def test_every_current_plan_has_unlimited_contacts():
-    assert [spec["slug"] for spec in DEFAULT_PLANS] == ["sell", "engage", "complete"]
+    assert [spec["slug"] for spec in DEFAULT_PLANS] == ["seller", "marketer", "complete"]
     assert all(spec["limits"]["contacts"] is None for spec in DEFAULT_PLANS)
     assert not any(API_ACCESS in spec["features"] for spec in DEFAULT_PLANS)
 
@@ -112,10 +112,10 @@ def test_a_legacy_growth_subscription_keeps_its_limits_and_features(workspace):
 
 @pytest.mark.parametrize("status", ["trialing", "active", "pending"])
 def test_entitled_statuses_get_the_plan(workspace, status):
-    set_status(workspace, status, plan="sell")
+    set_status(workspace, status, plan="seller")
     ContactFactory.create_batch(2, workspace=workspace)
 
-    # Sell includes the store and analytics.
+    # Seller includes the store and analytics.
     assert [f for f in FEATURES if entitlements.has_feature(workspace, f)] == [COMMERCE, ANALYTICS]
     assert entitlements.remaining_quota(workspace, WHATSAPP_NUMBERS) == 1
     assert entitlements.remaining_quota(workspace, MEMBERS) == 2  # the owner uses one of three
@@ -127,7 +127,7 @@ def test_entitled_statuses_get_the_plan(workspace, status):
 
 @pytest.mark.parametrize("status", ["halted", "cancelled", "expired"])
 def test_restricted_statuses_freeze_usage(workspace, status):
-    set_status(workspace, status, plan="sell")
+    set_status(workspace, status, plan="seller")
     PhoneNumberFactory(waba__workspace=workspace)
 
     assert not any(entitlements.has_feature(workspace, feature) for feature in FEATURES)
