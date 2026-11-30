@@ -392,7 +392,7 @@ def test_public_plans_need_no_authentication_or_workspace():
     assert response.status_code == 200, response.content
     body = response.json()
     assert body["gst_rate_percent"] == 18
-    assert [plan["id"] for plan in body["plans"]] == ["seller", "marketer", "complete"]
+    assert [plan["id"] for plan in body["plans"]] == ["marketer", "seller", "complete"]
     assert body["plans"][2]["monthly_price_paise"] == 199_900
     assert body["plans"][2]["annual_price_paise"] == 1_999_000
     assert body["plans"][2]["limits"] == {"whatsapp_numbers": 2, "members": 5, "contacts": None}

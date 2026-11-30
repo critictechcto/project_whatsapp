@@ -91,7 +91,7 @@ def test_each_plan_gates_its_features_and_never_limits_contacts(workspace, plan,
 
 
 def test_every_current_plan_has_unlimited_contacts():
-    assert [spec["slug"] for spec in DEFAULT_PLANS] == ["seller", "marketer", "complete"]
+    assert [spec["slug"] for spec in DEFAULT_PLANS] == ["marketer", "seller", "complete"]
     assert all(spec["limits"]["contacts"] is None for spec in DEFAULT_PLANS)
     assert not any(API_ACCESS in spec["features"] for spec in DEFAULT_PLANS)
 

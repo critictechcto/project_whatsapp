@@ -12,7 +12,8 @@ TRIAL_DAYS = 14
 # Plans split by what the business does (docs/contracts/billing-razorpay.md, "Plan catalogue"):
 # Seller = the WhatsApp store, Marketer = campaigns and automations, Complete = both. The inbox,
 # templates, contacts and welcome/away rules are on every plan. Contacts are unlimited (None).
-# Migration 0008 seeds the same values and retires the legacy starter/growth/pro rows.
+# Migration 0008 seeds the same values and retires the legacy starter/growth/pro rows; 0009 puts
+# Marketer first in the card order.
 COMMERCE_FEATURE = "commerce"
 ANALYTICS_FEATURE = "analytics"
 CAMPAIGNS_FEATURE = "campaigns"
@@ -21,17 +22,17 @@ LEGACY_PLAN_SLUGS = ("starter", "growth", "pro")
 
 DEFAULT_PLANS: tuple[dict, ...] = (
     {
-        "slug": "seller",
-        "name": "Seller",
-        "limits": {"whatsapp_numbers": 1, "members": 3, "contacts": None},
-        "features": [COMMERCE_FEATURE, ANALYTICS_FEATURE],
-        "sort_order": 10,
-    },
-    {
         "slug": "marketer",
         "name": "Marketer",
         "limits": {"whatsapp_numbers": 1, "members": 3, "contacts": None},
         "features": [*_MARKETING_FEATURES, ANALYTICS_FEATURE],
+        "sort_order": 10,
+    },
+    {
+        "slug": "seller",
+        "name": "Seller",
+        "limits": {"whatsapp_numbers": 1, "members": 3, "contacts": None},
+        "features": [COMMERCE_FEATURE, ANALYTICS_FEATURE],
         "sort_order": 20,
     },
     {

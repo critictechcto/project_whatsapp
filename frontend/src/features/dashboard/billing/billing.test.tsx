@@ -235,9 +235,9 @@ describe('billing', () => {
     const { user } = renderDashboard(`/app/w/${ids.sharmaSweets}/billing/plans`)
 
     const cards = await screen.findAllByRole('listitem', { name: / plan$/ })
-    expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Seller plan', 'Marketer plan', 'Complete plan'])
-    expect(within(cards[0]).getByText('₹1,499')).toBeInTheDocument()
-    expect(within(cards[1]).getByText('₹999')).toBeInTheDocument()
+    expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Marketer plan', 'Seller plan', 'Complete plan'])
+    expect(within(cards[0]).getByText('₹999')).toBeInTheDocument()
+    expect(within(cards[1]).getByText('₹1,499')).toBeInTheDocument()
     expect(within(cards[2]).getByText('₹1,999')).toBeInTheDocument()
     expect(within(cards[2]).getByText('Recommended')).toBeInTheDocument()
     expect(within(cards[0]).getByText('Unlimited contacts')).toBeInTheDocument()

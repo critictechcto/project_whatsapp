@@ -104,9 +104,15 @@ def test_seeded_plans_are_priced_by_their_razorpay_plans():
 
 def test_the_data_migration_seeds_the_default_catalogue():
     catalogue = importlib.import_module(CATALOGUE_MIGRATION)
+    reorder = importlib.import_module("apps.billing.migrations.0009_marketer_first")
 
-    migrated = {slug: {**fields, "is_active": True} for slug, fields in catalogue.PLANS.items()}
+    migrated = {
+        slug: {**fields, "is_active": True, "sort_order": reorder.ORDER[slug]}
+        for slug, fields in catalogue.PLANS.items()
+    }
     assert {spec["slug"]: plan_fields(spec) for spec in DEFAULT_PLANS} == migrated
+    previous = {slug: fields["sort_order"] for slug, fields in catalogue.PLANS.items()}
+    assert previous == reorder.PREVIOUS
     assert catalogue.LEGACY_SLUGS == LEGACY_PLAN_SLUGS
 
 

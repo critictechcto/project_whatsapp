@@ -109,7 +109,7 @@ def test_plans_list_prices_limits_and_features(auth_client):
 
     assert response.status_code == 200
     plans = {plan["id"]: plan for plan in response.json()}
-    assert list(plans) == ["seller", "marketer", "complete"]
+    assert list(plans) == ["marketer", "seller", "complete"]
     assert plans["complete"] == {
         "id": "complete",
         "name": "Complete",
@@ -157,7 +157,7 @@ def test_legacy_plans_are_hidden_and_cant_be_bought(auth_client, profile, fake_r
     public = [plan["id"] for plan in APIClient().get(f"{BASE}/public-plans/").json()["plans"]]
     response = auth_client().post(CHECKOUT, {"plan_id": slug, "interval": "monthly"})
 
-    assert listed == public == ["seller", "marketer", "complete"]
+    assert listed == public == ["marketer", "seller", "complete"]
     assert "plan_id" in error(response, 400)["details"]
     assert fake_razorpay.calls == []
 
