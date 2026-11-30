@@ -4,7 +4,8 @@ import { Link } from 'react-router'
 import { EmptyState, StatusBadge, Table, type Column } from '../../../../components/app'
 import { formatDateTime } from '../../../../lib/datetime'
 import { useWorkspace } from '../../../../lib/workspace'
-import { useCampaignsReport, useTeamReport, useTemplatesReport } from '../api'
+import { isFeatureUnavailable, useCampaignsReport, useTeamReport, useTemplatesReport } from '../api'
+import { CampaignsUpgradeNote } from './CampaignsUpgradeNote'
 import { categoryLabel, formatNumber, formatRate, roleLabel } from '../format'
 import type { Schemas } from '../../../../api/types'
 import type { AnalyticsReport } from '../api'
@@ -117,6 +118,8 @@ export function CampaignsReport({ range }: { range: DateRange }) {
     { id: 'read_rate', header: 'Read rate', align: 'right', cell: (row) => pct(row.read_rate) },
     { id: 'reply_rate', header: 'Reply rate', align: 'right', cell: (row) => pct(row.reply_rate) },
   ]
+  // Analytics is included but campaigns aren't (Sell): a short note instead of the report.
+  if (query.isError && isFeatureUnavailable(query.error, 'campaigns')) return <CampaignsUpgradeNote />
   return (
     <TableReport
       report="campaigns"

@@ -1,6 +1,7 @@
 import type { Schemas } from '../../../api/types'
 import { ids, seedPhoneNumber } from '../../../mocks/seed'
 import { authorize, errorResponse, http, mockDelay, notFound, nowIso, paginate, validationError, type WorkspaceContext } from '../../../mocks/utils'
+import { mockHasFeature } from '../billing/mocks'
 import type { AreaMockHandlers } from '../registry/types'
 import { automationState, hoursFor, workspaceTimeZone, type MockRule } from './mockState'
 
@@ -60,9 +61,9 @@ function validateRule(ctx: WorkspaceContext, body: RuleBody): Record<string, unk
   return errors
 }
 
-/** Kaveri Clinic's plan doesn't include keyword automations. */
+/** Keyword rules need the plan's `keyword_automations` (Kaveri's retired Starter plan lacks it). */
 function featureGate(ctx: WorkspaceContext, trigger: string | undefined) {
-  if (ctx.workspace.id !== ids.kaveriClinic || trigger !== 'keyword') return null
+  if (trigger !== 'keyword' || mockHasFeature(ctx.workspace.id, 'keyword_automations')) return null
   return errorResponse(403, 'feature_not_available', 'Keyword automations are not included in your plan.', { feature: 'keyword_automations' })
 }
 

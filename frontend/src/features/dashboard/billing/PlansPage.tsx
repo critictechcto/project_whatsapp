@@ -2,15 +2,33 @@ import { ArrowLeft, Check } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { Button, PageHeader, Skeleton, Spinner, StatusBadge } from '../../../components/app'
+import { site } from '../../../config/site'
 import { cn } from '../../../lib/cn'
 import { useWorkspace } from '../../../lib/workspace'
+import { useOnboarding } from '../onboarding/api'
+import { goalLabel } from '../onboarding/goalSteps'
 import { actionErrorMessage } from '../settings/ui/hooks'
 import { Notice } from '../settings/ui/Notice'
 import { SegmentedControl } from '../settings/ui/SegmentedControl'
 import { formatPlanPrice, gstRateOf } from './money'
-import { featureLabels, freeMonthsLabel, intervalLabels, limitLabel, planCopy, planPricePaise, type BillingInterval, type Plan } from './plans'
+import {
+  annualSavingLabel,
+  featureLabels,
+  hasNoPaidPlan,
+  intervalLabels,
+  isRetiredPlan,
+  limitLabel,
+  planCopy,
+  planPricePaise,
+  RECOMMENDED_PLAN_ID,
+  suggestedPlanId,
+  type BillingInterval,
+  type Plan,
+} from './plans'
 import { usePlans, useSubscription } from './queries'
 import { checkoutStageText, isPaymentMode, useCheckout, type PaymentMode } from './useCheckout'
+
+const limitKeys = ['whatsapp_numbers', 'members', 'contacts'] as const
 
 export function PlansPage() {
   const { workspaceId, can } = useWorkspace()
@@ -19,6 +37,7 @@ export function PlansPage() {
   const [interval, setBillingInterval] = useState<BillingInterval>(params.get('interval') === 'annual' ? 'annual' : 'monthly')
   const plans = usePlans()
   const subscription = useSubscription()
+  const onboarding = useOnboarding()
   const { checkout, stage, planId, provider } = useCheckout()
   const resumePlan = params.get('resume') === '1' ? plans.data?.find((plan) => plan.id === params.get('plan')) : undefined
 
@@ -42,9 +61,21 @@ export function PlansPage() {
   const checkoutMode = razorpay ? paymentMode : undefined
   const gstRate = gstRateOf(subscription.data)
   const monthlyNote = (price: number) => `works out to ${formatPlanPrice(Math.round(price / 12))} a month`
-  // The toggle's "N months free" follows the recommended plan's own two prices; left out when unknown.
-  const hintPlan = plans.data?.find((plan) => planCopy(plan.id)?.recommended) ?? plans.data?.[0]
-  const annualHint = hintPlan ? freeMonthsLabel(hintPlan) : null
+  // The toggle's "Save N%" follows the recommended plan's own two prices; left out when unknown.
+  const hintPlan = plans.data?.find((plan) => plan.id === RECOMMENDED_PLAN_ID) ?? plans.data?.[0]
+  const annualHint = hintPlan ? annualSavingLabel(hintPlan) : null
+
+  // Until a plan is paid for, preselect the one that fits the workspace's goals.
+  const goals = onboarding.data?.goals ?? []
+  const suggestedId =
+    subscription.data && hasNoPaidPlan(subscription.data) && onboarding.isSuccess && plans.data
+      ? plans.data.find((plan) => plan.id === suggestedPlanId(goals))?.id ?? null
+      : null
+  const suggested = plans.data?.find((plan) => plan.id === suggestedId)
+  const highlightedId = suggestedId ?? RECOMMENDED_PLAN_ID
+  // A retired plan (Starter, Growth, Pro) keeps working for existing subscribers but isn't sold any more.
+  const retiredPlan =
+    subscription.data && plans.data && isRetiredPlan(subscription.data.plan, plans.data) ? subscription.data.plan : null
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-6">
@@ -60,6 +91,25 @@ export function PlansPage() {
 
       {!isOwner && (
         <Notice title="View only">Only the workspace owner can choose or change the plan.</Notice>
+      )}
+
+      {retiredPlan && subscription.data && (
+        <Notice
+          title={
+            subscription.data.status === 'trialing'
+              ? `Your trial is on the ${retiredPlan.name} plan, which is no longer offered`
+              : `You're on the ${retiredPlan.name} plan, which is no longer offered`
+          }
+        >
+          <p>
+            {[...limitKeys.map((key) => limitLabel(key, retiredPlan.limits[key])), ...featureLabels(retiredPlan.features)].join(' · ')}
+          </p>
+          <p className="mt-1">
+            {subscription.data.status === 'trialing'
+              ? 'Choose one of the plans below before your trial ends.'
+              : 'It keeps working as it is until you change plan. The plans below are the ones offered now.'}
+          </p>
+        </Notice>
       )}
 
       {isOwner && resumePlan && stage === 'idle' && (
@@ -116,6 +166,13 @@ export function PlansPage() {
         )}
       </div>
 
+      {suggested && goals.length > 0 && (
+        <p className="text-sm text-ink-2">
+          We&apos;ve picked <span className="font-medium text-ink">{suggested.name}</span> for what you want to do first:{' '}
+          {goalLabel(goals)}. You can choose any plan.
+        </p>
+      )}
+
       {isOwner && switchBlocked && (
         <Notice title={paymentMode === 'autopay' ? 'Your plan is paid for this period' : 'Your plan renews by auto-pay'}>
           {paymentMode === 'autopay'
@@ -149,14 +206,26 @@ export function PlansPage() {
             const copy = planCopy(plan.id)
             const price = planPricePaise(plan, interval)
             const current = isCurrent(plan)
+            const highlighted = plan.id === highlightedId
+            const saving = annualSavingLabel(plan)
             return (
               <li
                 key={plan.id}
-                className={cn('flex flex-col rounded-xl border bg-card p-5', copy?.recommended ? 'border-accent' : 'border-line')}
+                aria-label={`${plan.name} plan`}
+                className={cn('flex flex-col rounded-xl border bg-card p-5', highlighted ? 'border-accent ring-1 ring-accent' : 'border-line')}
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="font-display text-lg font-semibold tracking-[-0.01em] text-ink">{plan.name}</h2>
-                  {current ? <StatusBadge tone="green">Current plan</StatusBadge> : copy?.recommended && <StatusBadge tone="blue">Recommended</StatusBadge>}
+                  <div className="flex flex-wrap gap-1.5">
+                    {current ? (
+                      <StatusBadge tone="green">Current plan</StatusBadge>
+                    ) : (
+                      <>
+                        {plan.id === suggestedId && <StatusBadge tone="green">Suggested for you</StatusBadge>}
+                        {plan.id === RECOMMENDED_PLAN_ID && <StatusBadge tone="blue">Recommended</StatusBadge>}
+                      </>
+                    )}
+                  </div>
                 </div>
                 {copy?.blurb && <p className="mt-1 text-[13px] text-muted">{copy.blurb}</p>}
                 {price === null ? (
@@ -172,21 +241,19 @@ export function PlansPage() {
                       <span className="font-display text-3xl font-semibold tracking-[-0.02em] text-ink">{formatPlanPrice(price)}</span>
                       <span className="text-sm text-muted"> / {interval === 'annual' ? 'year' : 'month'}</span>
                     </p>
-                    {(gstRate > 0 || interval === 'annual') && (
-                      <p className="text-[13px] text-muted">
-                        {[
-                          gstRate > 0 && `+ ${gstRate}% GST`,
-                          interval === 'annual' && monthlyNote(price),
-                          interval === 'annual' && freeMonthsLabel(plan),
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </p>
-                    )}
+                    <p className="text-[13px] text-muted">
+                      {[
+                        gstRate > 0 && `+ ${gstRate}% GST`,
+                        interval === 'annual' && monthlyNote(price),
+                        interval === 'annual' ? saving : saving && `${saving} with annual billing`,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
                   </>
                 )}
                 <ul className="mt-4 flex flex-col gap-1.5 border-t border-line-2 pt-4 text-sm">
-                  {(['whatsapp_numbers', 'members', 'contacts'] as const).map((key) => (
+                  {limitKeys.map((key) => (
                     <li key={key} className="font-medium text-ink">
                       {limitLabel(key, plan.limits[key])}
                     </li>
@@ -203,7 +270,7 @@ export function PlansPage() {
                 {isOwner && (
                   <Button
                     className="mt-5 w-full"
-                    variant={copy?.recommended ? 'primary' : 'secondary'}
+                    variant={highlighted ? 'primary' : 'secondary'}
                     disabled={price === null || switchBlocked || (current && !renewable) || stage !== 'idle'}
                     loading={planId === plan.id}
                     onClick={() => void checkout(plan, interval, checkoutMode)}
@@ -217,13 +284,21 @@ export function PlansPage() {
         </ul>
       )}
 
+      <p className="text-sm text-ink-2">
+        Need more numbers or seats?{' '}
+        <a href={`mailto:${site.email.sales}`} className="font-medium text-accent-2 underline-offset-2 hover:underline">
+          Talk to sales
+        </a>
+      </p>
+
       <p className="text-[13px] text-muted">
         {checkoutProvider === 'cashfree'
           ? "Payments are processed by Cashfree. You pay for a month or a year at a time; nothing is charged automatically. We'll email you before your plan ends."
           : paymentMode === 'one_time'
             ? "Payments are processed by Razorpay. Pay for a month or a year at a time; nothing is charged automatically. We'll email you before your plan ends."
             : 'Payments are processed by Razorpay. Charged automatically each month or year by UPI AutoPay or card. Cancel anytime.'}{' '}
-        Meta's WhatsApp message charges, where they apply, are billed separately by Meta.
+        Under Meta&apos;s current pricing, WhatsApp message charges are billed by Meta to your own WhatsApp Business Account, not by{' '}
+        {site.name}.
       </p>
     </div>
   )

@@ -6,34 +6,39 @@ import {
   commerceReport,
   exportCsv,
   messages,
-  mockPlanFeatures,
   overview,
   teamReport,
   templatesReport,
 } from './mockData'
+import { mockHasFeature } from '../billing/mocks'
+import { metaSpend, metaSpendMonthError } from './mockMetaSpend'
 import { MAX_RANGE_DAYS, daysInRange, isValidDate, presetRange, todayIn, type DateRange } from './range'
 
 /**
  * Analytics handlers (typed against `openapi.yml`). Every report reads the same seeded days
- * (`mockData.ts`), validates `from`/`to` like the API and applies the plan gates: Sharma Sweets has
- * analytics and commerce, Kaveri (Starter) has neither.
+ * (`mockData.ts`), validates `from`/`to` like the API and applies the plan gates of the billing mock
+ * (`mockHasFeature`): Sharma Sweets is on the Complete trial and sees everything; Kaveri is on the
+ * retired Starter plan (commerce, no analytics). `meta-spend/` needs no plan feature.
  */
 
-type Gate = 'analytics' | 'commerce'
+type Gate = 'analytics' | 'commerce' | 'campaigns'
 
 type Resolved = { error: Response } | { workspaceId: string; range: DateRange; today: string; timeZone: string }
 
+const gateMessages: Record<Gate, string> = {
+  analytics: 'Analytics is not included in your plan.',
+  commerce: 'Selling on WhatsApp is not included in your plan.',
+  campaigns: 'Campaigns are not included in your plan.',
+}
+
 function featureUnavailable(feature: Gate) {
-  const message =
-    feature === 'analytics' ? 'Analytics is not included in your plan.' : 'Selling on WhatsApp is not included in your plan.'
-  return errorResponse(409, 'feature_not_available', message, { feature })
+  return errorResponse(409, 'feature_not_available', gateMessages[feature], { feature })
 }
 
 function resolve(request: Request, gates: Gate[]): Resolved {
   const ctx = authorize(request)
   if (ctx instanceof Response) return { error: ctx }
-  const features = mockPlanFeatures[ctx.workspace.id] ?? { analytics: false, commerce: false }
-  for (const gate of gates) if (!features[gate]) return { error: featureUnavailable(gate) }
+  for (const gate of gates) if (!mockHasFeature(ctx.workspace.id, gate)) return { error: featureUnavailable(gate) }
 
   const timeZone = ctx.workspace.time_zone || 'Asia/Kolkata'
   const today = todayIn(timeZone)
@@ -55,6 +60,13 @@ function resolve(request: Request, gates: Gate[]): Resolved {
 }
 
 const commerceGates: Gate[] = ['analytics', 'commerce']
+const campaignGates: Gate[] = ['analytics', 'campaigns']
+
+function exportGates(report: string): Gate[] {
+  if (report === 'commerce') return commerceGates
+  if (report === 'campaigns') return campaignGates
+  return ['analytics']
+}
 
 export const handlers: AreaMockHandlers = [
   http.get('/api/v1/analytics/overview/', async ({ request, response }) => {
@@ -74,7 +86,7 @@ export const handlers: AreaMockHandlers = [
   }),
   http.get('/api/v1/analytics/campaigns/', async ({ request, response }) => {
     await mockDelay(300)
-    const r = resolve(request, ['analytics'])
+    const r = resolve(request, campaignGates)
     return 'error' in r ? response.untyped(r.error) : response(200).json(campaignsReport(r.workspaceId, r.range, r.today, r.timeZone))
   }),
   http.get('/api/v1/analytics/team/', async ({ request, response }) => {
@@ -88,10 +100,23 @@ export const handlers: AreaMockHandlers = [
     return 'error' in r ? response.untyped(r.error) : response(200).json(commerceReport(r.workspaceId, r.range, r.today, r.timeZone))
   }),
 
+  // Any member on any plan (it helps avoid surprise Meta bills); takes `month` instead of `from`/`to`.
+  http.get('/api/v1/analytics/meta-spend/', async ({ request, query, response }) => {
+    await mockDelay(300)
+    const ctx = authorize(request)
+    if (ctx instanceof Response) return response.untyped(ctx)
+    const timeZone = ctx.workspace.time_zone || 'Asia/Kolkata'
+    const today = todayIn(timeZone)
+    const month = query.get('month') || today.slice(0, 7)
+    const error = metaSpendMonthError(month, today)
+    if (error) return response.untyped(validationError({ month: [error] }))
+    return response(200).json(metaSpend(ctx.workspace.id, month, today, timeZone))
+  }),
+
   http.get('/api/v1/analytics/export/', async ({ request, query, response }) => {
     await mockDelay(400)
     const reportName = query.get('report') ?? ''
-    const r = resolve(request, reportName === 'commerce' ? commerceGates : ['analytics'])
+    const r = resolve(request, exportGates(reportName))
     if ('error' in r) return response.untyped(r.error)
     const csv = exportCsv(reportName, r.workspaceId, r.range, r.today, r.timeZone)
     if (csv === null) return response.untyped(validationError({ report: [`"${reportName}" is not a valid choice.`] }))

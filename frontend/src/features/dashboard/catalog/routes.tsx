@@ -1,3 +1,4 @@
+import { withPlanFeature } from '../billing/planFeature'
 import type { AreaRoute } from '../registry/types'
 
 /**
@@ -8,26 +9,26 @@ export const routes: AreaRoute[] = [
   {
     path: 'catalog',
     handle: { title: 'Catalog' },
-    lazy: async () => ({ Component: (await import('./pages/ProductsPage')).ProductsPage }),
+    lazy: () => withPlanFeature('commerce', 'Catalog', import('./pages/ProductsPage').then((m) => m.ProductsPage)),
   },
   {
     path: 'catalog/collections',
     handle: { title: 'Collections' },
-    lazy: async () => ({ Component: (await import('./pages/CollectionsPage')).CollectionsPage }),
+    lazy: () => withPlanFeature('commerce', 'Catalog', import('./pages/CollectionsPage').then((m) => m.CollectionsPage)),
   },
   {
     path: 'catalog/whatsapp',
     handle: { title: 'WhatsApp catalog' },
-    lazy: async () => ({ Component: (await import('./pages/NativeCatalogPage')).NativeCatalogPage }),
+    lazy: () => withPlanFeature('commerce', 'Catalog', import('./pages/NativeCatalogPage').then((m) => m.NativeCatalogPage)),
   },
   {
     path: 'catalog/products/new',
     handle: { title: 'Add product', minRole: 'admin' },
-    lazy: async () => ({ Component: (await import('./pages/ProductEditorPage')).ProductEditorPage }),
+    lazy: () => withPlanFeature('commerce', 'Catalog', import('./pages/ProductEditorPage').then((m) => m.ProductEditorPage)),
   },
   {
     path: 'catalog/products/:productId',
     handle: { title: 'Product' },
-    lazy: async () => ({ Component: (await import('./pages/ProductEditorPage')).ProductEditorPage }),
+    lazy: () => withPlanFeature('commerce', 'Catalog', import('./pages/ProductEditorPage').then((m) => m.ProductEditorPage)),
   },
 ]

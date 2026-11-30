@@ -30,6 +30,12 @@ export function campaignError(error: unknown): FriendlyError {
       billing: true,
     }
   }
+  if (isApiError(error, 'feature_not_available')) {
+    return {
+      message: "Your plan doesn't include campaigns, so this campaign can't be sent or resumed. Change your plan to continue.",
+      billing: true,
+    }
+  }
   if (isApiError(error, 'insufficient_role')) {
     return { message: "Your role doesn't allow this. Ask a workspace owner or admin." }
   }
