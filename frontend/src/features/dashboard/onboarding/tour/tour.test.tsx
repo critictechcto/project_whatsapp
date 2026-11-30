@@ -86,16 +86,23 @@ describe('dashboard tour', () => {
   it('records the tour as completed when finished', async () => {
     setLargeScreen(true)
     const { user } = await startTour()
+    const section = (id: string) => document.querySelector(`[data-nav-section="${id}"]`)
 
     for (const title of ['Contacts', 'Templates', 'Campaigns', 'WhatsApp']) {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(await screen.findByRole('dialog', { name: title })).toBeInTheDocument()
+      // Steps inside a collapsed sidebar section open it while they show.
+      if (title === 'Templates') expect(section('marketing')).toHaveAttribute('aria-expanded', 'true')
     }
     expect(screen.getByText('5 of 5')).toBeInTheDocument()
     expect(screen.getByRole('dialog')).toHaveAttribute('data-tour-anchor', 'whatsapp')
+    expect(section('workspace')).toHaveAttribute('aria-expanded', 'true')
+    expect(section('marketing')).toHaveAttribute('aria-expanded', 'false')
     await user.click(screen.getByRole('button', { name: 'Done' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    // Revealing is not remembered: the section closes again after the tour.
+    expect(section('workspace')).toHaveAttribute('aria-expanded', 'false')
     await waitFor(() => expect(patches.bodies).toEqual([{ tour_completed: true }]))
   })
 
