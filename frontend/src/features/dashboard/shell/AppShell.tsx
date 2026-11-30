@@ -1,86 +1,34 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Menu } from 'lucide-react'
-import { NavLink } from 'react-router'
 import { Drawer } from '../../../components/app'
 import { cn } from '../../../lib/cn'
 import { site } from '../../../config/site'
 import { useWorkspace } from '../../../lib/workspace'
 import { OnboardingGate } from '../onboarding/OnboardingGate'
 import { TourProvider } from '../onboarding/tour/TourProvider'
-import { visibleNav } from '../registry'
-import { prefetchArea, prefetchAreasWhenIdle } from '../registry/prefetch'
 import { EmailVerificationBanner } from './EmailVerificationBanner'
 import { RouteProgress } from './RouteProgress'
+import { SidebarNav } from './SidebarNav'
 import { useSlowNavigation } from './useSlowNavigation'
 import { UserMenu } from './UserMenu'
 import { WorkspaceSwitcher } from './WorkspaceSwitcher'
 
-function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
-  const { workspaceId, role } = useWorkspace()
-  const groups = visibleNav(role)
-  const itemsKey = groups.flatMap((group) => group.items.map((item) => item.to)).join('|')
-
-  // Fetch every area's code in the background once the current page has settled, so later clicks
-  // open instantly; hovering or focusing a link fetches that one right away.
-  useEffect(() => prefetchAreasWhenIdle(itemsKey.split('|').map((to) => ({ to }))), [itemsKey])
-
+/**
+ * Workspace switcher on top, the nav in the middle (scrolls on its own when it is taller than the
+ * space left), the account menu pinned at the bottom so it is always on screen. The parent gives
+ * it a definite height (`flex-1 min-h-0` in the sidebar, `h-full` in the drawer).
+ */
+function SidebarContent({ onNavigate, className }: { onNavigate?: () => void; className?: string }) {
   return (
-    <nav aria-label="Workspace" className="flex flex-col gap-5">
-      {groups.map((group) => (
-        <div key={group.id}>
-          <p className="px-2.5 pb-1.5 font-mono text-[10.5px] uppercase tracking-[0.14em] text-muted">{group.label}</p>
-          <ul className="flex flex-col gap-0.5">
-            {group.items.map((item) => {
-              const Icon = item.icon
-              return (
-                <li key={item.id}>
-                  <NavLink
-                    to={item.to ? `/app/w/${workspaceId}/${item.to}` : `/app/w/${workspaceId}`}
-                    end={item.end}
-                    data-tour={item.id}
-                    onClick={onNavigate}
-                    onPointerEnter={() => prefetchArea(item.to)}
-                    onFocus={() => prefetchArea(item.to)}
-                    onTouchStart={() => prefetchArea(item.to)}
-                    className={({ isActive, isPending }) =>
-                      cn(
-                        'relative flex h-9 items-center gap-2.5 overflow-hidden rounded-md px-2.5 text-sm transition-colors',
-                        isActive || isPending
-                          ? 'bg-ink/[0.06] font-medium text-ink'
-                          : 'text-ink-2 hover:bg-ink/[0.04] hover:text-ink',
-                      )
-                    }
-                  >
-                    {({ isPending }) => (
-                      <>
-                        <Icon className={cn('size-4 shrink-0', isPending ? 'text-accent' : 'text-muted')} aria-hidden="true" />
-                        {item.label}
-                        {isPending && (
-                          <span aria-hidden="true" className="absolute inset-x-2.5 bottom-0 h-0.5 overflow-hidden rounded-full">
-                            <span className="route-progress-bar block h-full w-2/5 rounded-full bg-accent" />
-                          </span>
-                        )}
-                      </>
-                    )}
-                  </NavLink>
-                </li>
-              )
-            })}
-          </ul>
-        </div>
-      ))}
-    </nav>
-  )
-}
-
-function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
-  return (
-    <div className="flex h-full flex-col gap-5">
-      <WorkspaceSwitcher onNavigate={onNavigate} />
-      <div className="flex-1 overflow-y-auto">
+    <div className={cn('flex flex-col gap-3', className)}>
+      <div className="shrink-0">
+        <WorkspaceSwitcher onNavigate={onNavigate} />
+      </div>
+      {/* Padding inside the scroller keeps focus outlines from being clipped. */}
+      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 py-0.5">
         <SidebarNav onNavigate={onNavigate} />
       </div>
-      <div className="border-t border-line-2 pt-2">
+      <div className="shrink-0 border-t border-line-2 pt-2">
         <UserMenu />
       </div>
     </div>
@@ -112,9 +60,9 @@ function ShellFrame({ children }: { children: ReactNode }) {
 
       <RouteProgress />
 
-      <aside className="hidden w-64 shrink-0 border-r border-line bg-paper px-3 py-4 lg:sticky lg:top-0 lg:block lg:h-[calc(100dvh-var(--demo-banner-height,0px))]">
-        <p className="mb-4 px-2.5 font-display text-lg font-semibold tracking-[-0.02em] text-ink">{site.name}</p>
-        <SidebarContent />
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-line bg-paper px-3 py-4 lg:sticky lg:top-0 lg:flex lg:h-[calc(100dvh-var(--demo-banner-height,0px))]">
+        <p className="mb-3 shrink-0 px-2.5 font-display text-lg font-semibold tracking-[-0.02em] text-ink">{site.name}</p>
+        <SidebarContent className="min-h-0 flex-1" />
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -146,7 +94,7 @@ function ShellFrame({ children }: { children: ReactNode }) {
       </div>
 
       <Drawer open={menuOpen} onOpenChange={setMenuOpen} side="left" width="max-w-72" title={site.name}>
-        <SidebarContent onNavigate={() => setMenuOpen(false)} />
+        <SidebarContent className="h-full" onNavigate={() => setMenuOpen(false)} />
       </Drawer>
 
       <OnboardingGate />

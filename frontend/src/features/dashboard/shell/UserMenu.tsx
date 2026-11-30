@@ -1,4 +1,4 @@
-import { Compass, ExternalLink, ListChecks, LogOut } from 'lucide-react'
+import { ChevronsUpDown, Compass, ExternalLink, ListChecks, LogOut } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import { Avatar, DropdownMenu } from '../../../components/app'
 import { site } from '../../../config/site'
@@ -31,10 +31,16 @@ export function UserMenu() {
       trigger={
         <>
           <Avatar name={name} size="sm" />
-          <span className="min-w-0 flex-1 truncate text-sm text-ink">
-            <span className="sr-only">Account menu for </span>
-            {name}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm text-ink">
+              <span className="sr-only">Account menu for </span>
+              {name}
+            </span>
+            {me.data?.email && me.data.email !== name && (
+              <span className="block truncate text-xs text-muted">{me.data.email}</span>
+            )}
           </span>
+          <ChevronsUpDown className="size-4 shrink-0 text-muted" aria-hidden="true" />
         </>
       }
       items={[
