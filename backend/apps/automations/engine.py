@@ -59,6 +59,7 @@ from apps.message_templates.models import MessageTemplate
 from apps.tenants.models import Membership
 
 from . import business_hours, consent, matching
+from .flows import engine as flow_engine
 from .hooks import (
     COMMERCE_ACTION_TYPES,
     STORE_UNAVAILABLE,
@@ -67,7 +68,7 @@ from .hooks import (
     get_commerce_action,
     idempotency_key,
 )
-from .models import AutomationRule, AutomationRun, BusinessHours
+from .models import AutomationRule, AutomationRun, BusinessHours, Flow
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +129,13 @@ def process_inbound(
         or message.source != Message.Source.INBOUND
         or message.type in IGNORED_MESSAGE_TYPES
         or not message.workspace.is_active
+    ):
+        return []
+
+    # Chatbot flows answer first (docs/contracts/flows.md, "Order of handling"): a live session or
+    # a flow start trigger takes the message, and rules don't run for it.
+    if flow_engine.handle_inbound(
+        message, is_first_inbound=is_first_inbound, contact_created=contact_created
     ):
         return []
 
@@ -512,6 +520,29 @@ def _close_conversation(*, rule, message, conversation, config, index) -> dict[s
     return {}
 
 
+def _start_flow(*, rule, message, conversation, config, index) -> dict[str, Any]:
+    """Start the flow's published version in this conversation (source ``rule``)."""
+
+    flow_id = _uuid(config.get("flow_id"))
+    flow = (
+        Flow.objects.filter(workspace_id=message.workspace_id, pk=flow_id).first()
+        if flow_id
+        else None
+    )
+    if flow is None:
+        raise ActionFailed("flow_not_found", "The flow no longer exists.")
+    try:
+        session = flow_engine.start_session(
+            flow=flow,
+            conversation=conversation,
+            source="rule",
+            trigger_message=message,
+        )
+    except flow_engine.FlowNotActive as exc:
+        raise ActionFailed("flow_not_active", str(exc)) from exc
+    return {"session_id": str(session.pk)}
+
+
 def _store_unavailable(*, rule, message, conversation, config, index) -> dict[str, Any]:
     """Commerce actions without a registered handler (the shop app is not installed)."""
     raise ActionSkipped(STORE_UNAVAILABLE_CODE, STORE_UNAVAILABLE)
@@ -524,4 +555,5 @@ ACTION_HANDLERS: dict[str, ActionHandler] = {
     "add_tags": _add_tags,
     "assign": _assign,
     "close_conversation": _close_conversation,
+    "start_flow": _start_flow,
 }
