@@ -27,6 +27,7 @@ const featureNames: Record<string, string> = {
   keyword_automations: 'Keyword automations',
   commerce: 'Sell on WhatsApp',
   analytics: 'Analytics reports',
+  chatbot_flows: 'Chatbot flows',
 }
 
 // Plan features not shown to customers yet: the developer API behind `api_access` isn't built.

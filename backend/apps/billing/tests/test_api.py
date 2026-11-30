@@ -122,6 +122,7 @@ def test_plans_list_prices_limits_and_features(auth_client):
             "scheduled_campaigns",
             "keyword_automations",
             "analytics",
+            "chatbot_flows",
         ],
     }
     assert plans["seller"] == {

@@ -105,6 +105,7 @@ export const actionLabels: Record<AutomationActionType, string> = {
   send_catalog: 'Send catalog',
   send_collection: 'Send collection',
   send_opt_in_request: 'Ask to opt in',
+  start_flow: 'Start a flow',
 }
 
 export const runStatusInfo: Record<RunStatus, { label: string; tone: 'green' | 'neutral' | 'red' }> = {

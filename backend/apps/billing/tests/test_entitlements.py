@@ -43,6 +43,7 @@ def test_entitlement_keys():
         entitlements.KEYWORD_AUTOMATIONS,
         entitlements.API_ACCESS,
         entitlements.COMMERCE,
+        entitlements.CHATBOT_FLOWS,
         entitlements.ANALYTICS,
     }
     assert entitlements.COMMERCE == "commerce"
@@ -77,7 +78,14 @@ def test_a_complete_trial_includes_every_built_feature(workspace):
         ("marketer", [CAMPAIGNS, "scheduled_campaigns", "keyword_automations", ANALYTICS]),
         (
             "complete",
-            [CAMPAIGNS, "scheduled_campaigns", "keyword_automations", COMMERCE, ANALYTICS],
+            [
+                CAMPAIGNS,
+                "scheduled_campaigns",
+                "keyword_automations",
+                COMMERCE,
+                ANALYTICS,
+                "chatbot_flows",
+            ],
         ),
     ],
 )

@@ -105,9 +105,18 @@ def test_seeded_plans_are_priced_by_their_razorpay_plans():
 def test_the_data_migration_seeds_the_default_catalogue():
     catalogue = importlib.import_module(CATALOGUE_MIGRATION)
     reorder = importlib.import_module("apps.billing.migrations.0009_marketer_first")
+    flows = importlib.import_module("apps.billing.migrations.0010_add_chatbot_flows_feature")
+
+    def features_after_0010(slug: str, features: list[str]) -> list[str]:
+        return [*features, flows.FEATURE] if slug in flows.PLAN_SLUGS else list(features)
 
     migrated = {
-        slug: {**fields, "is_active": True, "sort_order": reorder.ORDER[slug]}
+        slug: {
+            **fields,
+            "features": features_after_0010(slug, fields["features"]),
+            "is_active": True,
+            "sort_order": reorder.ORDER[slug],
+        }
         for slug, fields in catalogue.PLANS.items()
     }
     assert {spec["slug"]: plan_fields(spec) for spec in DEFAULT_PLANS} == migrated
@@ -121,6 +130,7 @@ def test_the_legacy_specs_match_the_migrated_rows():
     commerce = importlib.import_module("apps.billing.migrations.0003_add_commerce_feature")
     analytics = importlib.import_module("apps.billing.migrations.0004_add_analytics_feature")
     catalogue = importlib.import_module(CATALOGUE_MIGRATION)
+    flows = importlib.import_module("apps.billing.migrations.0010_add_chatbot_flows_feature")
 
     migrated = {}
     for offset, slug in enumerate(catalogue.LEGACY_SLUGS):
@@ -128,10 +138,13 @@ def test_the_legacy_specs_match_the_migrated_rows():
         features = commerce.with_commerce(fields["features"])
         if slug in analytics.PLAN_SLUGS:
             features = analytics.with_analytics(features)
+        features = [catalogue.CAMPAIGNS, *features]
+        if slug in flows.PLAN_SLUGS:
+            features.append(flows.FEATURE)
         migrated[slug] = {
             "name": fields["name"],
             "limits": fields["limits"],
-            "features": [catalogue.CAMPAIGNS, *features],
+            "features": features,
             "is_active": False,
             "sort_order": 100 + offset,
         }

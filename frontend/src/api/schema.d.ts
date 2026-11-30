@@ -350,6 +350,213 @@ export interface paths {
         patch: operations["automations_business_hours_partial_update"];
         trace?: never;
     };
+    "/api/v1/automations/flow-sessions/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Customers' ways through flows: the per-customer run log. */
+        get: operations["automations_flow_sessions_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/flow-sessions/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Customers' ways through flows: the per-customer run log. */
+        get: operations["automations_flow_sessions_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/flow-sessions/{id}/end/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Customers' ways through flows: the per-customer run log. */
+        post: operations["automations_flow_sessions_end"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/flows/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Multi-step chatbots built on the canvas. */
+        get: operations["automations_flows_list"];
+        put?: never;
+        /** @description Multi-step chatbots built on the canvas. */
+        post: operations["automations_flows_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/flows/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Multi-step chatbots built on the canvas. */
+        get: operations["automations_flows_retrieve"];
+        put?: never;
+        post?: never;
+        /** @description Multi-step chatbots built on the canvas. */
+        delete: operations["automations_flows_destroy"];
+        options?: never;
+        head?: never;
+        /** @description Multi-step chatbots built on the canvas. */
+        patch: operations["automations_flows_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/automations/flows/{id}/activate/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Multi-step chatbots built on the canvas. */
+        post: operations["automations_flows_activate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/flows/{id}/pause/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Multi-step chatbots built on the canvas. */
+        post: operations["automations_flows_pause"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/flows/{id}/publish/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Multi-step chatbots built on the canvas. */
+        post: operations["automations_flows_publish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/flows/{id}/restore/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Multi-step chatbots built on the canvas. */
+        post: operations["automations_flows_restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/flows/{id}/test/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Multi-step chatbots built on the canvas. */
+        post: operations["automations_flows_test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/flows/{id}/validate/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Multi-step chatbots built on the canvas. */
+        post: operations["automations_flows_validate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/flows/{id}/versions/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Multi-step chatbots built on the canvas. */
+        get: operations["automations_flows_versions_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/automations/rules/": {
         parameters: {
             query?: never;
@@ -2585,9 +2792,10 @@ export interface components {
          *     * `send_catalog` - send_catalog
          *     * `send_collection` - send_collection
          *     * `send_opt_in_request` - send_opt_in_request
+         *     * `start_flow` - start_flow
          * @enum {string}
          */
-        AutomationActionTypeEnum: "send_text" | "send_template" | "add_tags" | "assign" | "close_conversation" | "send_shop_menu" | "send_catalog" | "send_collection" | "send_opt_in_request";
+        AutomationActionTypeEnum: "send_text" | "send_template" | "add_tags" | "assign" | "close_conversation" | "send_shop_menu" | "send_catalog" | "send_collection" | "send_opt_in_request" | "start_flow";
         AutomationRule: {
             /** Format: uuid */
             readonly id: string;
@@ -3244,6 +3452,288 @@ export interface components {
             business_id?: string;
             /** @default false */
             coexistence: boolean;
+        };
+        Flow: {
+            /** Format: uuid */
+            readonly id: string;
+            name: string;
+            readonly status: components["schemas"]["FlowStatusEnum"];
+            /**
+             * Format: uuid
+             * @description Null applies to every number.
+             */
+            phone_number_id?: string | null;
+            draft_graph?: components["schemas"]["FlowGraph"];
+            /**
+             * @description Lower is checked first.
+             * @default 0
+             */
+            priority: number;
+            /** @default 1440 */
+            session_timeout_minutes: number;
+            readonly published_version: components["schemas"]["FlowVersionRef"] | null;
+            readonly has_unpublished_changes: boolean;
+            readonly trigger: (components["schemas"]["FlowTriggerEnum"] | components["schemas"]["NullEnum"]) | null;
+            readonly keywords: string[];
+            readonly keyword_match: components["schemas"]["KeywordMatchEnum"];
+            readonly run_count: number;
+            readonly live_sessions: number;
+            /** Format: date-time */
+            readonly last_triggered_at: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        FlowEdge: {
+            id: string;
+            source: string;
+            /** @description next, button:<id>, row:<id>, other, no_reply, answered, … */
+            source_handle: string;
+            target: string;
+        };
+        FlowEdgeRequest: {
+            id: string;
+            source: string;
+            /** @description next, button:<id>, row:<id>, other, no_reply, answered, … */
+            source_handle: string;
+            target: string;
+        };
+        FlowGraph: {
+            nodes: components["schemas"]["FlowNode"][];
+            edges: components["schemas"]["FlowEdge"][];
+        };
+        FlowGraphRequest: {
+            nodes: components["schemas"]["FlowNodeRequest"][];
+            edges: components["schemas"]["FlowEdgeRequest"][];
+        };
+        FlowIssue: {
+            severity: components["schemas"]["FlowIssueSeverityEnum"];
+            code: string;
+            message: string;
+            node_id: string | null;
+            field: string | null;
+        };
+        /**
+         * @description * `error` - error
+         *     * `warning` - warning
+         * @enum {string}
+         */
+        FlowIssueSeverityEnum: "error" | "warning";
+        FlowNode: {
+            id: string;
+            type: components["schemas"]["FlowNodeTypeEnum"];
+            position: components["schemas"]["FlowPosition"];
+            /** @description Per node type; see docs/contracts/flows.md (Node types). */
+            config?: {
+                [key: string]: unknown;
+            };
+        };
+        FlowNodeRequest: {
+            id: string;
+            type: components["schemas"]["FlowNodeTypeEnum"];
+            position: components["schemas"]["FlowPositionRequest"];
+            /** @description Per node type; see docs/contracts/flows.md (Node types). */
+            config?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * @description * `start` - start
+         *     * `send_message` - send_message
+         *     * `send_buttons` - send_buttons
+         *     * `send_list` - send_list
+         *     * `ask_question` - ask_question
+         *     * `condition` - condition
+         *     * `add_tags` - add_tags
+         *     * `remove_tags` - remove_tags
+         *     * `set_contact_field` - set_contact_field
+         *     * `assign` - assign
+         *     * `handover` - handover
+         *     * `opt_in_request` - opt_in_request
+         *     * `send_template` - send_template
+         *     * `send_store` - send_store
+         *     * `wait` - wait
+         *     * `go_to_flow` - go_to_flow
+         *     * `end` - end
+         * @enum {string}
+         */
+        FlowNodeTypeEnum: "start" | "send_message" | "send_buttons" | "send_list" | "ask_question" | "condition" | "add_tags" | "remove_tags" | "set_contact_field" | "assign" | "handover" | "opt_in_request" | "send_template" | "send_store" | "wait" | "go_to_flow" | "end";
+        FlowPosition: {
+            /** Format: double */
+            x: number;
+            /** Format: double */
+            y: number;
+        };
+        FlowPositionRequest: {
+            /** Format: double */
+            x: number;
+            /** Format: double */
+            y: number;
+        };
+        FlowRef: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly name: string;
+        };
+        FlowRequest: {
+            name: string;
+            /**
+             * Format: uuid
+             * @description Null applies to every number.
+             */
+            phone_number_id?: string | null;
+            draft_graph?: components["schemas"]["FlowGraphRequest"];
+            /**
+             * @description Lower is checked first.
+             * @default 0
+             */
+            priority: number;
+            /** @default 1440 */
+            session_timeout_minutes: number;
+        };
+        FlowRestoreRequest: {
+            /** Format: uuid */
+            version_id: string;
+        };
+        FlowSession: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly flow: components["schemas"]["FlowRef"];
+            readonly version_number: number;
+            readonly contact: components["schemas"]["FlowSessionContact"];
+            /** Format: uuid */
+            readonly conversation_id: string;
+            readonly status: components["schemas"]["FlowSessionStatusEnum"];
+            readonly source: components["schemas"]["FlowSessionSourceEnum"];
+            readonly current_node_id: string;
+            readonly variables: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            readonly wait_until: string | null;
+            /** Format: date-time */
+            readonly expires_at: string | null;
+            /** Format: date-time */
+            readonly ended_at: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        FlowSessionContact: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly name: string;
+            readonly phone_e164: string;
+        };
+        FlowSessionDetail: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly flow: components["schemas"]["FlowRef"];
+            readonly version_number: number;
+            readonly contact: components["schemas"]["FlowSessionContact"];
+            /** Format: uuid */
+            readonly conversation_id: string;
+            readonly status: components["schemas"]["FlowSessionStatusEnum"];
+            readonly source: components["schemas"]["FlowSessionSourceEnum"];
+            readonly current_node_id: string;
+            readonly variables: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            readonly wait_until: string | null;
+            /** Format: date-time */
+            readonly expires_at: string | null;
+            /** Format: date-time */
+            readonly ended_at: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly steps: components["schemas"]["FlowStep"][];
+        };
+        /**
+         * @description * `trigger` - trigger
+         *     * `rule` - rule
+         *     * `test` - test
+         *     * `flow` - flow
+         * @enum {string}
+         */
+        FlowSessionSourceEnum: "trigger" | "rule" | "test" | "flow";
+        /**
+         * @description * `active` - active
+         *     * `waiting_reply` - waiting_reply
+         *     * `waiting_timer` - waiting_timer
+         *     * `completed` - completed
+         *     * `handed_over` - handed_over
+         *     * `expired` - expired
+         *     * `replaced` - replaced
+         *     * `failed` - failed
+         * @enum {string}
+         */
+        FlowSessionStatusEnum: "active" | "waiting_reply" | "waiting_timer" | "completed" | "handed_over" | "expired" | "replaced" | "failed";
+        /**
+         * @description * `draft` - draft
+         *     * `active` - active
+         *     * `paused` - paused
+         * @enum {string}
+         */
+        FlowStatusEnum: "draft" | "active" | "paused";
+        FlowStep: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly node_id: string;
+            readonly node_type: components["schemas"]["FlowNodeTypeEnum"];
+            readonly status: components["schemas"]["FlowStepStatusEnum"];
+            readonly detail: string;
+            /** Format: uuid */
+            readonly message_id: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /**
+         * @description * `succeeded` - succeeded
+         *     * `waiting` - waiting
+         *     * `skipped` - skipped
+         *     * `failed` - failed
+         * @enum {string}
+         */
+        FlowStepStatusEnum: "succeeded" | "waiting" | "skipped" | "failed";
+        FlowTestRequest: {
+            /** Format: uuid */
+            contact_id: string;
+        };
+        FlowTestStarted: {
+            /** Format: uuid */
+            session_id: string;
+        };
+        /**
+         * @description * `keyword` - keyword
+         *     * `first_inbound` - first_inbound
+         *     * `new_contact` - new_contact
+         *     * `manual` - manual
+         * @enum {string}
+         */
+        FlowTriggerEnum: "keyword" | "first_inbound" | "new_contact" | "manual";
+        FlowValidation: {
+            valid: boolean;
+            issues: components["schemas"]["FlowIssue"][];
+        };
+        FlowVersion: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly number: number;
+            /** Format: date-time */
+            readonly published_at: string;
+            readonly published_by: components["schemas"]["UserSummary"] | null;
+        };
+        FlowVersionRef: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly number: number;
+            /** Format: date-time */
+            readonly published_at: string;
         };
         ImportRowError: {
             /** @description 1-based CSV line; null if global. */
@@ -4274,6 +4764,45 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["ConversationNote"][];
         };
+        PaginatedFlowList: {
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?cursor=cD00ODY%3D"
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?cursor=cj0xJnA9NDg3
+             */
+            previous?: string | null;
+            results: components["schemas"]["Flow"][];
+        };
+        PaginatedFlowSessionList: {
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?cursor=cD00ODY%3D"
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?cursor=cj0xJnA9NDg3
+             */
+            previous?: string | null;
+            results: components["schemas"]["FlowSession"][];
+        };
+        PaginatedFlowVersionList: {
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?cursor=cD00ODY%3D"
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?cursor=cj0xJnA9NDg3
+             */
+            previous?: string | null;
+            results: components["schemas"]["FlowVersion"][];
+        };
         PaginatedInvitationList: {
             /**
              * Format: uri
@@ -4598,6 +5127,22 @@ export interface components {
                 [key: string]: unknown;
             };
             tags?: string[];
+        };
+        PatchedFlowRequest: {
+            name?: string;
+            /**
+             * Format: uuid
+             * @description Null applies to every number.
+             */
+            phone_number_id?: string | null;
+            draft_graph?: components["schemas"]["FlowGraphRequest"];
+            /**
+             * @description Lower is checked first.
+             * @default 0
+             */
+            priority: number;
+            /** @default 1440 */
+            session_timeout_minutes: number;
         };
         PatchedMeRequest: {
             full_name?: string;
@@ -6159,6 +6704,404 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BusinessHours"];
+                };
+            };
+        };
+    };
+    automations_flow_sessions_list: {
+        parameters: {
+            query?: {
+                /** @description Contact id. */
+                contact?: string;
+                /** @description The pagination cursor value. */
+                cursor?: string;
+                /** @description Flow id. */
+                flow?: string;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                status?: "active" | "completed" | "expired" | "failed" | "handed_over" | "replaced" | "waiting_reply" | "waiting_timer";
+            };
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedFlowSessionList"];
+                };
+            };
+        };
+    };
+    automations_flow_sessions_retrieve: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowSessionDetail"];
+                };
+            };
+        };
+    };
+    automations_flow_sessions_end: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowSessionDetail"];
+                };
+            };
+        };
+    };
+    automations_flows_list: {
+        parameters: {
+            query?: {
+                /** @description The pagination cursor value. */
+                cursor?: string;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                status?: "active" | "draft" | "paused";
+            };
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedFlowList"];
+                };
+            };
+        };
+    };
+    automations_flows_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["FlowRequest"];
+                "multipart/form-data": components["schemas"]["FlowRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Flow"];
+                };
+            };
+        };
+    };
+    automations_flows_retrieve: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Flow"];
+                };
+            };
+        };
+    };
+    automations_flows_destroy: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    automations_flows_partial_update: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedFlowRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedFlowRequest"];
+                "multipart/form-data": components["schemas"]["PatchedFlowRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Flow"];
+                };
+            };
+        };
+    };
+    automations_flows_activate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Flow"];
+                };
+            };
+        };
+    };
+    automations_flows_pause: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Flow"];
+                };
+            };
+        };
+    };
+    automations_flows_publish: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Flow"];
+                };
+            };
+        };
+    };
+    automations_flows_restore: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowRestoreRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["FlowRestoreRequest"];
+                "multipart/form-data": components["schemas"]["FlowRestoreRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Flow"];
+                };
+            };
+        };
+    };
+    automations_flows_test: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowTestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["FlowTestRequest"];
+                "multipart/form-data": components["schemas"]["FlowTestRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowTestStarted"];
+                };
+            };
+        };
+    };
+    automations_flows_validate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowValidation"];
+                };
+            };
+        };
+    };
+    automations_flows_versions_list: {
+        parameters: {
+            query?: {
+                /** @description The pagination cursor value. */
+                cursor?: string;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedFlowVersionList"];
                 };
             };
         };

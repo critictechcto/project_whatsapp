@@ -17,6 +17,9 @@ TRIAL_DAYS = 14
 COMMERCE_FEATURE = "commerce"
 ANALYTICS_FEATURE = "analytics"
 CAMPAIGNS_FEATURE = "campaigns"
+# Chatbot flows: on Complete (and legacy Growth/Pro) until the final plans are decided; migration
+# 0010 adds it.
+CHATBOT_FLOWS_FEATURE = "chatbot_flows"
 _MARKETING_FEATURES = [CAMPAIGNS_FEATURE, "scheduled_campaigns", "keyword_automations"]
 LEGACY_PLAN_SLUGS = ("starter", "growth", "pro")
 
@@ -39,7 +42,12 @@ DEFAULT_PLANS: tuple[dict, ...] = (
         "slug": "complete",
         "name": "Complete",
         "limits": {"whatsapp_numbers": 2, "members": 5, "contacts": None},
-        "features": [COMMERCE_FEATURE, *_MARKETING_FEATURES, ANALYTICS_FEATURE],
+        "features": [
+            COMMERCE_FEATURE,
+            *_MARKETING_FEATURES,
+            ANALYTICS_FEATURE,
+            CHATBOT_FLOWS_FEATURE,
+        ],
         "sort_order": 30,
     },
 )
@@ -55,6 +63,7 @@ _LEGACY_FULL_FEATURES = [
     "api_access",
     COMMERCE_FEATURE,
     ANALYTICS_FEATURE,
+    CHATBOT_FLOWS_FEATURE,
 ]
 LEGACY_PLANS: tuple[dict, ...] = (
     {

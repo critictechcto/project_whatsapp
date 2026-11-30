@@ -21,6 +21,7 @@ const CONFIG_KEYS: Record<string, readonly string[]> = {
   send_catalog: [],
   send_collection: ['collection_id'],
   send_opt_in_request: ['text'],
+  start_flow: ['flow_id'],
 }
 
 function isBlank(value: unknown) {

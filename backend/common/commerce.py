@@ -24,9 +24,11 @@ logger = logging.getLogger(__name__)
 REPLY_ID_PREFIX = "upc"
 # Meta allows 200 characters for list row ids and 256 for reply button ids.
 REPLY_ID_MAX_LENGTH = 200
-# ``consent`` is not commerce: the opt-in buttons of the automations action ``send_opt_in_request``
-# share the grammar so the tap is claimed here and never re-triggers automation rules.
-SCOPES = frozenset({"shop", "chk", "ord", "nfm", "alerts", "consent"})
+# ``consent`` and ``flow`` are not commerce: the opt-in buttons of the automations action
+# ``send_opt_in_request`` and the buttons/list rows of chatbot flows (docs/contracts/flows.md,
+# ``upc:flow:<session_hex>:<node_id>:<option_id>``) share the grammar so the tap is claimed here
+# and never re-triggers automation rules. The automations receiver routes both before this claim.
+SCOPES = frozenset({"shop", "chk", "ord", "nfm", "alerts", "consent", "flow"})
 # Message types always handled by commerce (a native WhatsApp cart).
 CLAIMED_MESSAGE_TYPES = frozenset({"order"})
 

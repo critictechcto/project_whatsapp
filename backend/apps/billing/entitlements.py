@@ -36,7 +36,18 @@ KEYWORD_AUTOMATIONS = "keyword_automations"
 API_ACCESS = "api_access"
 COMMERCE = "commerce"  # the WhatsApp store (catalog, carts, orders); Seller and Complete
 ANALYTICS = "analytics"  # reports under /api/v1/analytics/; every current plan
-FEATURES = (CAMPAIGNS, SCHEDULED_CAMPAIGNS, KEYWORD_AUTOMATIONS, API_ACCESS, COMMERCE, ANALYTICS)
+# Chatbot flows (docs/contracts/flows.md): Complete and legacy Growth/Pro until the final plans
+# are decided before launch.
+CHATBOT_FLOWS = "chatbot_flows"
+FEATURES = (
+    CAMPAIGNS,
+    SCHEDULED_CAMPAIGNS,
+    KEYWORD_AUTOMATIONS,
+    API_ACCESS,
+    COMMERCE,
+    ANALYTICS,
+    CHATBOT_FLOWS,
+)
 
 ENTITLED_STATUSES = frozenset({"trialing", "active", "pending"})
 RESTRICTED_STATUSES = frozenset({"halted", "cancelled", "expired"})
