@@ -16,6 +16,7 @@ const input = (overrides: Partial<CostEstimateInput> = {}): CostEstimateInput =>
   counts: { marketing: 2000, utility: 1000, authentication: 0, service: 1500 },
   numbers: 2,
   rates,
+  typicalPlanPerMonth: 2150,
   markupPercent: 20,
   storeAddOn: 2500,
   ...overrides,
@@ -43,24 +44,25 @@ describe('estimateCost', () => {
     expect(estimate.metaAtCost).toBe(69)
   })
 
-  it('compares with the same plan price, the example markup and the store add-on', () => {
+  it('compares with the typical provider’s average plan price, markup and store add-on', () => {
     const estimate = estimateCost(input())
 
-    expect(estimate.typical).toEqual({ plan: 1999, meta: 2071 + 138, storeAddOn: 2500, total: 1999 + 2209 + 2500 })
-    expect(estimate.savingPerMonth).toBe(6708 - 3840)
-    expect(estimate.savingPerYear).toBe((6708 - 3840) * 12)
-    expect(estimate.savingPercent).toBe(42)
+    expect(estimate.typical).toEqual({ plan: 2150, meta: 2071 + 138, storeAddOn: 2500, total: 2150 + 2209 + 2500 })
+    expect(estimate.savingPerMonth).toBe(6859 - 3840)
+    expect(estimate.savingPerYear).toBe((6859 - 3840) * 12)
+    expect(estimate.savingPercent).toBe(44)
   })
 
-  it('never reports a negative saving, and none without a markup or add-on', () => {
-    const none = estimateCost(input({ markupPercent: 0, storeAddOn: 0 }))
+  it('never reports a negative saving, and none at the same plan price without a markup or add-on', () => {
+    const none = estimateCost(input({ typicalPlanPerMonth: 1999, markupPercent: 0, storeAddOn: 0 }))
     expect(none.savingPerMonth).toBe(0)
     expect(none.savingPercent).toBe(0)
     expect(none.typical.total).toBe(none.total)
 
-    const negative = estimateCost(input({ markupPercent: -50, storeAddOn: -1000 }))
+    const negative = estimateCost(input({ typicalPlanPerMonth: -500, markupPercent: -50, storeAddOn: -1000 }))
     expect(negative.savingPerMonth).toBe(0)
     expect(negative.typical.storeAddOn).toBe(0)
+    expect(negative.typical.plan).toBe(0)
   })
 
   it('caps the markup at 40% and cleans odd input', () => {

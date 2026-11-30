@@ -2,10 +2,10 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HttpResponse } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { server } from '../../../mocks/node'
-import { apiUrl, http } from '../../../mocks/utils'
-import { publicPlansHandler } from '../lib/publicPlansFixture'
-import { CostEstimate } from './CostEstimate'
+import { server } from '../../mocks/node'
+import { apiUrl, http } from '../../mocks/utils'
+import { publicPlansHandler } from '../landing/lib/publicPlansFixture'
+import { CostCalculator } from './CostCalculator'
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -16,14 +16,14 @@ const typicalTotal = () => screen.getByTestId('cost-typical-total').textContent
 
 async function renderReady() {
   server.use(publicPlansHandler())
-  render(<CostEstimate />)
+  render(<CostCalculator />)
   await screen.findByTestId('cost-total')
 }
 
-describe('Cost estimate', () => {
+describe('Cost calculator', () => {
   it('shows a calm placeholder first, then the estimate for Complete', async () => {
     server.use(publicPlansHandler())
-    render(<CostEstimate />)
+    render(<CostCalculator />)
 
     // The prerendered page and the first client render: no numbers yet.
     expect(screen.getByTestId('cost-estimate-placeholder')).toHaveTextContent('Loading current plan prices')
@@ -39,10 +39,12 @@ describe('Cost estimate', () => {
     expect(screen.getByLabelText('WhatsApp numbers')).toHaveValue('2')
     // ₹1,999 plan + ₹1,726 marketing + ₹115 utility.
     expect(total()).toBe('₹3,840')
-    // Same plan + 20% markup (₹2,209) + ₹2,500 store add-on.
-    expect(typicalTotal()).toBe('₹6,708')
-    expect(screen.getByText('You save about ₹2,868 a month')).toBeInTheDocument()
-    expect(screen.getByText(/₹34,416 a year, 42% less/)).toBeInTheDocument()
+    // Average typical plan ₹2,150 + Meta with a 20% markup (₹2,209) + ₹2,500 store add-on.
+    expect(typicalTotal()).toBe('₹6,859')
+    expect(screen.getByLabelText('Plan price, per month')).toHaveValue('2150')
+    expect(screen.getByRole('columnheader', { name: 'Typical provider (average)' })).toBeInTheDocument()
+    expect(screen.getByText('You save about ₹3,019 a month')).toBeInTheDocument()
+    expect(screen.getByText(/₹36,228 a year, 44% less than a typical provider on average/)).toBeInTheDocument()
     expect(screen.getByText(/Meta’s rates for India as of 1 October 2026/)).toBeInTheDocument()
     expect(screen.getByText(/Estimate, before GST/)).toBeInTheDocument()
   })
@@ -74,6 +76,8 @@ describe('Cost estimate', () => {
     expect(screen.queryByLabelText('Store or chatbot add-on, per month')).not.toBeInTheDocument()
     expect(screen.getByLabelText('WhatsApp numbers')).toHaveValue('1')
 
+    // Typical provider at the same plan price and no markup: the two totals match.
+    fireEvent.change(screen.getByLabelText('Plan price, per month'), { target: { value: '999' } })
     fireEvent.change(screen.getByLabelText('Markup on Meta’s rates'), { target: { value: '0' } })
     expect(total()).toBe(typicalTotal())
     expect(screen.getByText('With these assumptions the two totals are the same.')).toBeInTheDocument()
@@ -117,13 +121,13 @@ describe('Cost estimate', () => {
         HttpResponse.json({ error: { code: 'upstream_unavailable', message: 'Down', details: null } }, { status: 503 }),
       ),
     )
-    render(<CostEstimate />)
+    render(<CostCalculator />)
     expect(await screen.findByText('The estimate needs current plan prices and Meta’s rates.')).toBeInTheDocument()
   })
 
   it('stays on the placeholder when the response has no Meta rates', async () => {
     server.use(publicPlansHandler({}, { metaRates: null }))
-    render(<CostEstimate />)
+    render(<CostCalculator />)
     await vi.waitFor(() => expect(screen.getByTestId('cost-estimate-placeholder')).toBeInTheDocument())
     expect(screen.queryByTestId('cost-total')).not.toBeInTheDocument()
   })
@@ -131,7 +135,7 @@ describe('Cost estimate', () => {
   it('shows the placeholder in mock builds without a prices origin', () => {
     vi.stubEnv('VITE_PRICING_API_URL', '')
     vi.stubEnv('VITE_API_MODE', 'mock')
-    render(<CostEstimate />)
+    render(<CostCalculator />)
     expect(screen.getByTestId('cost-estimate-placeholder')).toHaveTextContent('couldn’t be loaded here')
   })
 })

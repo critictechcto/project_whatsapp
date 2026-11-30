@@ -1,13 +1,13 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { HttpResponse } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { plans } from '../../../config/site'
+import { plans, site } from '../../../config/site'
 import { formatINR } from '../../../lib/format'
 import { server } from '../../../mocks/node'
 import { apiUrl, http } from '../../../mocks/utils'
 import { annualSavingPercent, parsePublicPlans, publicPlansUrl } from '../lib/pricing'
 import { fixtureAnnual, fixtureMonthly, publicPlansBody, publicPlansHandler } from '../lib/publicPlansFixture'
-import { CostEstimate } from './CostEstimate'
+import { CostCalculator } from '../../pricing-calculator/CostCalculator'
 import { Pricing } from './Pricing'
 
 function mockReducedMotion(reduce: boolean) {
@@ -143,7 +143,7 @@ describe('Pricing', () => {
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('0% markup on Meta’s fees')
     expect(screen.getAllByText(/adds 0% markup on Meta’s message charges and no extra per-message or wallet fees/).length).toBeGreaterThan(0)
     expect(screen.getByText(/replies inside the 24-hour customer service window are free for the first 1,000/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Estimate your monthly cost' })).toHaveAttribute('href', '#cost')
+    expect(screen.getByRole('link', { name: 'Estimate your monthly cost' })).toHaveAttribute('href', site.links.pricingCalculator)
 
     expect(await screen.findByText(/marketing ₹0\.8631, utility ₹0\.115, authentication ₹0\.115/)).toBeInTheDocument()
     expect(screen.getByText(/the first 1,000 per number each month are free, then ₹0\.115 each/)).toBeInTheDocument()
@@ -156,7 +156,7 @@ describe('Pricing', () => {
     render(
       <>
         <Pricing />
-        <CostEstimate />
+        <CostCalculator />
       </>,
     )
     await screen.findAllByTestId('plan-price')

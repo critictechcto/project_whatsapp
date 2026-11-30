@@ -59,7 +59,7 @@ export function Developers() {
         <div className="lg:col-span-5">
           <SectionHeader
             inverse
-            index="12"
+            index="11"
             eyebrow="Developers"
             title="Developer API, coming soon."
             description="We’re building an API so you can trigger messages from your store, CRM or billing system, with UpChatz handling Meta’s tokens, template formats, retries and rate limits. It isn’t available yet."

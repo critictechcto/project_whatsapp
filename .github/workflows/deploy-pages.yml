@@ -64,6 +64,9 @@ jobs:
       # robots.txt and sitemap.xml come from public/; fail rather than let them fall back to the app.
       - run: test -f dist/robots.txt && test -f dist/sitemap.xml
 
+      # The pricing calculator is prerendered into its own folder (scripts/prerender.mjs), so it returns 200.
+      - run: test -f dist/whatsapp-api-pricing-calculator/index.html
+
       - uses: actions/configure-pages@v6
 
       - uses: actions/upload-pages-artifact@v5

@@ -9,7 +9,15 @@ export const MESSAGE_CATEGORIES = ['marketing', 'utility', 'authentication', 'se
 export type MessageCategory = (typeof MESSAGE_CATEGORIES)[number]
 export type MessageCounts = Record<MessageCategory, number>
 
-/** The example assumptions for a typical provider; the page shows and lets visitors change both. */
+/**
+ * The typical provider: averages of the public prices of popular Indian WhatsApp API providers,
+ * checked 30 Nov 2026 (docs/product/pricing-research.md, "Competitors"). Visitors can change each one.
+ * - Plan: the mean of five paid entry plans (about ₹1,166 to ₹3,000 a month), rounded to ₹2,150.
+ * - Markup on Meta's rates: published or measured markups run about 10% to 30%; 20% is the middle.
+ * - Store or chatbot add-on: ₹2,500 a month, where it is sold separately.
+ * Re-check them when docs/product/pricing-research.md is updated. Never name a provider on the page.
+ */
+export const TYPICAL_PLAN_PER_MONTH = 2150
 export const DEFAULT_MARKUP_PERCENT = 20
 export const MAX_MARKUP_PERCENT = 40
 export const DEFAULT_STORE_ADD_ON = 2500
@@ -21,6 +29,8 @@ export type CostEstimateInput = {
   /** WhatsApp numbers, for Meta's free service replies per number. */
   numbers: number
   rates: MetaRates
+  /** The typical provider's plan price per month. */
+  typicalPlanPerMonth: number
   /** Example markup on Meta's rates that a typical provider adds, in percent. */
   markupPercent: number
   /** Example monthly add-on a typical provider charges for a store or chatbot; 0 when not compared. */
@@ -47,7 +57,7 @@ export type CostEstimate = {
   /** UpChatz plan + Meta's charges at cost. */
   total: number
   typical: { plan: number; meta: number; storeAddOn: number; total: number }
-  /** How much less the UpChatz total is than the typical provider example; never negative. */
+  /** How much less the UpChatz total is than the typical provider; never negative. */
   savingPerMonth: number
   savingPerYear: number
   /** The saving as a whole percent of the typical total, rounded down; 0 when there is no saving. */
@@ -62,6 +72,7 @@ export function estimateCost(input: CostEstimateInput): CostEstimate {
   const freeServiceReplies = input.rates.freeServicePerNumber * numbers
   const planPerMonth = Math.round(Math.max(0, input.planPerMonth))
   const storeAddOn = Math.round(Math.max(0, Number.isFinite(input.storeAddOn) ? input.storeAddOn : 0))
+  const typicalPlan = Math.round(Math.max(0, Number.isFinite(input.typicalPlanPerMonth) ? input.typicalPlanPerMonth : 0))
 
   const lines = MESSAGE_CATEGORIES.map((category): MetaLine => {
     const count = wholeCount(input.counts[category])
@@ -80,8 +91,7 @@ export function estimateCost(input: CostEstimateInput): CostEstimate {
   const metaAtCost = lines.reduce((sum, line) => sum + line.cost, 0)
   const typicalMeta = lines.reduce((sum, line) => sum + line.markedUp, 0)
   const total = planPerMonth + metaAtCost
-  // The example keeps the plan price the same, so only the markup and the add-on differ.
-  const typicalTotal = planPerMonth + typicalMeta + storeAddOn
+  const typicalTotal = typicalPlan + typicalMeta + storeAddOn
   const savingPerMonth = Math.max(0, typicalTotal - total)
 
   return {
@@ -90,7 +100,7 @@ export function estimateCost(input: CostEstimateInput): CostEstimate {
     planPerMonth,
     metaAtCost,
     total,
-    typical: { plan: planPerMonth, meta: typicalMeta, storeAddOn, total: typicalTotal },
+    typical: { plan: typicalPlan, meta: typicalMeta, storeAddOn, total: typicalTotal },
     savingPerMonth,
     savingPerYear: savingPerMonth * 12,
     savingPercent: savingPerMonth > 0 && typicalTotal > 0 ? Math.floor((savingPerMonth / typicalTotal) * 100) : 0,

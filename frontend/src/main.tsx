@@ -17,11 +17,13 @@ const app = (
 
 /*
  * `dist/index.html` carries the landing page prerendered at build time (scripts/prerender.mjs), so
- * the landing page hydrates it. Every other path renders from scratch: the dashboard, the site pages
+ * the landing page hydrates it, and so does the pricing calculator page. Every other path renders from scratch: the dashboard, the site pages
  * and any host that serves index.html as its SPA fallback. The inline script in index.html hides the
  * prerendered markup on those paths until it is cleared here.
  */
-if (isLandingPath() && root.firstElementChild) {
+// Prerendered pages besides the landing page (the pricing calculator) mark <html data-prerendered>.
+const prerendered = isLandingPath() || document.documentElement.hasAttribute('data-prerendered')
+if (prerendered && root.firstElementChild) {
   hydrateRoot(root, app)
 } else {
   root.replaceChildren()

@@ -22,6 +22,15 @@ describe('index.html head', () => {
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630])
   })
 
+  it('keeps the title and description short enough for search results to show them whole', () => {
+    const title = html.match(/<title>([^<]*)<[/]title>/)?.[1] ?? ''
+    const description = attr(/<meta\s+name="description"\s+content="([^"]+)"/) ?? ''
+    expect(title.length).toBeLessThanOrEqual(60)
+    expect(title).toContain('WhatsApp Business API')
+    expect(description.length).toBeGreaterThan(50)
+    expect(description.length).toBeLessThanOrEqual(155)
+  })
+
   it('has no canonical link: the shell also serves other pages (prerender adds it to the landing page)', () => {
     expect(html).not.toMatch(/rel="canonical"|property="og:url"/)
   })
