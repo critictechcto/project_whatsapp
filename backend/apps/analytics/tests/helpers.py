@@ -4,7 +4,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from apps.billing import entitlements, services
-from apps.billing.models import Plan, Subscription
+from apps.billing.models import Subscription
 from apps.billing.plans import ensure_default_plans
 from apps.inbox.factories import MessageFactory
 
@@ -38,13 +38,7 @@ def message(conversation, when: str, **fields):
 
 
 def set_plan(workspace, slug: str) -> None:
+    ensure_default_plans()  # a transactional test elsewhere may have flushed the seeded rows
     subscription = services.get_subscription(workspace)
     Subscription.objects.filter(pk=subscription.pk).update(plan_id=slug)
     entitlements.clear_cache(workspace)
-
-
-def drop_feature(slug: str, feature: str) -> None:
-    ensure_default_plans()  # a transactional test elsewhere may have flushed the seeded rows
-    plan = Plan.objects.get(slug=slug)
-    plan.features = [f for f in plan.features if f != feature]
-    plan.save(update_fields=["features"])

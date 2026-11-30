@@ -177,3 +177,40 @@ class AnalyticsCommerceSerializer(serializers.Serializer):
     by_status = AnalyticsOrderStatusRowSerializer(many=True)
     by_payment_method = AnalyticsPaymentMethodRowSerializer(many=True)
     top_products = AnalyticsProductRowSerializer(many=True)
+
+
+class AnalyticsMetaSpendCategorySerializer(serializers.Serializer):
+    category = serializers.CharField(help_text="Lower-case pricing category as Meta sent it.")
+    messages = serializers.IntegerField()
+    billable = serializers.IntegerField(help_text="Messages Meta marked `billable=true`.")
+    unknown = serializers.IntegerField(help_text="Messages Meta hasn't reported `billable` for.")
+    estimated_paise = serializers.IntegerField()
+
+
+class AnalyticsMetaSpendNumberSerializer(serializers.Serializer):
+    phone_number_id = serializers.UUIDField()
+    display_phone_number = serializers.CharField()
+    categories = AnalyticsMetaSpendCategorySerializer(many=True)
+    service_free_used = serializers.IntegerField(
+        help_text="Service messages counted against the monthly free allowance (display only)."
+    )
+    estimated_paise = serializers.IntegerField()
+
+
+class AnalyticsPaymentIssueSerializer(serializers.Serializer):
+    failed_last_7_days = serializers.IntegerField()
+    last_failed_at = serializers.DateTimeField(allow_null=True)
+
+
+class AnalyticsMetaSpendSerializer(serializers.Serializer):
+    month = serializers.CharField(help_text="Calendar month `YYYY-MM` in the workspace time zone.")
+    time_zone = serializers.CharField()
+    rates_as_of = serializers.DateField()
+    free_service_per_number = serializers.IntegerField()
+    rates = serializers.DictField(
+        child=serializers.CharField(),
+        help_text="INR per message before GST, by lower-case category.",
+    )
+    numbers = AnalyticsMetaSpendNumberSerializer(many=True)
+    total_estimated_paise = serializers.IntegerField()
+    payment_issue = AnalyticsPaymentIssueSerializer()

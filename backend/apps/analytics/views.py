@@ -12,13 +12,14 @@ from common.exceptions import FeatureNotAvailable
 from common.roles import Role
 from common.tenancy import WorkspaceScopedAPIView
 
-from . import exports, reports
+from . import exports, meta_spend, reports
 from .ranges import ReportRange, parse_range
 from .schema_enums import REPORTS
 from .serializers import (
     AnalyticsCampaignsSerializer,
     AnalyticsCommerceSerializer,
     AnalyticsMessagesSerializer,
+    AnalyticsMetaSpendSerializer,
     AnalyticsOverviewSerializer,
     AnalyticsTeamSerializer,
     AnalyticsTemplatesSerializer,
@@ -53,6 +54,13 @@ FEATURE_MESSAGES = {
     entitlements.COMMERCE: (
         "Commerce analytics need the WhatsApp store, which your plan does not include."
     ),
+    entitlements.CAMPAIGNS: (
+        "Campaign analytics need campaigns, which your plan does not include."
+    ),
+}
+FEATURE_NOTES = {
+    entitlements.COMMERCE: " Also needs the `commerce` feature.",
+    entitlements.CAMPAIGNS: " Also needs the `campaigns` feature.",
 }
 
 
@@ -68,20 +76,30 @@ def feature_not_available(feature: str) -> FeatureNotAvailable:
 class Report:
     """How to build, serialize and gate one report."""
 
-    def __init__(self, name, serializer_class, build, *, commerce: bool = False):
+    def __init__(self, name, serializer_class, build, *, feature: str | None = None):
         self.name = name
         self.serializer_class = serializer_class
         self.build = build
-        self.requires_commerce = commerce
+        self.feature = feature  # needed on top of ``analytics``
 
 
 REPORT_REGISTRY = {
     "overview": Report("overview", AnalyticsOverviewSerializer, None),
     "messages": Report("messages", AnalyticsMessagesSerializer, reports.messages),
     "templates": Report("templates", AnalyticsTemplatesSerializer, reports.templates),
-    "campaigns": Report("campaigns", AnalyticsCampaignsSerializer, reports.campaigns),
+    "campaigns": Report(
+        "campaigns",
+        AnalyticsCampaignsSerializer,
+        reports.campaigns,
+        feature=entitlements.CAMPAIGNS,
+    ),
     "team": Report("team", AnalyticsTeamSerializer, reports.team),
-    "commerce": Report("commerce", AnalyticsCommerceSerializer, reports.commerce, commerce=True),
+    "commerce": Report(
+        "commerce",
+        AnalyticsCommerceSerializer,
+        reports.commerce,
+        feature=entitlements.COMMERCE,
+    ),
 }
 
 
@@ -89,10 +107,13 @@ class AnalyticsView(WorkspaceScopedAPIView):
     read_role = Role.VIEWER
     filter_backends: list = []
     pagination_class = None
+    # Checked on every request; ``None`` opens the endpoint to every plan.
+    required_feature: str | None = entitlements.ANALYTICS
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        self.require_feature(entitlements.ANALYTICS)
+        if self.required_feature:
+            self.require_feature(self.required_feature)
 
     def require_feature(self, feature: str) -> None:
         if not entitlements.has_feature(self.workspace, feature):
@@ -100,9 +121,10 @@ class AnalyticsView(WorkspaceScopedAPIView):
 
     def report_data(self, report: Report, rng: ReportRange) -> dict:
         """The serialized report, cached per workspace, report and range."""
-        if report.requires_commerce:
-            self.require_feature(entitlements.COMMERCE)
+        if report.feature:
+            self.require_feature(report.feature)
         has_commerce = entitlements.has_feature(self.workspace, entitlements.COMMERCE)
+        has_campaigns = entitlements.has_feature(self.workspace, entitlements.CAMPAIGNS)
         key = ":".join(
             [
                 "analytics",
@@ -112,13 +134,15 @@ class AnalyticsView(WorkspaceScopedAPIView):
                 rng.from_date.isoformat(),
                 rng.to_date.isoformat(),
                 rng.zone.key,
-                "c" if has_commerce else "n",
+                ("c" if has_commerce else "n") + ("k" if has_campaigns else "n"),
             ]
         )
         data = cache.get(key)
         if data is None:
             if report.name == "overview":
-                raw = reports.overview(self.workspace, rng, commerce=has_commerce)
+                raw = reports.overview(
+                    self.workspace, rng, commerce=has_commerce, campaigns=has_campaigns
+                )
             else:
                 raw = report.build(self.workspace, rng)
             data = dict(report.serializer_class(raw).data)
@@ -136,8 +160,7 @@ def report_view(report_name: str, summary: str) -> type[AnalyticsView]:
         @extend_schema(
             operation_id=f"analytics_{report_name}_retrieve",
             summary=summary,
-            description=REPORT_DESCRIPTION
-            + (" Also needs the `commerce` feature." if report.requires_commerce else ""),
+            description=REPORT_DESCRIPTION + FEATURE_NOTES.get(report.feature, ""),
             parameters=RANGE_PARAMETERS,
             responses={200: report.serializer_class, **ERROR_RESPONSES},
         )
@@ -156,6 +179,44 @@ TemplatesView = report_view("templates", "Template performance")
 CampaignsView = report_view("campaigns", "Campaigns started in the range")
 TeamView = report_view("team", "Per-member activity")
 CommerceView = report_view("commerce", "Orders and revenue (needs the commerce feature)")
+
+
+class MetaSpendView(AnalyticsView):
+    """What Meta will likely bill the workspace's own WABA for one month."""
+
+    serializer_class = AnalyticsMetaSpendSerializer
+    required_feature = None  # every member of any workspace, to avoid surprise Meta bills
+
+    @extend_schema(
+        operation_id="analytics_meta_spend_retrieve",
+        summary="Estimated Meta charges for a month",
+        description=(
+            "Readable by every member on any plan. An estimate only: Meta bills the workspace's "
+            "own WABA."
+        ),
+        parameters=[
+            OpenApiParameter(
+                "month",
+                OpenApiTypes.STR,
+                description="Calendar month `YYYY-MM`. Defaults to the current month.",
+            )
+        ],
+        responses={
+            200: AnalyticsMetaSpendSerializer,
+            400: OpenApiResponse(description="`invalid`: bad month"),
+        },
+    )
+    def get(self, request):
+        month = meta_spend.parse_month(request.query_params, self.workspace)
+        key = ":".join(
+            ["analytics", "v1", str(self.workspace.pk), "meta-spend", month.label, month.zone.key]
+        )
+        data = cache.get(key)
+        if data is None:
+            raw = meta_spend.meta_spend(self.workspace, month)
+            data = dict(AnalyticsMetaSpendSerializer(raw).data)
+            cache.set(key, data, CACHE_SECONDS)
+        return Response(data)
 
 
 class ExportQuerySerializer(serializers.Serializer):

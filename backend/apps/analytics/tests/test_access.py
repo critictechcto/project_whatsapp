@@ -2,14 +2,14 @@
 
 import pytest
 
-from apps.billing.entitlements import ANALYTICS, COMMERCE
+from apps.billing.entitlements import ANALYTICS, CAMPAIGNS, COMMERCE
 from apps.campaigns.factories import CampaignFactory
 from apps.inbox.factories import ConversationFactory
 from apps.whatsapp.factories import PhoneNumberFactory
 from common.roles import Role
 from common.testing import assert_tenant_isolated, make_api_client
 
-from .helpers import REPORTS, backdate, drop_feature, local, message, set_plan, url
+from .helpers import REPORTS, backdate, local, message, set_plan, url
 
 pytestmark = pytest.mark.django_db
 
@@ -38,12 +38,49 @@ def test_starter_export_is_gated_too(client, workspace):
     assert error(response)["details"] == {"feature": ANALYTICS}
 
 
-@pytest.mark.parametrize("plan", ["growth", "pro"])
-@pytest.mark.parametrize("report", REPORTS)
-def test_growth_and_pro_can_read(client, workspace, plan, report):
+@pytest.mark.parametrize("plan", ["engage", "complete"])
+@pytest.mark.parametrize("report", [r for r in REPORTS if r != "commerce"])
+def test_engage_and_complete_can_read(client, workspace, plan, report):
     set_plan(workspace, plan)
 
     assert client.get(url(report)).status_code == 200
+
+
+@pytest.mark.parametrize("report", [r for r in REPORTS if r != "campaigns"])
+def test_sell_can_read(client, workspace, report):
+    set_plan(workspace, "sell")
+
+    assert client.get(url(report)).status_code == 200
+
+
+@pytest.mark.parametrize("plan", ["growth", "pro"])
+@pytest.mark.parametrize("report", ["overview", "messages", "templates", "team"])
+def test_legacy_growth_and_pro_can_read(client, workspace, plan, report):
+    set_plan(workspace, plan)
+
+    assert client.get(url(report)).status_code == 200
+
+
+def test_campaigns_report_needs_the_campaigns_feature(client, workspace, conversation):
+    phone = conversation.phone_number
+    campaign = CampaignFactory(phone_number=phone, status="completed")
+    backdate(campaign, local("2026-03-14 09:00"), "started_at")
+    assert client.get(url("overview")).json()["current"]["campaigns_sent"] == 1
+    set_plan(workspace, "sell")
+
+    response = client.get(url("campaigns"))
+    assert response.status_code == 409
+    assert error(response)["code"] == "feature_not_available"
+    assert error(response)["details"] == {"feature": CAMPAIGNS}
+
+    export = client.get(url("export", report="campaigns"))
+    assert export.status_code == 409
+    assert error(export)["details"] == {"feature": CAMPAIGNS}
+
+    overview = client.get(url("overview")).json()
+    assert overview["current"]["campaigns_sent"] == 0
+    assert overview["previous"]["campaigns_sent"] == 0
+    assert overview["current"]["orders"] == 0  # Sell keeps commerce
 
 
 @pytest.mark.parametrize("report", REPORTS)
@@ -60,7 +97,7 @@ def test_non_members_get_404(frozen, other_workspace, workspace):
 
 
 def test_commerce_report_needs_the_commerce_feature(client, workspace):
-    drop_feature("growth", COMMERCE)
+    set_plan(workspace, "engage")
 
     response = client.get(url("commerce"))
     assert response.status_code == 409
