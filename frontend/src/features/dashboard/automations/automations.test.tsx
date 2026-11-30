@@ -6,8 +6,8 @@ import { server } from '../../../mocks/node'
 import { ids } from '../../../mocks/seed'
 import { http, paginate } from '../../../mocks/utils'
 import { fill, renderDashboard, signIn } from '../../../test/render'
-import { automationState, hoursFor, ruleIds } from './mockState'
-import { emptyAction, ruleSchema, ruleToForm } from './ruleForm'
+import { automationState, flowIds, hoursFor, ruleIds } from './mockState'
+import { emptyAction, ruleFieldMap, ruleSchema, ruleToForm } from './ruleForm'
 
 const base = `/app/w/${ids.sharmaSweets}/automations`
 
@@ -144,6 +144,42 @@ describe('rule editor', () => {
         },
       },
     ])
+  })
+
+  it('starts an active flow and saves its id', async () => {
+    signIn()
+    const { user } = renderDashboard(`${base}/new`)
+
+    await user.type(await screen.findByLabelText(/^Rule name/), 'Lead keyword')
+    await user.type(screen.getByLabelText(/^Keywords/), 'enquiry{Enter}')
+    await user.selectOptions(screen.getByLabelText('Do this'), 'start_flow')
+    await user.click(screen.getByRole('button', { name: 'Create rule' }))
+    expect(await screen.findByText('Choose a flow.')).toBeInTheDocument()
+
+    const select = screen.getByLabelText(/^Flow/)
+    await waitFor(() => expect(select).toBeEnabled())
+    // Only active flows are offered: the draft gift box flow isn't.
+    expect(within(select).queryByRole('option', { name: /Diwali gift box/ })).not.toBeInTheDocument()
+    await user.selectOptions(select, flowIds.leadCapture)
+    await user.click(screen.getByRole('button', { name: 'Create rule' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Automations' })).toBeInTheDocument()
+    const created = automationState().rules.find((record) => record.rule.name === 'Lead keyword')?.rule
+    expect(created?.actions).toEqual([{ type: 'start_flow', config: { flow_id: flowIds.leadCapture } }])
+
+    const form = ruleToForm(created!)
+    expect(form.actions[0]).toMatchObject({ type: 'start_flow', flow_id: flowIds.leadCapture })
+    expect(ruleFieldMap(['actions.0.config'], form.actions)).toEqual({ 'actions.0.config': 'actions.0.flow_id' })
+  })
+
+  it('links to flows when none is active', async () => {
+    for (const record of automationState().flows) record.flow.status = 'paused'
+    signIn()
+    const { user } = renderDashboard(`${base}/new`)
+
+    await user.selectOptions(await screen.findByLabelText('Do this'), 'start_flow')
+    expect(await screen.findByText(/None of your flows is active/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Go to flows' })).toHaveAttribute('href', `${base}/flows`)
   })
 
   it('explains the shop menu and catalog actions', async () => {
