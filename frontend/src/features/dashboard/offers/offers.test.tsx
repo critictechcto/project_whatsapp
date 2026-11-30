@@ -4,6 +4,7 @@ import type { RoleEnum } from '../../../api/types'
 import { db } from '../../../mocks/db'
 import { ids, indianName } from '../../../mocks/seed'
 import { fill, findDialog, renderDashboard, signIn } from '../../../test/render'
+import { setMockPlan } from '../billing/mocks'
 import { discountSummary, normalisePhone } from './format'
 import { claimIds, offerIds, offerState } from './mockState'
 import { formToBody, offerSchema, offerToForm } from './offerForm'
@@ -57,8 +58,9 @@ describe('offer codes list', () => {
   })
 
   it('shows the upgrade panel when the plan lacks commerce', async () => {
+    setMockPlan(ids.sharmaSweets, 'engage')
     signIn()
-    renderDashboard(`/app/w/${ids.kaveriClinic}/offers`)
+    renderDashboard(base)
     expect(await screen.findByRole('heading', { name: 'Offer codes come with selling on WhatsApp' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Redeem at counter' })).not.toBeInTheDocument()
   })

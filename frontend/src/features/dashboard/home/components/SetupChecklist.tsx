@@ -1,4 +1,4 @@
-import { ArrowRight, ChevronDown, Circle, CircleCheck, CircleHelp } from 'lucide-react'
+import { ArrowRight, ChevronDown, Circle, CircleCheck, CircleHelp, ExternalLink } from 'lucide-react'
 import { useId, useState } from 'react'
 import { Link } from 'react-router'
 import { Skeleton } from '../../../../components/app'
@@ -14,9 +14,14 @@ export type SetupStep = {
   description: string
   /** One line on why the step matters for the workspace's goal. */
   why?: string
-  to: string
+  /** In-app link, relative to `/app/w/:workspaceId/`. */
+  to?: string
   cta: string
   state: StepState
+  /** An outside link instead of `to`, opened in a new tab. */
+  href?: string
+  /** A manual step: shows "Mark as done" (and an undo once done). */
+  onToggleDone?: (done: boolean) => void
 }
 
 function StepIcon({ state, pop }: { state: StepState; pop: boolean }) {
@@ -47,6 +52,38 @@ function useNewlyDone(steps: readonly SetupStep[]): ReadonlySet<string> {
     setPopped(next)
   }
   return popped
+}
+
+const linkClasses =
+  'inline-flex min-h-11 items-center gap-1 text-sm font-medium text-accent-2 underline-offset-2 hover:underline sm:min-h-0'
+const toggleClasses =
+  'touch-target inline-flex min-h-11 items-center rounded-md px-2 py-1 text-[13px] font-medium text-ink-2 hover:bg-paper hover:text-ink sm:min-h-0'
+
+function StepActions({ step }: { step: SetupStep }) {
+  const done = step.state === 'done'
+  if (done && !step.onToggleDone) return null
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {!done && step.href && (
+        <a href={step.href} target="_blank" rel="noopener noreferrer" className={linkClasses}>
+          {step.cta}
+          <ExternalLink className="size-3.5" aria-hidden="true" />
+          <span className="sr-only">(opens in a new tab)</span>
+        </a>
+      )}
+      {!done && !step.href && step.to !== undefined && (
+        <Link to={step.to} className={linkClasses}>
+          {step.cta}
+          <ArrowRight className="size-3.5" aria-hidden="true" />
+        </Link>
+      )}
+      {step.onToggleDone && (
+        <button type="button" onClick={() => step.onToggleDone?.(!done)} className={toggleClasses}>
+          {done ? 'Mark as not done' : 'Mark as done'}
+        </button>
+      )}
+    </div>
+  )
 }
 
 type Props = {
@@ -137,15 +174,7 @@ export function SetupChecklist({ steps, onHide }: Props) {
               {step.why && <p className="mt-0.5 text-[13px] text-ink-2">{step.why}</p>}
               <p className="mt-0.5 text-[12.5px] text-muted">{step.description}</p>
             </div>
-            {step.state !== 'done' && (
-              <Link
-                to={step.to}
-                className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-accent-2 underline-offset-2 hover:underline sm:min-h-0"
-              >
-                {step.cta}
-                <ArrowRight className="size-3.5" aria-hidden="true" />
-              </Link>
-            )}
+            <StepActions step={step} />
           </li>
         ))}
       </ol>

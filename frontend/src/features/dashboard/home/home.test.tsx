@@ -1,5 +1,5 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Schemas } from '../../../api/types'
 import { dispatch } from '../../../lib/realtime/registry'
 import { db } from '../../../mocks/db'
@@ -8,7 +8,9 @@ import { daysAgo, ids } from '../../../mocks/seed'
 import { errorResponse, http, paginate } from '../../../mocks/utils'
 import { renderDashboard, signIn } from '../../../test/render'
 import { mockOnboardingFlags, setMockWorkspaceGoals } from '../onboarding/mocks'
+import { setMockMetaPaymentIssue } from '../analytics/mockMetaSpend'
 import { campaignProgress, storeProgress, storeStepLabel, summarizeTemplates, tierLabel, trialDaysLeft } from './api'
+import { metaPaymentStepKey } from './metaPaymentStep'
 
 const home = `/app/w/${ids.sharmaSweets}`
 const empty = { next: null, previous: null, results: [] }
@@ -199,7 +201,7 @@ describe('home checklist', () => {
     renderDashboard(home)
     const section = await checklist()
 
-    await waitFor(() => expect(within(section).getByText('4 of 6 done')).toBeInTheDocument())
+    await waitFor(() => expect(within(section).getByText('4 of 7 done')).toBeInTheDocument())
     const item = (title: string) => within(section).getByText(title).closest('li')!
     // Seeded: a number, contacts, templates, and other members in Sharma Sweets.
     for (const title of ['Connect WhatsApp', 'Add contacts', 'Create a template', 'Invite your team']) {
@@ -212,6 +214,7 @@ describe('home checklist', () => {
 
   it('collapses once every step is done and can be reopened', async () => {
     useHomeMocks({ campaigns: 'sent', automations: 'some' })
+    window.localStorage.setItem(metaPaymentStepKey(ids.sharmaSweets), 'done')
     signIn()
     const { user } = renderDashboard(home)
     await screen.findByRole('heading', { level: 1, name: 'Welcome, Rohan' }, { timeout: 10_000 })
@@ -241,11 +244,11 @@ describe('home checklist', () => {
     signIn()
     renderDashboard(home)
     const section = await checklist()
-    await waitFor(() => expect(within(section).getByText('5 of 7 done')).toBeInTheDocument())
+    await waitFor(() => expect(within(section).getByText('5 of 8 done')).toBeInTheDocument())
     const titles = within(section)
       .getAllByRole('listitem')
       .map((item) => item.querySelector('p')?.textContent)
-    expect(titles).toEqual(['Connect WhatsApp', 'Add products', 'Set up payments', 'Turn on your store', 'Add contacts', 'Create a template', 'Invite your team'])
+    expect(titles).toEqual(['Connect WhatsApp', 'Add a payment method in WhatsApp Manager', 'Add products', 'Set up payments', 'Turn on your store', 'Add contacts', 'Create a template', 'Invite your team'])
     const payments = within(section).getAllByText('Set up payments')[0].closest('li')!
     expect(within(payments).getByText(/money never passes through us/)).toBeInTheDocument()
     expect(within(payments).getByRole('link', { name: /Set up payments/ })).toHaveAttribute('href', `${home}/store/payments`)
@@ -257,7 +260,7 @@ describe('home checklist', () => {
     signIn()
     renderDashboard(home)
     const section = await checklist()
-    await waitFor(() => expect(within(section).getByText('4 of 4 done')).toBeInTheDocument())
+    await waitFor(() => expect(within(section).getByText('4 of 5 done')).toBeInTheDocument())
     expect(within(section).queryByText('Add products')).not.toBeInTheDocument()
   })
 
@@ -277,7 +280,7 @@ describe('home checklist', () => {
     signIn()
     const { queryClient } = renderDashboard(home)
     const section = await checklist()
-    await waitFor(() => expect(within(section).getByText('4 of 6 done')).toBeInTheDocument())
+    await waitFor(() => expect(within(section).getByText('4 of 7 done')).toBeInTheDocument())
     expect(section.querySelector('.check-pop')).toBeNull()
 
     useHomeMocks({ automations: 'some' })
@@ -285,6 +288,89 @@ describe('home checklist', () => {
     const item = within(section).getByText('Set up an automation').closest('li')!
     await waitFor(() => expect(within(item).getByLabelText('Done')).toHaveClass('check-pop'))
     expect(section.querySelectorAll('.check-pop')).toHaveLength(1)
+  })
+})
+
+describe('Meta payment method step', () => {
+  const stepTitle = 'Add a payment method in WhatsApp Manager'
+
+  it('explains the step, links out and is only ever marked done by hand', async () => {
+    useHomeMocks({})
+    signIn()
+    const { user } = renderDashboard(home)
+    const section = await checklist()
+    await waitFor(() => expect(within(section).getByText('4 of 7 done')).toBeInTheDocument())
+
+    const item = within(section).getByText(stepTitle).closest('li')!
+    // No payment issue reported, yet the step stays to do: that isn't proof of a payment method.
+    expect(within(item).getByLabelText('Not done')).toBeInTheDocument()
+    expect(within(item).getByText(/Meta bills message charges to your own WhatsApp Business Account/)).toBeInTheDocument()
+    expect(within(item).getByText(/Meta stops delivering your messages/)).toBeInTheDocument()
+    expect(within(item).getByText(/Indian accounts must be billed in INR from 1 January 2027/)).toBeInTheDocument()
+    const link = within(item).getByRole('link', { name: /Open WhatsApp Manager/ })
+    expect(link).toHaveAttribute('href', 'https://business.facebook.com/wa/manage/')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+
+    await user.click(within(item).getByRole('button', { name: 'Mark as done' }))
+    await waitFor(() => expect(within(item).getByLabelText('Done')).toBeInTheDocument())
+    expect(within(section).getByText('5 of 7 done')).toBeInTheDocument()
+    expect(window.localStorage.getItem(metaPaymentStepKey(ids.sharmaSweets))).toBe('done')
+    expect(within(item).queryByRole('link', { name: /Open WhatsApp Manager/ })).not.toBeInTheDocument()
+
+    await user.click(within(item).getByRole('button', { name: 'Mark as not done' }))
+    await waitFor(() => expect(within(item).getByLabelText('Not done')).toBeInTheDocument())
+    expect(window.localStorage.getItem(metaPaymentStepKey(ids.sharmaSweets))).toBeNull()
+  })
+
+  it('still works when browser storage is unavailable', async () => {
+    useHomeMocks({})
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    try {
+      signIn()
+      const { user } = renderDashboard(home)
+      const section = await checklist()
+      const item = await waitFor(() => within(section).getByText(stepTitle).closest('li')!)
+      await user.click(within(item).getByRole('button', { name: 'Mark as done' }))
+      await waitFor(() => expect(within(item).getByLabelText('Done')).toBeInTheDocument())
+    } finally {
+      getItem.mockRestore()
+      setItem.mockRestore()
+    }
+  })
+})
+
+describe('Meta charges on home', () => {
+  it("shows this month's estimate and no payment banner by default", async () => {
+    useHomeMocks({})
+    signIn()
+    renderDashboard(home)
+    const card = (await screen.findByRole('heading', { name: 'Meta charges this month' }, { timeout: 10_000 })).closest('section')!
+    await waitFor(() => expect(within(card).getByText(/^₹[\d,]+\.\d{2}$/)).toBeInTheDocument())
+    expect(within(card).getByText(/of 1,000 free service replies used/)).toBeInTheDocument()
+    expect(within(card).getByText(/Meta bills your WhatsApp Business Account directly/)).toBeInTheDocument()
+    expect(within(card).getByRole('link', { name: /Details/ })).toHaveAttribute('href', `${home}/analytics?tab=meta`)
+    expect(screen.queryByText(/Meta stopped delivering some messages/)).not.toBeInTheDocument()
+  })
+
+  it('shows a payment banner without a dismiss button when Meta refused messages', async () => {
+    useHomeMocks({})
+    setMockMetaPaymentIssue(ids.sharmaSweets, 4)
+    signIn()
+    renderDashboard(home)
+    const banner = (await screen.findByText(/Meta stopped delivering some messages because of a payment issue/, undefined, { timeout: 10_000 })).closest(
+      '[role="alert"]',
+    )!
+    expect(within(banner as HTMLElement).getByText(/4 messages failed for this reason in the last 7 days/)).toBeInTheDocument()
+    const link = within(banner as HTMLElement).getByRole('link', { name: /Open WhatsApp Manager/ })
+    expect(link).toHaveAttribute('href', 'https://business.facebook.com/wa/manage/')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(within(banner as HTMLElement).queryByRole('button')).not.toBeInTheDocument()
   })
 })
 

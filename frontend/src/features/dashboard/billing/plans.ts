@@ -4,6 +4,7 @@ import type { Schemas } from '../../../api/types'
 export type Plan = Schemas['Plan']
 export type Subscription = Schemas['Subscription']
 export type BillingInterval = Schemas['BillingIntervalEnum']
+type WorkspaceGoal = Schemas['WorkspaceGoalEnum']
 
 const grouping = new Intl.NumberFormat('en-IN')
 
@@ -21,6 +22,7 @@ export function limitLabel(key: string, value: number | null): string {
 }
 
 const featureNames: Record<string, string> = {
+  campaigns: 'Campaigns',
   scheduled_campaigns: 'Scheduled campaigns',
   keyword_automations: 'Keyword automations',
   commerce: 'Sell on WhatsApp',
@@ -36,7 +38,7 @@ export function featureLabels(features: string[]): string[] {
 }
 
 /** Display name of a plan feature key ("scheduled_campaigns" -> "Scheduled campaigns"). */
-function featureLabel(key: string): string {
+export function featureLabel(key: string): string {
   if (featureNames[key]) return featureNames[key]
   const words = key.replace(/_/g, ' ')
   return words.charAt(0).toUpperCase() + words.slice(1)
@@ -56,18 +58,59 @@ export function planPricePaise(plan: Plan, interval: BillingInterval): number | 
 export const intervalLabels: Record<BillingInterval, string> = { monthly: 'Monthly', annual: 'Annual' }
 
 /**
- * "2 months free" from a plan's two prices (12 minus what a year costs in months, rounded), or null
- * when either price is unknown or annual billing saves nothing.
+ * Whole percent saved by paying a year at once, from the plan's own two prices
+ * (1 − annual ÷ 12 months), or null when either price is unknown or annual saves nothing.
  */
-export function freeMonthsLabel(plan: Plan): string | null {
+export function annualSavingPercent(plan: Plan): number | null {
   const { monthly_price_paise: monthly, annual_price_paise: annual } = plan
   if (!monthly || !annual) return null
-  const free = Math.round(12 - annual / monthly)
-  if (free <= 0) return null
-  return `${free} ${free === 1 ? 'month' : 'months'} free`
+  const percent = Math.round((1 - annual / (monthly * 12)) * 100)
+  return percent > 0 ? percent : null
 }
 
-/** Marketing blurb and "recommended" flag from `config/site.ts` (prices always come from the API). */
+/** "Save 20%" for a plan, or null. */
+export function annualSavingLabel(plan: Plan): string | null {
+  const percent = annualSavingPercent(plan)
+  return percent === null ? null : `Save ${percent}%`
+}
+
+/** The plan the Plans page marks as recommended (docs/contracts/billing-razorpay.md, "Plan catalogue"). */
+export const RECOMMENDED_PLAN_ID = 'complete'
+
+/**
+ * The plan to preselect for a workspace that hasn't chosen one yet, from its onboarding goals: only
+ * `sell` → Sell; `marketing` and/or `support` without `sell` → Engage; `sell` plus another goal, or
+ * no goals → Complete.
+ */
+export function suggestedPlanId(goals: readonly WorkspaceGoal[] | undefined): string {
+  const chosen = new Set(goals ?? [])
+  const sell = chosen.has('sell')
+  const other = chosen.has('marketing') || chosen.has('support')
+  if (sell && !other) return 'sell'
+  if (other && !sell) return 'engage'
+  return RECOMMENDED_PLAN_ID
+}
+
+/** True until the workspace pays for a plan: a trial, or a trial that ended without one. */
+export function hasNoPaidPlan(subscription: Subscription): boolean {
+  if (subscription.status === 'trialing') return true
+  return subscription.status === 'expired' && !subscription.current_period_end && subscription.provider === null
+}
+
+/** A plan that is no longer offered: not among the plans the API lists for sale. */
+export function isRetiredPlan(plan: Pick<Plan, 'id'>, offered: readonly Pick<Plan, 'id'>[]): boolean {
+  return !offered.some((candidate) => candidate.id === plan.id)
+}
+
+/** Names of the offered plans that include a feature, in display order ("Engage and Complete"). */
+export function plansWithFeatureLabel(plans: readonly Plan[], feature: string): string | null {
+  const names = plans.filter((plan) => plan.features.includes(feature)).map((plan) => plan.name)
+  if (names.length === 0) return null
+  if (names.length === 1) return names[0]
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+/** Marketing blurb from `config/site.ts` matched by id (prices always come from the API); undefined when missing. */
 export function planCopy(planId: string) {
   return sitePlans.find((plan) => plan.id === planId)
 }

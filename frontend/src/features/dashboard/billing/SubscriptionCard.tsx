@@ -9,8 +9,8 @@ import { Notice } from '../settings/ui/Notice'
 import { SectionCard } from '../settings/ui/SectionCard'
 import { CancelSubscriptionDialog } from './CancelSubscriptionDialog'
 import { formatPlanPrice, gstSuffix } from './money'
-import { daysUntil, intervalLabels, isFutureDate, planPricePaise, type Subscription } from './plans'
-import { useSubscription } from './queries'
+import { daysUntil, intervalLabels, isFutureDate, isRetiredPlan, planPricePaise, type Subscription } from './plans'
+import { usePlans, useSubscription } from './queries'
 import { checkoutStageText, providerNames, useCheckout } from './useCheckout'
 
 /** A prepaid plan shows a renewal notice this many days before it ends. */
@@ -64,7 +64,10 @@ function SubscriptionDetails({ subscription }: { subscription: Subscription }) {
   const providerName = providerNames[subscription.provider ?? subscription.checkout_provider ?? 'razorpay']
   const paymentsLabel = prepaid ? `${providerName}, paid once` : subscription.payment_mode === 'autopay' ? `${providerName}, auto-pay` : providerName
   const { checkout, stage, provider: checkoutProvider } = useCheckout()
-  const canRenew = isOwner && prepaid && status === 'active'
+  // A retired plan (Starter, Growth, Pro) keeps working but can't be bought again.
+  const plans = usePlans()
+  const retired = plans.data ? isRetiredPlan(plan, plans.data) : false
+  const canRenew = isOwner && prepaid && status === 'active' && !retired
   // Null when the plan's interval can't be bought right now (no Razorpay plan, or Razorpay unreachable).
   const planPrice = planPricePaise(plan, interval)
   const daysLeft = prepaid && status === 'active' && !subscription.cancel_at_period_end ? daysUntil(subscription.current_period_end) : null
@@ -112,6 +115,12 @@ function SubscriptionDetails({ subscription }: { subscription: Subscription }) {
                 : `${formatPlanPrice(planPrice)} / ${interval === 'annual' ? 'year' : 'month'}${gstSuffix(subscription.gst_rate_percent)}`}
           </p>
         </div>
+
+        {retired && (
+          <p className="text-sm text-ink-2">
+            The {plan.name} plan is no longer offered. It keeps working as it is; to renew, choose one of the current plans.
+          </p>
+        )}
 
         {status === 'trialing' && trialDays !== null && (
           <Notice tone={trialDays <= 3 ? 'warning' : 'info'} title={trialDays === 0 ? 'Your trial ends today' : `${trialDays} ${trialDays === 1 ? 'day' : 'days'} left in your trial`}>

@@ -5,9 +5,12 @@ import { server } from '../../../mocks/node'
 import { ids } from '../../../mocks/seed'
 import { apiUrl, errorResponse, http } from '../../../mocks/utils'
 import { renderDashboard, signIn } from '../../../test/render'
+import { setMockPlan } from '../billing/mocks'
 import { filenameFromDisposition } from './api'
 import { countDelta, failureLabel, formatNumber, formatRate, rateDelta } from './format'
 import { overview } from './mockData'
+import { setMockMetaPaymentIssue } from './mockMetaSpend'
+import { monthOptions } from './metaSpend'
 import { addDays, daysInRange, presetRange, rangeFromSearch, todayIn, validateRange } from './range'
 
 const TZ = 'Asia/Kolkata'
@@ -159,7 +162,7 @@ describe('analytics page', () => {
   it('shows the upgrade panel when the plan has no analytics', async () => {
     signIn()
     renderDashboard(`/app/w/${ids.kaveriClinic}/analytics`)
-    expect(await screen.findByRole('heading', { name: /Analytics is included in the Growth plan/ }, slow)).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: /Analytics is included in Sell, Engage and Complete/ }, slow)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Compare plans' })).toHaveAttribute('href', `/app/w/${ids.kaveriClinic}/billing/plans`)
     expect(screen.queryByRole('tablist', { name: 'Reports' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Key numbers' })).not.toBeInTheDocument()

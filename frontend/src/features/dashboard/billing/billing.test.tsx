@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Schemas } from '../../../api/types'
 import { formatDate } from '../../../lib/datetime'
@@ -6,7 +6,8 @@ import { server } from '../../../mocks/node'
 import { daysAgo, ids } from '../../../mocks/seed'
 import { apiUrl, errorResponse, http } from '../../../mocks/utils'
 import { fill, renderDashboard, signIn } from '../../../test/render'
-import { setMockCheckoutProvider } from './mocks'
+import { setMockWorkspaceGoals } from '../onboarding/mocks'
+import { setMockCheckoutProvider, setMockPlan } from './mocks'
 
 // Tests run in live API mode; pay instantly instead of loading Razorpay or Cashfree Checkout.
 vi.mock('../../../lib/integrations/razorpay', async (importOriginal) => {
@@ -65,7 +66,7 @@ describe('billing', () => {
     expect(await screen.findByRole('radio', { name: 'Auto-pay' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByRole('radio', { name: 'Pay once' })).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByText(/Charged automatically each month or year by UPI AutoPay or card/)).toBeInTheDocument()
-    await user.click(await screen.findByRole('button', { name: 'Choose Growth' }))
+    await user.click(await screen.findByRole('button', { name: 'Choose Complete' }))
 
     // billing_profile_required → billing details form
     expect(await screen.findByRole('heading', { level: 1, name: 'Billing details' })).toBeInTheDocument()
@@ -106,7 +107,7 @@ describe('billing', () => {
 
     await user.click(await screen.findByRole('radio', { name: 'Pay once' }))
     expect(screen.getByText(/Pay for a month or a year at a time; nothing is charged automatically/)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Choose Growth' }))
+    await user.click(screen.getByRole('button', { name: 'Choose Complete' }))
 
     // The chosen payment mode survives the billing details detour.
     expect(await screen.findByRole('heading', { level: 1, name: 'Billing details' })).toBeInTheDocument()
@@ -115,7 +116,7 @@ describe('billing', () => {
     expect(await screen.findByRole('radio', { name: 'Pay once' })).toHaveAttribute('aria-checked', 'true')
     await user.click(await screen.findByRole('button', { name: 'Continue to payment' }))
 
-    expect(await screen.findByText("You're on the Growth plan")).toBeInTheDocument()
+    expect(await screen.findByText("You're on the Complete plan")).toBeInTheDocument()
     expect(razorpayOpened).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'razorpay', payment_mode: 'one_time', order_id: expect.stringMatching(/^order_/), subscription_id: null }),
     )
@@ -126,22 +127,23 @@ describe('billing', () => {
     // Renew pays once again for the same plan and cycle.
     razorpayOpened.mockClear()
     await user.click(screen.getByRole('button', { name: 'Renew' }))
-    expect(await screen.findByText(/^Your Growth plan is paid until/)).toBeInTheDocument()
+    expect(await screen.findByText(/^Your Complete plan is paid until/)).toBeInTheDocument()
     expect(razorpayOpened).toHaveBeenCalledWith(expect.objectContaining({ payment_mode: 'one_time' }))
   }, 30_000)
 
   it('keeps a pay-once plan from switching to auto-pay until its period ends', async () => {
+    setMockPlan(ids.kaveriClinic, 'sell')
     signIn(ids.farhan)
     const { user } = renderDashboard(`/app/w/${ids.kaveriClinic}/billing/plans?interval=annual`)
 
     expect(await screen.findByText('You can switch to auto-pay when your paid period ends.')).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Choose Growth' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Choose Complete' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Current plan' })).toBeDisabled()
 
     await user.click(screen.getByRole('radio', { name: 'Pay once' }))
     expect(screen.queryByText('You can switch to auto-pay when your paid period ends.')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Choose Growth' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Renew Starter' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Choose Complete' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Renew Sell' })).toBeEnabled()
   })
 
   it('requires a valid phone, pays with Cashfree and activates the plan at once', async () => {
@@ -150,7 +152,7 @@ describe('billing', () => {
     const { user, router } = renderDashboard(`/app/w/${ids.sharmaSweets}/billing/plans`)
 
     expect(await screen.findByText(/Payments are processed by Cashfree\. You pay for a month or a year at a time/)).toBeInTheDocument()
-    await user.click(await screen.findByRole('button', { name: 'Choose Growth' }))
+    await user.click(await screen.findByRole('button', { name: 'Choose Complete' }))
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Billing details' })).toBeInTheDocument()
     expect(await screen.findByText('Cashfree needs a phone number for payment receipts.')).toBeInTheDocument()
@@ -177,7 +179,7 @@ describe('billing', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Continue to payment' }))
 
-    expect(await screen.findByText("You're on the Growth plan")).toBeInTheDocument()
+    expect(await screen.findByText("You're on the Complete plan")).toBeInTheDocument()
     expect(cashfreeOpened).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'cashfree', mode: 'sandbox', order_id: expect.stringMatching(/^upc_/) }),
     )
@@ -195,22 +197,24 @@ describe('billing', () => {
       ),
     )
     setMockCheckoutProvider('cashfree')
+    setMockPlan(ids.kaveriClinic, 'sell')
     signIn(ids.farhan)
     const { user, router } = renderDashboard(`/app/w/${ids.kaveriClinic}/billing/plans`)
 
     expect(await screen.findByText("Your new plan starts now. Unused days on the current plan aren't refunded.", { exact: false })).toBeInTheDocument()
-    await user.click(await screen.findByRole('button', { name: 'Choose Growth' }))
+    await user.click(await screen.findByRole('button', { name: 'Choose Complete' }))
 
     expect(await screen.findByText('Payment not completed')).toBeInTheDocument()
     expect(screen.getByText("You haven't been charged.")).toBeInTheDocument()
     expect(router.state.location.pathname).toBe(`/app/w/${ids.kaveriClinic}/billing/plans`)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose Growth' })).toBeEnabled())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose Complete' })).toBeEnabled())
     // The prepaid plan is still current and can be renewed from here.
-    expect(screen.getByRole('button', { name: 'Choose Starter' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Choose Sell' })).toBeInTheDocument()
   })
 
   it('renews a Cashfree plan from the end of the paid period', async () => {
     setMockCheckoutProvider('cashfree')
+    setMockPlan(ids.kaveriClinic, 'sell')
     signIn(ids.farhan)
     const { user } = renderDashboard(`/app/w/${ids.kaveriClinic}/billing`)
 
@@ -221,27 +225,78 @@ describe('billing', () => {
     await user.click(screen.getByRole('button', { name: 'Renew' }))
 
     const renewedEnd = formatDate(new Date(new Date(kaveriPeriodEnd()).getTime() + 365 * 86_400_000).toISOString(), 'Asia/Kolkata')
-    expect(await screen.findByText(`Your Starter plan is paid until ${renewedEnd}.`)).toBeInTheDocument()
+    expect(await screen.findByText(`Your Sell plan is paid until ${renewedEnd}.`)).toBeInTheDocument()
     expect(cashfreeOpened).toHaveBeenCalledTimes(1)
     expect(await screen.findByText(new RegExp(`^Paid until ${renewedEnd}`))).toBeInTheDocument()
   })
 
-  it('shows months free from each plan’s own prices', async () => {
+  it('shows the three plans in order with the saving from each plan’s own prices', async () => {
     signIn()
     const { user } = renderDashboard(`/app/w/${ids.sharmaSweets}/billing/plans`)
 
-    // The mock plans charge ten months for a year.
-    expect(await screen.findByRole('radio', { name: /Annual.*2 months free/ })).toBeInTheDocument()
+    const cards = await screen.findAllByRole('listitem', { name: / plan$/ })
+    expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Sell plan', 'Engage plan', 'Complete plan'])
+    expect(within(cards[0]).getByText('₹1,499')).toBeInTheDocument()
+    expect(within(cards[1]).getByText('₹999')).toBeInTheDocument()
+    expect(within(cards[2]).getByText('₹1,999')).toBeInTheDocument()
+    expect(within(cards[2]).getByText('Recommended')).toBeInTheDocument()
+    expect(within(cards[0]).getByText('Unlimited contacts')).toBeInTheDocument()
+    expect(within(cards[2]).getByText('2 WhatsApp numbers')).toBeInTheDocument()
+    expect(within(cards[2]).getByText('5 team members')).toBeInTheDocument()
+    expect(within(cards[0]).getByText('Save 20% with annual billing')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Talk to sales' })).toHaveAttribute('href', 'mailto:sales@upchatz.com')
+
+    // Each annual price is 20% off twelve months of its own monthly price.
+    expect(await screen.findByRole('radio', { name: /Annual.*Save 20%/ })).toBeInTheDocument()
     await user.click(screen.getByRole('radio', { name: /Annual/ }))
-    expect(await screen.findByText('works out to ₹2,082.50 a month · 2 months free')).toBeInTheDocument()
+    expect(await screen.findByText('works out to ₹1,599.17 a month · Save 20%')).toBeInTheDocument()
+    expect(screen.queryByText(/months free/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [['sell'], 'Sell'],
+    [['marketing'], 'Engage'],
+    [['support', 'marketing'], 'Engage'],
+    [['sell', 'support'], 'Complete'],
+    [[], 'Complete'],
+  ] as const)('preselects a plan from the goals %j during the trial', async (goals, planName) => {
+    setMockWorkspaceGoals(ids.sharmaSweets, [...goals])
+    signIn()
+    renderDashboard(`/app/w/${ids.sharmaSweets}/billing/plans`)
+
+    const card = await screen.findByRole('listitem', { name: `${planName} plan` })
+    expect(await within(card).findByText('Suggested for you')).toBeInTheDocument()
+    expect(screen.getAllByText('Suggested for you')).toHaveLength(1)
+    expect(within(card).getByRole('button', { name: `Choose ${planName}` })).toHaveClass('bg-ink')
+  })
+
+  it('shows a retired current plan with its limits and a note that it is no longer offered', async () => {
+    signIn(ids.farhan)
+    renderDashboard(`/app/w/${ids.kaveriClinic}/billing/plans`)
+
+    expect(await screen.findByText("You're on the Starter plan, which is no longer offered")).toBeInTheDocument()
+    expect(screen.getByText(/1 WhatsApp number · 2 team members · 5,000 contacts · Sell on WhatsApp/)).toBeInTheDocument()
+    expect(screen.queryByRole('listitem', { name: 'Starter plan' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Suggested for you')).not.toBeInTheDocument()
+  })
+
+  it('names a retired plan on the billing page without offering to renew it', async () => {
+    signIn(ids.farhan)
+    renderDashboard(`/app/w/${ids.kaveriClinic}/billing`)
+
+    expect(await screen.findByText(/The Starter plan is no longer offered/)).toBeInTheDocument()
+    expect(screen.getByText('Starter')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Renew' })).not.toBeInTheDocument()
   })
 
   it('names plan features instead of showing their keys and hides API access', async () => {
     signIn()
     renderDashboard(`/app/w/${ids.sharmaSweets}/billing/plans`)
 
-    expect(await screen.findAllByText('Sell on WhatsApp')).toHaveLength(3)
+    expect(await screen.findAllByText('Sell on WhatsApp')).toHaveLength(2)
+    expect(screen.getAllByText('Campaigns')).toHaveLength(2)
     expect(screen.getAllByText('Scheduled campaigns')).toHaveLength(2)
+    expect(screen.getAllByText('Analytics reports')).toHaveLength(3)
     expect(screen.queryByText('scheduled_campaigns')).not.toBeInTheDocument()
     // The developer API isn't built, so `api_access` isn't shown.
     expect(screen.queryByText('API access')).not.toBeInTheDocument()
@@ -252,8 +307,8 @@ describe('billing', () => {
     server.use(
       http.untyped.get(apiUrl('/api/v1/billing/plans/'), () =>
         Response.json([
-          { id: 'starter', name: 'Starter', monthly_price_paise: 99900, annual_price_paise: 999000, ...base },
-          { id: 'growth', name: 'Growth', monthly_price_paise: 249900, annual_price_paise: null, ...base },
+          { id: 'sell', name: 'Sell', monthly_price_paise: 149900, annual_price_paise: 1439000, ...base },
+          { id: 'complete', name: 'Complete', monthly_price_paise: 199900, annual_price_paise: null, ...base },
         ] satisfies Schemas['Plan'][]),
       ),
     )
@@ -262,14 +317,14 @@ describe('billing', () => {
 
     expect(await screen.findByText('Not available')).toBeInTheDocument()
     expect(screen.getByText("Annual billing can't be bought right now.")).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Choose Growth' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Choose Starter' })).toBeEnabled()
-    // The recommended plan has no annual price, so the toggle doesn't promise months free.
+    expect(screen.getByRole('button', { name: 'Choose Complete' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Choose Sell' })).toBeEnabled()
+    // The recommended plan has no annual price, so the toggle doesn't promise a saving.
     expect(screen.getByRole('radio', { name: 'Annual' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('radio', { name: 'Monthly' }))
     expect(screen.queryByText('Not available')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Choose Growth' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Choose Complete' })).toBeEnabled()
   })
 
   it('warns in the last 7 days of a prepaid plan', async () => {
