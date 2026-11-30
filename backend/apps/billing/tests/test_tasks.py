@@ -106,9 +106,12 @@ def test_the_data_migration_seeds_the_default_catalogue():
     catalogue = importlib.import_module(CATALOGUE_MIGRATION)
     reorder = importlib.import_module("apps.billing.migrations.0009_marketer_first")
     flows = importlib.import_module("apps.billing.migrations.0010_add_chatbot_flows_feature")
+    seller_flows = importlib.import_module("apps.billing.migrations.0011_chatbot_flows_on_seller")
 
     def features_after_0010(slug: str, features: list[str]) -> list[str]:
-        return [*features, flows.FEATURE] if slug in flows.PLAN_SLUGS else list(features)
+        if slug in flows.PLAN_SLUGS or slug == seller_flows.PLAN_SLUG:
+            return [*features, flows.FEATURE]
+        return list(features)
 
     migrated = {
         slug: {
@@ -202,6 +205,10 @@ def test_commerce_is_on_seller_and_complete_and_analytics_on_every_plan():
     ]
     assert all("analytics" in found for found in features.values())
     assert "campaigns" not in features["seller"]
+    assert sorted(slug for slug, found in features.items() if "chatbot_flows" in found) == [
+        "complete",
+        "seller",
+    ]
 
 
 def test_the_analytics_migration_is_idempotent():
@@ -262,3 +269,19 @@ def test_demo_seed_is_idempotent(workspace):
     assert seeded.count() == 2
     assert {invoice.status for invoice in seeded} == {"paid"}
     assert all(invoice.igst_paise > 0 for invoice in seeded)
+
+
+def test_the_seller_chatbot_flows_migration_is_idempotent():
+    migration = importlib.import_module("apps.billing.migrations.0011_chatbot_flows_on_seller")
+    seller = Plan.objects.get(slug="seller")
+    seller.features = ["commerce", "analytics"]
+    seller.save(update_fields=["features"])
+
+    migration.add_feature(django_apps, None)
+    migration.add_feature(django_apps, None)
+    seller.refresh_from_db()
+    assert seller.features == ["commerce", "analytics", "chatbot_flows"]
+
+    migration.remove_feature(django_apps, None)
+    seller.refresh_from_db()
+    assert seller.features == ["commerce", "analytics"]

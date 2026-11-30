@@ -195,6 +195,7 @@ export const plans: Plan[] = [
       'Cash on delivery, and payment links from your own Razorpay or Cashfree',
       'Orders, and bookings with advance payment',
       'Offer codes and order alerts on your WhatsApp',
+      'Chatbot flows: menus, questions and replies built on a canvas',
       'Shared team inbox and templates',
       'Welcome and away messages, opt-in and opt-out',
       'Analytics reports',

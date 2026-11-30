@@ -97,9 +97,9 @@ Research and reasons: `docs/product/pricing-research.md`. Prices live in Razorpa
 
 | Slug | Name | Monthly | Annual (20% off) | `whatsapp_numbers` | `members` | `contacts` | Features |
 |---|---|---|---|---|---|---|---|
-| `seller` | Seller | ₹1,499 | ₹14,390 | 1 | 3 | unlimited (`null`) | `commerce`, `analytics` |
+| `seller` | Seller | ₹1,499 | ₹14,390 | 1 | 3 | unlimited (`null`) | `commerce`, `analytics`, `chatbot_flows` |
 | `marketer` | Marketer | ₹999 | ₹9,590 | 1 | 3 | unlimited | `campaigns`, `scheduled_campaigns`, `keyword_automations`, `analytics` |
-| `complete` | Complete | ₹1,999 | ₹19,190 | 2 | 5 | unlimited | `commerce`, `campaigns`, `scheduled_campaigns`, `keyword_automations`, `analytics` |
+| `complete` | Complete | ₹1,999 | ₹19,190 | 2 | 5 | unlimited | `commerce`, `campaigns`, `scheduled_campaigns`, `keyword_automations`, `analytics`, `chatbot_flows` |
 
 - Sort order: Marketer 10, Seller 20, Complete 30 (Marketer first since migration 0009). `TRIAL_PLAN_SLUG = "complete"` (14 days).
 - The inbox, templates, contacts, CSV import, consent, welcome/away rules and number health are on every plan (not gated).
