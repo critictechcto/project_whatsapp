@@ -1,14 +1,11 @@
 import { ArrowRight, Check, ShieldCheck } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Container } from '../../../components/ui/Container'
-import { site } from '../../../config/site'
+import { site, trustBadges } from '../../../config/site'
 import { HeroScene } from '../scenes/HeroScene'
 
-const facts = [
-  'Official Meta Cloud API',
-  'You own your WhatsApp Business Account',
-  'Meta message fees passed on at cost',
-]
+// Trust line under the CTA ("Official WhatsApp Business API · Meta Tech Provider · 0% markup ..."), then ownership.
+const facts = [...trustBadges, 'You own your WhatsApp Business Account']
 
 export function Hero() {
   return (
@@ -41,7 +38,10 @@ export function Hero() {
             </Button>
           </div>
 
-          <ul className="rise rise-3 mt-7 grid gap-2 border-t border-line pt-5 text-[14px] md:mt-10 md:gap-3 md:pt-6 sm:grid-cols-3 sm:gap-6 lg:grid-cols-1 lg:gap-3">
+          <ul
+            aria-label="Why businesses trust it"
+            className="rise rise-3 mt-7 grid gap-2 border-t border-line pt-5 text-[14px] md:mt-10 md:pt-6 sm:grid-cols-2 sm:gap-x-6 sm:gap-y-3 lg:grid-cols-1 lg:gap-3"
+          >
             {facts.map((fact) => (
               <li key={fact} className="flex items-start gap-2.5">
                 <Check className="mt-0.5 size-4 shrink-0 text-accent-2" aria-hidden="true" />
