@@ -161,7 +161,8 @@ export function SellOnWhatsApp() {
         </Reveal>
 
         <p className="mt-6 max-w-3xl text-[13px] leading-relaxed text-muted">
-          Shop replies inside the buyer’s 24-hour customer service window are free under Meta’s current pricing. Order
+          Under Meta’s current pricing, shop replies inside the buyer’s 24-hour customer service window are free for the
+          first 1,000 per number each month, then charged per message. Order
           updates sent after the window closes use utility templates, which Meta charges to your own WhatsApp Business
           Account.
         </p>
