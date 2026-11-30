@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.billing import prices, services
 from apps.billing.models import Plan, RazorpayPlan
+from apps.billing.plans import ensure_default_plans
 from apps.billing.razorpay import FakeRazorpayClient, RazorpayError
 
 # Seller in test settings is in Karnataka (29): Maharashtra buyers pay IGST, Karnataka CGST+SGST.
@@ -36,55 +37,11 @@ KARNATAKA_PROFILE = {
 }
 
 
-# The retired plans as migrations 0002-0004 and 0008 left them (inactive, sorted after the
-# current plans). Transactional tests flush the table, so tests create the rows they need.
-LEGACY_PLANS = {
-    "starter": {
-        "name": "Starter",
-        "limits": {"whatsapp_numbers": 1, "members": 2, "contacts": 5000},
-        "features": ["commerce"],
-        "sort_order": 100,
-    },
-    "growth": {
-        "name": "Growth",
-        "limits": {"whatsapp_numbers": 2, "members": 5, "contacts": 25000},
-        "features": [
-            "scheduled_campaigns",
-            "keyword_automations",
-            "api_access",
-            "commerce",
-            "analytics",
-        ],
-        "sort_order": 101,
-    },
-    "pro": {
-        "name": "Pro",
-        "limits": {"whatsapp_numbers": 5, "members": 15, "contacts": 100000},
-        "features": [
-            "scheduled_campaigns",
-            "keyword_automations",
-            "api_access",
-            "commerce",
-            "analytics",
-        ],
-        "sort_order": 102,
-    },
-}
-
-
 def legacy_plan(slug: str = "growth") -> Plan:
-    """The retired plan ``slug`` (inactive), created when a flush removed it."""
-    spec = LEGACY_PLANS[slug]
-    plan, _ = Plan.objects.get_or_create(
-        slug=slug,
-        defaults={
-            **spec,
-            "limits": dict(spec["limits"]),
-            "features": list(spec["features"]),
-            "is_active": False,
-        },
-    )
-    return plan
+    """The retired plan ``slug`` (inactive), restored by ``ensure_default_plans`` when a flush
+    removed it."""
+    ensure_default_plans()
+    return Plan.objects.get(slug=slug)
 
 
 def seed_razorpay_plans() -> None:
