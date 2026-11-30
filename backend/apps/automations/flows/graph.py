@@ -17,13 +17,13 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from django.core.exceptions import ValidationError as DjangoValidationError
-from django.core.validators import URLValidator
 from rest_framework import serializers
 
 from apps.billing import entitlements
 from apps.catalog.models import Collection
 from apps.contacts.models import Tag
+from apps.inbox.models import MediaAsset
+from apps.inbox.sending import MAX_CAPTION_LENGTH, media_type_for
 from apps.message_templates.models import MessageTemplate
 
 from .. import matching
@@ -52,7 +52,7 @@ MAX_ROWS = 10
 MAX_ROW_TITLE = 24
 MAX_ROW_DESCRIPTION = 72
 MAX_LIST_BUTTON_LABEL = 20
-MAX_FILENAME = 240
+MAX_MEDIA_NAME = 255
 MAX_ATTRIBUTE_KEY = 64
 MAX_KEYWORD_LENGTH = 100
 MAX_TIMER_MINUTES = 10080
@@ -75,11 +75,10 @@ CONDITION_TESTS = (
     "business_hours",
 )
 CONTACT_FIELD_TARGETS = ("name", "email", "attribute")
-MEDIA_TYPES = ("image", "document")
+# Files a send_message step can attach (uploaded with POST /api/v1/inbox/media/).
+MEDIA_TYPES = ("image", "video", "document")
 STORE_KINDS = ("shop_menu", "catalog", "collection")
 WAIT_UNITS = {"minutes": 1, "hours": 60, "days": 24 * 60}
-
-_https_url = URLValidator(schemes=["https"])
 
 
 @dataclass(frozen=True)
@@ -626,27 +625,28 @@ def _check_start(v: _Validator, node_id: str, config: Mapping[str, Any]) -> None
 
 
 def _check_send_message(v: _Validator, node_id: str, config: Mapping[str, Any]) -> None:
-    media_url = config.get("media_url")
-    has_media = media_url not in (None, "")
-    _text(v, node_id, config, "text", MAX_TEXT_LENGTH, required=not has_media, placeholders=True)
-    media_type = config.get("media_type")
+    """Text, an attached file, or both (the text is then the file's caption). ``media_type`` and
+    ``media_name`` only describe the file for the editor; sending reads the stored file."""
+    media_id = config.get("media_id")
+    has_media = media_id not in (None, "")
     if has_media:
-        try:
-            if not isinstance(media_url, str):
-                raise DjangoValidationError("not a string")
-            _https_url(media_url)
-        except DjangoValidationError:
-            v.config_error(node_id, "media_url", "Enter an https:// link to the file.")
-        if media_type not in MEDIA_TYPES:
-            v.config_error(node_id, "media_type", "Choose image or document.")
-    elif media_type not in (None, ""):
-        v.config_error(node_id, "media_url", "Add the link to the file.")
-    filename = config.get("filename")
-    if filename not in (None, ""):
-        if media_type != "document":
-            v.config_error(node_id, "filename", "Only a document can have a file name.")
-        else:
-            _text(v, node_id, config, "filename", MAX_FILENAME, label="file name")
+        _text(v, node_id, config, "text", MAX_CAPTION_LENGTH, placeholders=True, label="caption")
+        asset_id = _as_uuid(media_id)
+        asset = (
+            MediaAsset.objects.filter(workspace=v.workspace, pk=asset_id).only("mime_type").first()
+            if asset_id
+            else None
+        )
+        if asset is None:
+            v.config_error(node_id, "media_id", "The file is missing. Upload it again.")
+        elif media_type_for(asset.mime_type) not in MEDIA_TYPES:
+            v.config_error(node_id, "media_id", "Attach an image, a video or a document.")
+    else:
+        _text(v, node_id, config, "text", MAX_TEXT_LENGTH, required=True, placeholders=True)
+    media_type = config.get("media_type")
+    if media_type not in (None, "") and media_type not in MEDIA_TYPES:
+        v.config_error(node_id, "media_type", "Choose image, video or document.")
+    _text(v, node_id, config, "media_name", MAX_MEDIA_NAME, label="file name")
 
 
 def _check_interactive_common(v: _Validator, node_id: str, config: Mapping[str, Any]) -> None:

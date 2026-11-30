@@ -1,10 +1,20 @@
 import { screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { signIn } from '../../../../../test/render'
 import { mockFlowsApi, renderEditor, setRole, workspaceId } from './testHarness'
 import { installCanvasStubs } from './testSetup'
 
 installCanvasStubs()
+
+const upload = vi.hoisted(() => ({ calls: [] as File[] }))
+vi.mock('../../../inbox/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../inbox/api')>()),
+  uploadMedia: async (file: File, { onProgress }: { onProgress: (fraction: number) => void }) => {
+    upload.calls.push(file)
+    onProgress(1)
+    return { id: 'asset-1', mime_type: file.type, file_name: file.name, size: file.size, created_at: '2026-11-30T10:00:00Z' }
+  },
+}))
 
 async function openEditor() {
   signIn()
@@ -114,6 +124,67 @@ describe('flow editor', () => {
     await user.click(within(editor).getByRole('button', { name: 'Publish' }))
     expect(await within(editor).findByRole('button', { name: 'Pause' })).toBeInTheDocument()
     expect(await screen.findByText('Published version 1')).toBeInTheDocument()
+  })
+
+  it('attaches an uploaded file that is sent as a WhatsApp attachment', async () => {
+    const api = mockFlowsApi()
+    const { editor, user } = await openEditor()
+
+    await user.click(within(editor).getByRole('button', { name: 'Add Send message' }))
+    const inspector = within(editor).getByRole('complementary', { name: 'Step settings' })
+    const file = new File(['jpeg'], 'menu.jpg', { type: 'image/jpeg' })
+    await user.upload(within(inspector).getByLabelText('Attach an image, video or document'), file)
+
+    expect(upload.calls).toEqual([file])
+    expect(await within(inspector).findByText('menu.jpg')).toBeInTheDocument()
+    expect(within(inspector).getByLabelText(/^Caption/)).toBeInTheDocument()
+    expect(within(editor).getByTestId('flow-node-send_message_1')).toHaveTextContent('menu.jpg')
+    await waitFor(
+      () => {
+        const config = api.patches.at(-1)?.draft_graph?.nodes.find((node) => node.id === 'send_message_1')?.config
+        expect(config).toEqual({ text: '', media_id: 'asset-1', media_type: 'image', media_name: 'menu.jpg' })
+      },
+      { timeout: 3000 },
+    )
+
+    await user.click(within(inspector).getByRole('button', { name: 'Remove menu.jpg' }))
+    expect(within(inspector).queryByText('menu.jpg')).not.toBeInTheDocument()
+    expect(within(inspector).getByRole('button', { name: 'Attach file' })).toBeInTheDocument()
+    // Let the last autosave finish so it doesn't land in the next test.
+    await waitFor(() => expect(api.patches.at(-1)?.draft_graph?.nodes.find((node) => node.id === 'send_message_1')?.config?.media_id).toBeNull(), { timeout: 3000 })
+    await waitFor(() => expect(within(editor).getByRole('status')).toHaveTextContent('Saved'))
+  })
+
+  it('runs keyboard shortcuts: duplicate, undo, redo, copy and paste, and the help list', async () => {
+    mockFlowsApi()
+    const { editor, user } = await openEditor()
+
+    await user.click(within(editor).getByRole('button', { name: 'Add Send message' }))
+    expect(within(editor).getByTestId('flow-node-send_message_1')).toBeInTheDocument()
+
+    await user.keyboard('{Control>}d{/Control}')
+    expect(within(editor).getByTestId('flow-node-send_message_2')).toBeInTheDocument()
+
+    await user.keyboard('{Control>}z{/Control}')
+    expect(within(editor).queryByTestId('flow-node-send_message_2')).not.toBeInTheDocument()
+    await user.keyboard('{Control>}z{/Control}')
+    expect(within(editor).queryByTestId('flow-node-send_message_1')).not.toBeInTheDocument()
+    await user.keyboard('{Control>}{Shift>}z{/Shift}{/Control}')
+    expect(within(editor).getByTestId('flow-node-send_message_1')).toBeInTheDocument()
+
+    // The re-added step is selected again, so copy and paste makes another one.
+    await user.keyboard('{Control>}c{/Control}{Control>}v{/Control}')
+    expect(within(editor).getByTestId('flow-node-send_message_2')).toBeInTheDocument()
+
+    // Typing in a field never triggers shortcuts.
+    const inspector = within(editor).getByRole('complementary', { name: 'Step settings' })
+    await user.type(within(inspector).getByLabelText(/^Text/), 'd{Control>}a{/Control}')
+    expect(within(editor).queryByTestId('flow-node-send_message_3')).not.toBeInTheDocument()
+
+    await user.click(within(editor).getByRole('button', { name: 'Keyboard shortcuts' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })
+    expect(within(dialog).getByText('Fit the whole flow')).toBeInTheDocument()
+    expect(within(dialog).getByText('Undo')).toBeInTheDocument()
   })
 
   it('is read-only below admin', async () => {

@@ -18,13 +18,15 @@ import type { DragEvent } from 'react'
 import type { FlowNodeType } from '../api'
 import { connectionProblem, type EditorEdge, type EditorNode } from './convert'
 import { FlowNodeCard } from './FlowNodeCard'
+import { GRID } from './layout'
 import { isFlowNodeType } from './nodeTypes'
 import { PALETTE_MIME } from './paletteDrag'
 
 const nodeTypes: NodeTypes = { flow: FlowNodeCard }
 const defaultEdgeOptions = { type: 'smoothstep', markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 } }
 const deleteKeys = ['Backspace', 'Delete']
-const snapGrid: [number, number] = [16, 16]
+const snapGrid: [number, number] = [GRID, GRID]
+const multiSelectKeys = ['Meta', 'Control']
 
 type CanvasProps = {
   nodes: EditorNode[]
@@ -34,9 +36,11 @@ type CanvasProps = {
   onEdgesChange: (changes: EdgeChange<EditorEdge>[]) => void
   onConnect: (connection: Connection) => void
   onDropType: (type: FlowNodeType, position: { x: number; y: number }) => void
+  /** The pointer's screen position over the canvas, or null when it leaves (for paste). */
+  onPointer?: (point: { x: number; y: number } | null) => void
 }
 
-export function Canvas({ nodes, edges, readOnly, onNodesChange, onEdgesChange, onConnect, onDropType }: CanvasProps) {
+export function Canvas({ nodes, edges, readOnly, onNodesChange, onEdgesChange, onConnect, onDropType, onPointer }: CanvasProps) {
   const { screenToFlowPosition } = useReactFlow()
 
   const isValidConnection: IsValidConnection<EditorEdge> = (connection) =>
@@ -58,7 +62,13 @@ export function Canvas({ nodes, edges, readOnly, onNodesChange, onEdgesChange, o
   }
 
   return (
-    <div className="flow-canvas relative h-full min-h-0 w-full" onDragOver={onDragOver} onDrop={onDrop}>
+    <div
+      className="flow-canvas relative h-full min-h-0 w-full"
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onPointerMove={onPointer ? (event) => onPointer({ x: event.clientX, y: event.clientY }) : undefined}
+      onPointerLeave={onPointer ? () => onPointer(null) : undefined}
+    >
       <ReactFlow<EditorNode, EditorEdge>
         nodes={nodes}
         edges={edges}
@@ -74,6 +84,9 @@ export function Canvas({ nodes, edges, readOnly, onNodesChange, onEdgesChange, o
         deleteKeyCode={readOnly ? null : deleteKeys}
         snapToGrid
         snapGrid={snapGrid}
+        panOnScroll
+        selectionKeyCode="Shift"
+        multiSelectionKeyCode={multiSelectKeys}
         fitView
         fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
         minZoom={0.2}

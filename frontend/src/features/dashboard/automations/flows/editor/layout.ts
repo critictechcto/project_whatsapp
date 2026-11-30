@@ -1,8 +1,10 @@
-/** Top-to-bottom auto layout ("Tidy") with dagre. Positions are React Flow's top-left corners. */
+/** Left-to-right auto layout ("Tidy") with dagre. Positions are React Flow's top-left corners. */
 import dagre from '@dagrejs/dagre'
 import { handles, type NodeShape } from './nodeTypes'
 
 export const NODE_WIDTH = 264
+/** The canvas snap grid; arrow keys move steps by one grid step. */
+export const GRID = 16
 const BASE_HEIGHT = 96
 const HANDLE_ROW_HEIGHT = 30
 
@@ -19,10 +21,10 @@ export type Position = { x: number; y: number }
 export function layoutPositions(
   nodes: readonly LayoutNode[],
   edges: readonly LayoutEdge[],
-  { nodeSep = 56, rankSep = 72 }: { nodeSep?: number; rankSep?: number } = {},
+  { nodeSep = 40, rankSep = 96 }: { nodeSep?: number; rankSep?: number } = {},
 ): Record<string, Position> {
   const graph = new dagre.graphlib.Graph({ multigraph: true })
-  graph.setGraph({ rankdir: 'TB', nodesep: nodeSep, ranksep: rankSep, marginx: 0, marginy: 0 })
+  graph.setGraph({ rankdir: 'LR', nodesep: nodeSep, ranksep: rankSep, marginx: 0, marginy: 0 })
   graph.setDefaultEdgeLabel(() => ({}))
   const sizes = new Map<string, { width: number; height: number }>()
   for (const node of nodes) {

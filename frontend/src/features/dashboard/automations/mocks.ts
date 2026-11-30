@@ -178,8 +178,8 @@ function validateGraph(graph: FlowGraph): FlowIssue[] {
     if (['send_buttons', 'send_list', 'ask_question', 'opt_in_request'].includes(node.type) && blank(config.text)) {
       issue('error', 'invalid_config', 'Enter the message text.', node.id, 'text')
     }
-    if (node.type === 'send_message' && blank(config.text) && blank(config.media_url)) {
-      issue('error', 'invalid_config', 'Enter the message text or add media.', node.id, 'text')
+    if (node.type === 'send_message' && blank(config.text) && blank(config.media_id)) {
+      issue('error', 'invalid_config', 'Enter the message text or attach a file.', node.id, 'text')
     }
     if (node.type === 'send_buttons') {
       const buttons = asList(config.buttons)

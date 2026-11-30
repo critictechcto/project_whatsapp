@@ -1,5 +1,5 @@
 import { applyEdgeChanges, applyNodeChanges, useReactFlow, type Connection, type EdgeChange, type NodeChange } from '@xyflow/react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { buttonClasses } from '../../../../../components/app'
 import { useWorkspace } from '../../../../../lib/workspace'
@@ -9,20 +9,45 @@ import { Canvas } from './Canvas'
 import { clientChecks, issuesByNode } from './checks'
 import { connectEdges, connectedHandles, flowToGraph, graphToFlow, START_TYPE, type EditorEdge, type EditorNode } from './convert'
 import { EditorContext, type EditorContextValue } from './editorContext'
-import { addNode, duplicateNode, removeNodes, selectOnly, tidy, updateNodeConfig, withStart } from './graphOps'
+import {
+  addNode,
+  clearSelection,
+  copySelection,
+  duplicateNode,
+  moveSelected,
+  pasteNodes,
+  removeNodes,
+  selectAll,
+  selectOnly,
+  tidy,
+  updateNodeConfig,
+  withStart,
+  type Clipboard,
+} from './graphOps'
 import { Inspector } from './Inspector'
 import { IssuesPanel } from './IssuesPanel'
-import { estimateNodeHeight, NODE_WIDTH } from './layout'
+import { estimateNodeHeight, GRID, NODE_WIDTH } from './layout'
 import { nodeTypeInfo, type NodeConfig } from './nodeTypes'
 import { Palette } from './Palette'
 import { PhoneNotice } from './PhoneNotice'
+import type { ShortcutAction } from './shortcuts'
+import { ShortcutsDialog } from './ShortcutsDialog'
 import { TestDialog } from './TestDialog'
 import { TopBar } from './TopBar'
 import { useAutosave } from './useAutosave'
+import { useEditorShortcuts } from './useEditorShortcuts'
 import { useFlowActions, useSetFlow } from './useFlowActions'
+import { useHistoryState } from './useHistoryState'
 import { VersionsDialog } from './VersionsDialog'
 
 type EditorGraph = { nodes: EditorNode[]; edges: EditorEdge[] }
+
+/** Screen pixels the canvas moves per arrow key press (Shift moves 4×). */
+const PAN_STEP = 80
+const ZOOM_DURATION = 200
+
+/** Copied steps, kept across flows so they can be pasted into another flow. */
+let clipboard: Clipboard | null = null
 
 function editorGraph(flow: Flow): EditorGraph {
   return withStart(graphToFlow(flow.draft_graph))
@@ -35,10 +60,14 @@ function graphJson({ nodes, edges }: EditorGraph): string {
 export function FlowEditor({ flow }: { flow: Flow }) {
   const { workspaceId, can } = useWorkspace()
   const readOnly = !can('admin')
-  const { setCenter, getZoom, fitView } = useReactFlow()
+  const { setCenter, getZoom, fitView, zoomIn, zoomOut, zoomTo, getViewport, setViewport, screenToFlowPosition } = useReactFlow()
   const setFlow = useSetFlow()
-  const [graph, setGraph] = useState<EditorGraph>(() => editorGraph(flow))
-  const [dialog, setDialog] = useState<'versions' | 'test' | null>(null)
+  const history = useHistoryState<EditorGraph>(() => editorGraph(flow))
+  const graph = history.state
+  const [dialog, setDialog] = useState<'versions' | 'test' | 'shortcuts' | null>(null)
+  const regionRef = useRef<HTMLDivElement>(null)
+  const pointer = useRef<{ x: number; y: number } | null>(null)
+  const pasteCount = useRef(0)
   const backTo = `/app/w/${workspaceId}/automations/flows`
 
   const stored = useMemo(() => flowToGraph(graph.nodes, graph.edges), [graph])
@@ -53,7 +82,8 @@ export function FlowEditor({ flow }: { flow: Flow }) {
     setFlow(next)
   })
 
-  const fitSoon = () => window.requestAnimationFrame(() => void fitView({ padding: 0.2, maxZoom: 1, duration: 300 }))
+  const fitAll = () => void fitView({ padding: 0.2, maxZoom: 1, duration: 300 })
+  const fitSoon = () => window.requestAnimationFrame(fitAll)
 
   const actions = useFlowActions({
     flow,
@@ -61,7 +91,7 @@ export function FlowEditor({ flow }: { flow: Flow }) {
     onRestored: (next) => {
       const restored = editorGraph(next)
       autosave.reset(graphJson(restored))
-      setGraph(restored)
+      history.reset(restored)
       fitSoon()
     },
   })
@@ -82,44 +112,158 @@ export function FlowEditor({ flow }: { flow: Flow }) {
   }
 
   const onNodesChange = (changes: NodeChange<EditorNode>[]) => {
-    setGraph((current) => {
-      const startIds = new Set(current.nodes.filter((node) => node.data.nodeType === START_TYPE).map((node) => node.id))
-      const allowed = changes.filter((change) => !(change.type === 'remove' && startIds.has(change.id)))
-      const removed = new Set(allowed.flatMap((change) => (change.type === 'remove' ? [change.id] : [])))
+    const startIds = new Set(graph.nodes.filter((node) => node.data.nodeType === START_TYPE).map((node) => node.id))
+    const allowed = changes.filter((change) => !(change.type === 'remove' && startIds.has(change.id)))
+    if (!allowed.length) return
+    const removed = new Set(allowed.flatMap((change) => (change.type === 'remove' ? [change.id] : [])))
+    const update = (current: EditorGraph): EditorGraph => {
       const nodes = applyNodeChanges(allowed, current.nodes)
       const edges = removed.size ? current.edges.filter((edge) => !removed.has(edge.source) && !removed.has(edge.target)) : current.edges
       return { nodes, edges }
-    })
+    }
+    if (allowed.some((change) => change.type === 'remove' || change.type === 'add' || change.type === 'replace')) history.commit(update)
+    else if (allowed.some((change) => change.type === 'position' && change.position)) history.commit(update, 'move')
+    else history.set(update)
   }
 
-  const onEdgesChange = (changes: EdgeChange<EditorEdge>[]) => setGraph((current) => ({ ...current, edges: applyEdgeChanges(changes, current.edges) }))
-  const onConnect = (connection: Connection) => setGraph((current) => ({ ...current, edges: connectEdges(current.edges, current.nodes, connection) }))
+  const onEdgesChange = (changes: EdgeChange<EditorEdge>[]) => {
+    const update = (current: EditorGraph) => ({ ...current, edges: applyEdgeChanges(changes, current.edges) })
+    if (changes.some((change) => change.type === 'remove' || change.type === 'add' || change.type === 'replace')) history.commit(update)
+    else history.set(update)
+  }
+
+  const onConnect = (connection: Connection) => history.commit((current) => ({ ...current, edges: connectEdges(current.edges, current.nodes, connection) }))
 
   const add = (type: FlowNodeType, options: { position?: { x: number; y: number }; after?: string | null }) => {
     if (readOnly) return
-    const next = addNode(graph, type, options)
-    setGraph({ nodes: next.nodes, edges: next.edges })
-    const node = next.nodes.find((item) => item.id === next.id)
+    let created: EditorNode | undefined
+    history.commit((current) => {
+      const next = addNode(current, type, options)
+      created = next.nodes.find((item) => item.id === next.id)
+      return { nodes: next.nodes, edges: next.edges }
+    })
+    const node = created
     if (node && !options.position) window.requestAnimationFrame(() => centreOn(node))
   }
 
   const onConfigChange = (id: string, config: NodeConfig) =>
-    setGraph((current) => {
+    history.commit((current) => {
       const next = updateNodeConfig(current, id, config)
       return next.nodes === current.nodes && next.edges === current.edges ? current : next
-    })
+    }, `config:${id}`)
 
   const select = (id: string) => {
     const node = graph.nodes.find((item) => item.id === id)
-    setGraph((current) => ({ nodes: selectOnly(current.nodes, id), edges: current.edges }))
+    history.set((current) => ({ nodes: selectOnly(current.nodes, id), edges: current.edges }))
     if (node) centreOn(node)
   }
 
-  const duplicate = (id: string) => {
-    const next = duplicateNode(graph, id)
-    if (!next.id) return
-    setGraph({ nodes: next.nodes, edges: next.edges })
+  const duplicate = (id: string) =>
+    history.commit((current) => {
+      const next = duplicateNode(current, id)
+      return next.id ? { nodes: next.nodes, edges: next.edges } : current
+    })
+
+  const doTidy = () => {
+    history.commit((current) => tidy(current))
+    fitSoon()
   }
+
+  const paste = (clip: Clipboard, placement: { at?: { x: number; y: number }; offset?: number }) =>
+    history.commit((current) => {
+      const next = pasteNodes(current, clip, placement)
+      return next.ids.length ? { nodes: next.nodes, edges: next.edges } : current
+    })
+
+  const runShortcut = (action: ShortcutAction): boolean => {
+    switch (action) {
+      case 'undo':
+        if (!readOnly) history.undo()
+        return true
+      case 'redo':
+        if (!readOnly) history.redo()
+        return true
+      case 'copy': {
+        const clip = copySelection(graph)
+        if (!clip) return false
+        clipboard = clip
+        pasteCount.current = 0
+        return true
+      }
+      case 'cut': {
+        const clip = readOnly ? null : copySelection(graph)
+        if (!clip) return false
+        clipboard = clip
+        pasteCount.current = 0
+        history.commit((current) => removeNodes(current, clip.nodes.map((node) => node.id)))
+        return true
+      }
+      case 'paste': {
+        if (readOnly || !clipboard) return false
+        if (pointer.current) {
+          paste(clipboard, { at: screenToFlowPosition(pointer.current) })
+        } else {
+          pasteCount.current += 1
+          paste(clipboard, { offset: 40 * pasteCount.current })
+        }
+        return true
+      }
+      case 'duplicate': {
+        const clip = readOnly ? null : copySelection(graph)
+        if (clip) paste(clip, { offset: 40 })
+        return true
+      }
+      case 'selectAll':
+        history.set(selectAll)
+        return true
+      case 'deselect':
+        if (!graph.nodes.some((node) => node.selected) && !graph.edges.some((edge) => edge.selected)) return false
+        history.set(clearSelection)
+        return true
+      case 'save':
+        if (!readOnly) void autosave.flush()
+        return true
+      case 'validate':
+        if (readOnly) return false
+        void actions.validate()
+        return true
+      case 'tidy':
+        if (readOnly) return false
+        doTidy()
+        return true
+      case 'zoomIn':
+        void zoomIn({ duration: ZOOM_DURATION })
+        return true
+      case 'zoomOut':
+        void zoomOut({ duration: ZOOM_DURATION })
+        return true
+      case 'zoomReset':
+        void zoomTo(1, { duration: ZOOM_DURATION })
+        return true
+      case 'fitView':
+        fitAll()
+        return true
+      case 'zoomSelection':
+        if (selected.length) void fitView({ nodes: selected.map((node) => ({ id: node.id })), padding: 0.4, maxZoom: 1.25, duration: 300 })
+        else fitAll()
+        return true
+      case 'help':
+        setDialog('shortcuts')
+        return true
+    }
+  }
+
+  const runArrow = ({ dx, dy }: { dx: number; dy: number }): boolean => {
+    if (!readOnly && selected.length) {
+      history.commit((current) => moveSelected(current, dx * GRID, dy * GRID), 'move')
+      return true
+    }
+    const viewport = getViewport()
+    void setViewport({ x: viewport.x - dx * PAN_STEP, y: viewport.y - dy * PAN_STEP, zoom: viewport.zoom }, { duration: 120 })
+    return true
+  }
+
+  useEditorShortcuts({ regionRef, enabled: dialog === null, onAction: runShortcut, onArrow: runArrow })
 
   const nodeLabel = (id: string) => {
     const node = graph.nodes.find((item) => item.id === id)
@@ -154,7 +298,7 @@ export function FlowEditor({ flow }: { flow: Flow }) {
           issues={actions.issues}
         />
       </div>
-      <div role="region" aria-label="Flow editor" className="hidden h-full min-h-0 flex-col md:flex">
+      <div ref={regionRef} role="region" aria-label="Flow editor" className="hidden h-full min-h-0 flex-col md:flex">
         <TopBar
           flow={flow}
           backTo={backTo}
@@ -163,15 +307,13 @@ export function FlowEditor({ flow }: { flow: Flow }) {
           busy={actions.busy}
           onRename={actions.rename}
           onRetrySave={() => void autosave.flush()}
-          onTidy={() => {
-            setGraph((current) => tidy(current))
-            fitSoon()
-          }}
+          onTidy={doTidy}
           onValidate={() => void actions.validate()}
           onPublish={() => void actions.publish()}
           onToggleActive={() => void actions.toggleActive()}
           onVersions={() => setDialog('versions')}
           onTest={() => setDialog('test')}
+          onShortcuts={() => setDialog('shortcuts')}
         />
         {gateNotice && <div className="border-b border-line bg-card px-3 py-2">{gateNotice}</div>}
         <EditorContext.Provider value={context}>
@@ -191,6 +333,9 @@ export function FlowEditor({ flow }: { flow: Flow }) {
                   onEdgesChange={onEdgesChange}
                   onConnect={onConnect}
                   onDropType={(type, position) => add(type, { position })}
+                  onPointer={(point) => {
+                    pointer.current = point
+                  }}
                 />
               </div>
               {actions.issuesOpen && actions.issues && (
@@ -207,8 +352,8 @@ export function FlowEditor({ flow }: { flow: Flow }) {
                 issues={selectedNode ? (context.issues[selectedNode.id] ?? []) : []}
                 onChange={onConfigChange}
                 onDuplicate={duplicate}
-                onDelete={(id) => setGraph((current) => removeNodes(current, [id]))}
-                onClose={() => setGraph((current) => ({ nodes: selectOnly(current.nodes, null), edges: current.edges }))}
+                onDelete={(id) => history.commit((current) => removeNodes(current, [id]))}
+                onClose={() => history.set((current) => ({ nodes: selectOnly(current.nodes, null), edges: current.edges }))}
               />
             </div>
           </div>
@@ -216,6 +361,7 @@ export function FlowEditor({ flow }: { flow: Flow }) {
       </div>
       <VersionsDialog open={dialog === 'versions'} onOpenChange={(open) => setDialog(open ? 'versions' : null)} flow={flow} readOnly={readOnly} onRestore={actions.restore} />
       {!readOnly && <TestDialog open={dialog === 'test'} onOpenChange={(open) => setDialog(open ? 'test' : null)} flow={flow} />}
+      <ShortcutsDialog open={dialog === 'shortcuts'} onOpenChange={(open) => setDialog(open ? 'shortcuts' : null)} readOnly={readOnly} />
     </div>
   )
 }

@@ -20,6 +20,7 @@ from apps.automations.models import Flow
 from apps.billing.tests.test_entitlements import set_status
 from apps.catalog.factories import CollectionFactory
 from apps.contacts.factories import TagFactory
+from apps.inbox.factories import MediaAssetFactory
 from apps.message_templates.factories import MessageTemplateFactory
 from apps.message_templates.models import MessageTemplate
 from apps.tenants.factories import MembershipFactory
@@ -373,23 +374,9 @@ def test_a_wait_breaks_a_loop(check):
         ("send_message", {"text": ""}, {"text"}),
         ("send_message", {"text": "x" * 4097}, {"text"}),
         ("send_message", {"text": 5}, {"text"}),
-        (
-            "send_message",
-            {"media_url": "http://x.test/a.jpg", "media_type": "image"},
-            {"media_url"},
-        ),
-        ("send_message", {"media_url": "https://x.test/a.jpg"}, {"media_type"}),
-        ("send_message", {"text": "Hi", "media_type": "image"}, {"media_url"}),
-        (
-            "send_message",
-            {"media_url": "https://x.test/a.jpg", "media_type": "image", "filename": "a.jpg"},
-            {"filename"},
-        ),
-        (
-            "send_message",
-            {"media_url": "https://x.test/a.pdf", "media_type": "document", "filename": "a" * 241},
-            {"filename"},
-        ),
+        ("send_message", {"text": "Hi", "media_type": "audio"}, {"media_type"}),
+        ("send_message", {"text": "Hi", "media_name": "x" * 256}, {"media_name"}),
+        ("send_message", {"text": "", "media_id": "not-a-file"}, {"media_id"}),
         ("send_buttons", {"text": "", "buttons": [{"id": "a", "title": "A"}]}, {"text"}),
         ("send_buttons", {"text": "Pick", "buttons": []}, {"buttons"}),
         (
@@ -761,3 +748,22 @@ def test_normalise_start():
     assert normalise_start(graph) == ("keyword", ["hello there", "hi"], "contains")
     assert normalise_start(spec.default_graph()) == ("manual", [], "exact")
     assert normalise_start({"nodes": [], "edges": []}) == (None, [], "exact")
+
+
+def test_send_message_with_an_uploaded_file(check, workspace, other_workspace):
+    image = MediaAssetFactory(workspace=workspace, mime_type="image/jpeg", file_name="menu.jpg")
+    audio = MediaAssetFactory(workspace=workspace, mime_type="audio/ogg", file_name="hi.ogg")
+    elsewhere = MediaAssetFactory(workspace=other_workspace, mime_type="image/png")
+
+    def fields(config):
+        return config_fields(check(chain("send_message", config)))
+
+    # A file needs no text; the text becomes its caption.
+    assert (
+        fields({"media_id": str(image.pk), "media_type": "image", "media_name": "menu.jpg"})
+        == set()
+    )
+    assert fields({"text": "x" * 1025, "media_id": str(image.pk)}) == {"text"}
+    assert fields({"text": "x" * 1025}) == set()
+    assert fields({"media_id": str(audio.pk)}) == {"media_id"}
+    assert fields({"media_id": str(elsewhere.pk)}) == {"media_id"}

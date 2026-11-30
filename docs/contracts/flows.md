@@ -7,8 +7,8 @@ They live next to the existing single-step rules (`docs/contracts/wave-2.md`), w
 A rule can start a flow with the new rule action `start_flow`.
 
 Everything is in `backend/apps/automations` (no new app). Plan feature: `chatbot_flows`
-(`apps.billing.entitlements.CHATBOT_FLOWS`). It is on Complete and the legacy Growth/Pro plans
-for now; the final plans are decided before launch (`docs/next-steps.md`).
+(`apps.billing.entitlements.CHATBOT_FLOWS`). It is on Seller and Complete (decided 2026-11-30;
+billing migrations 0010 and 0011) and the legacy Growth/Pro plans, not on Marketer.
 
 ## 1. Graph
 
@@ -50,7 +50,7 @@ unconnected optional handle ends the session there).
 | type | config | output handles |
 |---|---|---|
 | `start` | `trigger`: `keyword` \| `first_inbound` \| `new_contact` \| `manual`; `keywords` (1-50, keyword only, stored normalised like rules); `keyword_match`: `exact` \| `contains` | **`next`** |
-| `send_message` | `text` (≤ 4096, placeholders; required unless `media_url`); `media_url` (https URL or null); `media_type`: `image` \| `document` \| null; `filename` (document only, ≤ 240) | **`next`** |
+| `send_message` | `text` (≤ 4096, placeholders; required unless `media_id`; with a file it is the caption, ≤ 1024); `media_id` (a file uploaded with `POST /api/v1/inbox/media/`, kept in the workspace's media storage, or null; publish checks it exists and is an image, video or document); `media_type`: `image` \| `video` \| `document` \| null and `media_name` (≤ 255) only describe the file for the editor. The file goes out as a real WhatsApp image, video or document (uploaded to Meta when sent). | **`next`** |
 | `send_buttons` | `text` (1-1024, placeholders); `header`, `footer` (≤ 60, optional); `buttons`: 1-3 of `{id, title (1-20)}`; `no_reply_minutes` (1-10080 or null) | `button:<id>` per button (**each required**), `other`, `no_reply` (only with `no_reply_minutes`) |
 | `send_list` | `text` (1-1024, placeholders); `header`, `footer` (≤ 60); `button_label` (1-20); `rows`: 1-10 of `{id, title (1-24), description (≤ 72)}`; `no_reply_minutes` | `row:<id>` per row (**each required**), `other`, `no_reply` |
 | `ask_question` | `text` (1-1024, placeholders); `save_to`: `{kind: variable \| contact_name \| contact_email \| attribute, key}` (`key` required for `variable` (variable name) and `attribute` (≤ 64)); `answer_type`: `text` \| `number` \| `email` \| `phone` \| `date`; `retries` (0-5, default 2); `retry_text` (≤ 1024, placeholders; blank uses a default per answer type); `timeout_minutes` (1-10080 or null) | **`answered`**, `invalid` (retries used up), `timeout` (only with `timeout_minutes`) |

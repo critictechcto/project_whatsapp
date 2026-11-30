@@ -61,7 +61,7 @@ function leadCaptureGraph(): MockFlowGraph {
   return {
     nodes: [
       node('start', 'start', 0, 0, { trigger: 'keyword', keywords: ['lead'], keyword_match: 'exact' }),
-      node('ask_name', 'ask_question', 0, 150, {
+      node('ask_name', 'ask_question', 360, 0, {
         text: 'Namaste! 🙏 Thanks for writing to Sharma Sweets. What is your name?',
         save_to: { kind: 'contact_name' },
         answer_type: 'text',
@@ -69,7 +69,7 @@ function leadCaptureGraph(): MockFlowGraph {
         retry_text: '',
         timeout_minutes: null,
       }),
-      node('ask_city', 'ask_question', 0, 330, {
+      node('ask_city', 'ask_question', 720, 0, {
         text: 'Nice to meet you, {{contact.name}}! Which city are you in?',
         save_to: { kind: 'attribute', key: 'city' },
         answer_type: 'text',
@@ -77,7 +77,7 @@ function leadCaptureGraph(): MockFlowGraph {
         retry_text: '',
         timeout_minutes: null,
       }),
-      node('interest', 'send_buttons', 0, 510, {
+      node('interest', 'send_buttons', 1080, -32, {
         text: 'What would you like to know about?',
         header: '',
         footer: 'Tap a button',
@@ -88,23 +88,26 @@ function leadCaptureGraph(): MockFlowGraph {
         ],
         no_reply_minutes: null,
       }),
-      node('products_info', 'send_message', -340, 720, {
+      node('products_info', 'send_message', 1440, -176, {
         text: 'We make kaju katli, motichoor laddoo, ghewar and gift boxes fresh every morning in Jaipur.',
-        media_url: null,
+        media_id: null,
         media_type: null,
+        media_name: '',
       }),
-      node('pricing_info', 'send_message', 0, 720, {
+      node('pricing_info', 'send_message', 1440, 32, {
         text: 'Kaju katli is ₹1,200/kg and motichoor laddoo ₹640/kg. Gift boxes start at ₹450.',
-        media_url: null,
+        media_id: null,
         media_type: null,
+        media_name: '',
       }),
-      node('assign_team', 'assign', 0, 920, { user_id: ids.priya }),
-      node('thanks', 'send_message', 0, 1090, {
+      node('assign_team', 'assign', 1800, 0, { user_id: ids.priya }),
+      node('thanks', 'send_message', 2160, 0, {
         text: 'Thanks {{contact.name}}! Priya from our team will reply here shortly.',
-        media_url: null,
+        media_id: null,
         media_type: null,
+        media_name: '',
       }),
-      node('end', 'end', 0, 1260, {}),
+      node('end', 'end', 2520, 0, {}),
     ],
     edges: [
       { id: 'e_start', source: 'start', source_handle: 'next', target: 'ask_name' },
@@ -139,7 +142,7 @@ function giftBoxGraph(): MockFlowGraph {
       {
         id: 'box_size',
         type: 'send_list',
-        position: { x: 0, y: 160 },
+        position: { x: 360, y: 0 },
         config: {
           text: 'Our Diwali gift boxes come in three sizes. Which one suits you?',
           header: 'Diwali gift boxes',
@@ -153,7 +156,7 @@ function giftBoxGraph(): MockFlowGraph {
           no_reply_minutes: null,
         },
       },
-      { id: 'end', type: 'end', position: { x: 0, y: 360 }, config: {} },
+      { id: 'end', type: 'end', position: { x: 720, y: 0 }, config: {} },
     ],
     edges: [
       { id: 'e_start', source: 'start', source_handle: 'next', target: 'box_size' },

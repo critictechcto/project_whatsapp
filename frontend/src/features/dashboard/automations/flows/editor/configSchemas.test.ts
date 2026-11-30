@@ -40,8 +40,9 @@ describe('config schemas', () => {
     expect(waitMinutes({ amount: 2, unit: 'days' })).toBe(2880)
     expect(configIssues('wait', { amount: 31, unit: 'days' })).not.toEqual([])
 
-    expect(messages('send_message', { text: '', media_url: 'http://insecure.test/a.png', media_type: 'image' }).join(' ')).toMatch(/https/)
-    expect(configIssues('send_message', { text: '', media_url: 'https://x.test/a.png', media_type: 'image' })).toEqual([])
+    expect(messages('send_message', { text: '', media_id: null, media_type: null }).join(' ')).toMatch(/attach a file/)
+    expect(configIssues('send_message', { text: '', media_id: 'f1', media_type: 'image', media_name: 'menu.jpg' })).toEqual([])
+    expect(messages('send_message', { text: 'x'.repeat(1025), media_id: 'f1', media_type: 'image' }).join(' ')).toMatch(/caption/)
   })
 })
 
@@ -57,10 +58,17 @@ describe('form values', () => {
       keywords: [],
       keyword_match: 'exact',
     })
-    expect(normalizeConfig('send_message', { text: 'Hi', media_url: ' ', media_type: 'image', filename: 'a.pdf' })).toEqual({
+    expect(normalizeConfig('send_message', { text: 'Hi', media_id: '', media_type: 'image', media_name: 'a.pdf' })).toEqual({
       text: 'Hi',
-      media_url: null,
+      media_id: null,
       media_type: null,
+      media_name: '',
+    })
+    expect(normalizeConfig('send_message', { text: '', media_id: 'f1', media_type: 'document', media_name: 'menu.pdf' })).toEqual({
+      text: '',
+      media_id: 'f1',
+      media_type: 'document',
+      media_name: 'menu.pdf',
     })
     expect(normalizeConfig('send_buttons', { text: 'x', buttons: [], no_reply_minutes: Number.NaN }).no_reply_minutes).toBeNull()
   })
