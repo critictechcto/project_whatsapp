@@ -33,39 +33,39 @@ def unpriced():
     RazorpayPlan.objects.all().delete()
 
 
-def growth() -> Plan:
-    return Plan.objects.get(slug="growth")
+def complete() -> Plan:
+    return Plan.objects.get(slug="complete")
 
 
 # --- Fetching and saving copies -------------------------------------------------------------
 
 
 def test_a_miss_fetches_the_razorpay_plan_once_and_saves_a_copy(unpriced, fake_razorpay):
-    plan = growth()
+    plan = complete()
 
     first = prices.razorpay_plan(plan, "monthly")
     again = prices.razorpay_plan(plan, "monthly")
 
-    assert first.pk == again.pk == "plan_test_growth_monthly"
-    assert fake_razorpay.calls_to("fetch_plan") == [{"plan_id": "plan_test_growth_monthly"}]
-    saved = RazorpayPlan.objects.get(pk="plan_test_growth_monthly")
+    assert first.pk == again.pk == "plan_test_complete_monthly"
+    assert fake_razorpay.calls_to("fetch_plan") == [{"plan_id": "plan_test_complete_monthly"}]
+    saved = RazorpayPlan.objects.get(pk="plan_test_complete_monthly")
     assert (saved.plan_id, saved.interval, saved.period, saved.period_interval) == (
-        "growth",
+        "complete",
         "monthly",
         "monthly",
         1,
     )
-    assert (saved.amount_paise, saved.currency) == (294_882, "INR")
-    assert saved.item_name == "Growth monthly"
+    assert (saved.amount_paise, saved.currency) == (235_882, "INR")
+    assert saved.item_name == "Complete monthly"
 
 
 def test_the_plan_field_wins_over_the_settings_fallback(unpriced, fake_razorpay):
-    fake_razorpay.add_plan("plan_Growth2027", amount=354_000, name="Growth 2027")
-    Plan.objects.filter(slug="growth").update(razorpay_plan_id_monthly="plan_Growth2027")
+    fake_razorpay.add_plan("plan_Complete2027", amount=354_000, name="Complete 2027")
+    Plan.objects.filter(slug="complete").update(razorpay_plan_id_monthly="plan_Complete2027")
 
-    assert growth().razorpay_plan_id("monthly") == "plan_Growth2027"
-    assert growth().razorpay_plan_id("annual") == "plan_test_growth_annual"
-    assert growth().price_paise("monthly") == 300_000
+    assert complete().razorpay_plan_id("monthly") == "plan_Complete2027"
+    assert complete().razorpay_plan_id("annual") == "plan_test_complete_annual"
+    assert complete().price_paise("monthly") == 300_000
 
 
 @pytest.mark.parametrize(
@@ -85,58 +85,58 @@ def test_the_period_must_match_the_interval(
 ):
     fake_razorpay.add_plan("plan_Check01", amount=100_000, period=period, interval=period_interval)
     field = f"razorpay_plan_id_{interval}"
-    Plan.objects.filter(slug="growth").update(**{field: "plan_Check01"})
+    Plan.objects.filter(slug="complete").update(**{field: "plan_Check01"})
 
     if fits:
-        assert prices.razorpay_plan(growth(), interval).amount_paise == 100_000
+        assert prices.razorpay_plan(complete(), interval).amount_paise == 100_000
     else:
         with pytest.raises(prices.PlanPriceNotConfigured):
-            prices.razorpay_plan(growth(), interval)
-        assert growth().price_paise(interval) is None
+            prices.razorpay_plan(complete(), interval)
+        assert complete().price_paise(interval) is None
 
 
 def test_a_misfit_is_saved_so_it_is_not_fetched_again(unpriced, fake_razorpay):
     fake_razorpay.add_plan("plan_Weekly01", amount=100_000, period="weekly")
-    Plan.objects.filter(slug="growth").update(razorpay_plan_id_monthly="plan_Weekly01")
+    Plan.objects.filter(slug="complete").update(razorpay_plan_id_monthly="plan_Weekly01")
 
-    assert growth().price_paise("monthly") is None
-    assert growth().price_paise("monthly") is None
+    assert complete().price_paise("monthly") is None
+    assert complete().price_paise("monthly") is None
     assert len(fake_razorpay.calls_to("fetch_plan")) == 1
 
 
 def test_the_currency_must_be_inr(unpriced, fake_razorpay):
     fake_razorpay.add_plan("plan_Usd01", amount=3_000, currency="USD")
-    Plan.objects.filter(slug="growth").update(razorpay_plan_id_monthly="plan_Usd01")
+    Plan.objects.filter(slug="complete").update(razorpay_plan_id_monthly="plan_Usd01")
 
     with pytest.raises(prices.PlanPriceNotConfigured, match="USD"):
-        prices.razorpay_plan(growth(), "monthly")
+        prices.razorpay_plan(complete(), "monthly")
 
 
 def test_no_id_is_not_configured(unpriced, settings, fake_razorpay):
     settings.RAZORPAY_PLAN_IDS = {}
 
     with pytest.raises(prices.PlanPriceNotConfigured):
-        prices.razorpay_plan(growth(), "monthly")
-    assert growth().price_paise("monthly") is None
+        prices.razorpay_plan(complete(), "monthly")
+    assert complete().price_paise("monthly") is None
     assert fake_razorpay.calls == []
 
 
 def test_a_plan_razorpay_doesnt_know_is_not_found_and_remembered(unpriced, fake_razorpay):
-    Plan.objects.filter(slug="growth").update(razorpay_plan_id_monthly="plan_Missing01")
+    Plan.objects.filter(slug="complete").update(razorpay_plan_id_monthly="plan_Missing01")
 
     with pytest.raises(prices.RazorpayPlanNotFound):
-        prices.razorpay_plan(growth(), "monthly")
+        prices.razorpay_plan(complete(), "monthly")
     with pytest.raises(prices.RazorpayPlanNotFound):
-        prices.razorpay_plan(growth(), "monthly")
+        prices.razorpay_plan(complete(), "monthly")
 
     assert len(fake_razorpay.calls_to("fetch_plan")) == 1
     assert not RazorpayPlan.objects.exists()
 
 
 def test_an_invalid_id_is_never_sent_to_razorpay(unpriced, fake_razorpay):
-    Plan.objects.filter(slug="growth").update(razorpay_plan_id_monthly="plan_x/../orders")
+    Plan.objects.filter(slug="complete").update(razorpay_plan_id_monthly="plan_x/../orders")
 
-    assert growth().price_paise("monthly") is None
+    assert complete().price_paise("monthly") is None
     assert fake_razorpay.calls == []
 
 
@@ -144,13 +144,13 @@ def test_unreachable_razorpay_raises_and_is_remembered_for_a_minute(unpriced, fa
     fake_razorpay.fail_with = UNREACHABLE
 
     with pytest.raises(RazorpayError):
-        prices.razorpay_plan(growth(), "monthly")
+        prices.razorpay_plan(complete(), "monthly")
     fake_razorpay.fail_with = None
     with pytest.raises(RazorpayError):
-        prices.razorpay_plan(growth(), "monthly")
+        prices.razorpay_plan(complete(), "monthly")
 
     assert len(fake_razorpay.calls_to("fetch_plan")) == 1
-    assert growth().price_paise("monthly") is None
+    assert complete().price_paise("monthly") is None
 
 
 @pytest.mark.parametrize("status_code", [429, 500, 502, 401])
@@ -158,7 +158,7 @@ def test_server_errors_count_as_unreachable(unpriced, fake_razorpay, status_code
     fake_razorpay.fail_with = RazorpayError("nope", status_code=status_code)
 
     with pytest.raises(RazorpayError) as raised:
-        prices.razorpay_plan(growth(), "monthly")
+        prices.razorpay_plan(complete(), "monthly")
 
     assert not isinstance(raised.value, prices.PlanPriceNotConfigured)
 
@@ -172,19 +172,19 @@ def test_a_failure_is_remembered_for_60_seconds_only(unpriced, fake_razorpay, mo
         lambda key, value, timeout: timeouts.append(timeout) or real_set(key, value, timeout),
     )
     fake_razorpay.fail_with = UNREACHABLE
-    assert growth().price_paise("monthly") is None
+    assert complete().price_paise("monthly") is None
     fake_razorpay.fail_with = None
 
     prices.cache.clear()  # as if the 60 seconds had passed
 
     assert timeouts == [60]
-    assert growth().price_paise("monthly") == 249_900
+    assert complete().price_paise("monthly") == 199_900
 
 
 def test_a_saved_copy_needs_no_razorpay(fake_razorpay):
     fake_razorpay.fail_with = UNREACHABLE
 
-    assert growth().price_paise("annual") == 2_499_000
+    assert complete().price_paise("annual") == 1_999_000
     assert fake_razorpay.calls == []
 
 
@@ -204,7 +204,7 @@ def test_prefetch_prices_a_list_of_plans_in_one_query():
 # --- GST back calculation -------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("base", [99_900, 249_900, 2_499_000, 5_999_000, 1, 7, 12_345])
+@pytest.mark.parametrize("base", [99_900, 199_900, 1_999_000, 5_999_000, 1, 7, 12_345])
 @pytest.mark.parametrize(("buyer", "seller"), [("29", "29"), ("27", "29")])
 def test_subtotal_for_total_inverts_compute_gst(base, buyer, seller):
     total = invoices.compute_gst(
@@ -226,7 +226,7 @@ def test_subtotal_for_total_inverts_compute_gst(base, buyer, seller):
 def test_without_gst_the_amount_is_the_price(settings):
     settings.BILLING_GST_ENABLED = False
 
-    assert prices.base_price_paise(294_882) == 294_882
+    assert prices.base_price_paise(235_882) == 235_882
     assert (
         invoices.subtotal_for_total(
             1_001, buyer_state_code="", seller_state_code="29", rate_percent=0
@@ -240,7 +240,7 @@ def test_with_gst_the_price_is_worked_back_from_the_amount(settings):
     settings.BILLING_GST_RATE_PERCENT = 18
 
     assert prices.base_price_paise(117_882) == 99_900
-    assert prices.base_price_paise(294_882) == 249_900
+    assert prices.base_price_paise(235_882) == 199_900
 
 
 def test_breakdown_for_total_always_adds_up():
@@ -257,7 +257,7 @@ def test_breakdown_for_total_always_adds_up():
 
 
 def admin_form(**changes) -> PlanAdminForm:
-    plan = growth()
+    plan = complete()
     data = {
         "slug": plan.slug,
         "name": plan.name,
@@ -288,28 +288,28 @@ def test_admin_form_has_no_price_fields():
 def test_admin_form_accepts_matching_razorpay_plans_and_saves_their_copies(
     unpriced, fake_razorpay, rf, admin_user
 ):
-    fake_razorpay.add_plan("plan_GrowthM", amount=294_882, name="Growth monthly 2027")
-    fake_razorpay.add_plan("plan_GrowthY", amount=2_948_820, period="yearly")
+    fake_razorpay.add_plan("plan_CompleteM", amount=235_882, name="Complete monthly 2027")
+    fake_razorpay.add_plan("plan_CompleteY", amount=2_358_820, period="yearly")
     form = admin_form(
-        razorpay_plan_id_monthly=" plan_GrowthM ", razorpay_plan_id_annual="plan_GrowthY"
+        razorpay_plan_id_monthly=" plan_CompleteM ", razorpay_plan_id_annual="plan_CompleteY"
     )
 
     assert form.is_valid(), form.errors
     plan = form.save(commit=False)
-    request = rf.post("/admin/billing/plan/growth/change/")
+    request = rf.post("/admin/billing/plan/complete/change/")
     request.user = admin_user
     PlanAdmin(Plan, AdminSite()).save_model(request, plan, form, change=True)
 
-    plan = growth()
+    plan = complete()
     assert (plan.razorpay_plan_id_monthly, plan.razorpay_plan_id_annual) == (
-        "plan_GrowthM",
-        "plan_GrowthY",
+        "plan_CompleteM",
+        "plan_CompleteY",
     )
     assert set(RazorpayPlan.objects.filter(plan=plan).values_list("pk", "interval")) == {
-        ("plan_GrowthM", "monthly"),
-        ("plan_GrowthY", "annual"),
+        ("plan_CompleteM", "monthly"),
+        ("plan_CompleteY", "annual"),
     }
-    assert (plan.price_paise("monthly"), plan.price_paise("annual")) == (249_900, 2_499_000)
+    assert (plan.price_paise("monthly"), plan.price_paise("annual")) == (199_900, 1_999_000)
 
 
 def test_admin_form_rejects_a_plan_razorpay_doesnt_know(fake_razorpay):
@@ -343,22 +343,22 @@ def test_admin_form_asks_to_try_again_when_razorpay_is_unreachable(fake_razorpay
 
 def test_admin_form_ignores_the_failure_cache(unpriced, fake_razorpay):
     fake_razorpay.fail_with = UNREACHABLE
-    assert growth().price_paise("monthly") is None
+    assert complete().price_paise("monthly") is None
     fake_razorpay.fail_with = None
 
-    form = admin_form(razorpay_plan_id_monthly="plan_test_growth_monthly")
+    form = admin_form(razorpay_plan_id_monthly="plan_test_complete_monthly")
 
     assert form.is_valid(), form.errors
-    assert growth().price_paise("monthly") == 249_900  # the cached failure was cleared
+    assert complete().price_paise("monthly") == 199_900  # the cached failure was cleared
 
 
 def test_admin_columns_show_amounts_names_and_the_settings_hint(fake_razorpay):
     admin = PlanAdmin(Plan, AdminSite())
 
-    monthly = admin.monthly_razorpay_plan(growth())
+    monthly = admin.monthly_razorpay_plan(complete())
 
-    assert "₹2,948.82 charged (₹2,499 before GST)" in monthly
-    assert "Growth monthly" in monthly
+    assert "₹2,358.82 charged (₹1,999 before GST)" in monthly
+    assert "Complete monthly" in monthly
     assert "RAZORPAY_PLAN_IDS" in monthly
 
 
@@ -366,9 +366,9 @@ def test_admin_columns_show_unset_and_unreachable_plans(unpriced, settings, fake
     admin = PlanAdmin(Plan, AdminSite())
     fake_razorpay.fail_with = UNREACHABLE
 
-    assert admin.annual_razorpay_plan(growth()) == "Razorpay unreachable"
+    assert admin.annual_razorpay_plan(complete()) == "Razorpay unreachable"
     settings.RAZORPAY_PLAN_IDS = {}
-    assert admin.annual_razorpay_plan(growth()) == "Not set: can't be bought"
+    assert admin.annual_razorpay_plan(complete()) == "Not set: can't be bought"
 
 
 def test_razorpay_plan_copies_are_read_only_in_the_admin(rf, admin_user):
@@ -392,10 +392,10 @@ def test_public_plans_need_no_authentication_or_workspace():
     assert response.status_code == 200, response.content
     body = response.json()
     assert body["gst_rate_percent"] == 18
-    assert [plan["id"] for plan in body["plans"]] == ["starter", "growth", "pro"]
-    assert body["plans"][1]["monthly_price_paise"] == 249_900
-    assert body["plans"][1]["annual_price_paise"] == 2_499_000
-    assert body["plans"][1]["limits"] == {"whatsapp_numbers": 2, "members": 5, "contacts": 25000}
+    assert [plan["id"] for plan in body["plans"]] == ["sell", "engage", "complete"]
+    assert body["plans"][2]["monthly_price_paise"] == 199_900
+    assert body["plans"][2]["annual_price_paise"] == 1_999_000
+    assert body["plans"][2]["limits"] == {"whatsapp_numbers": 2, "members": 5, "contacts": None}
     assert response["Access-Control-Allow-Origin"] == "*"
     assert "Access-Control-Allow-Credentials" not in response
     assert response["Cache-Control"] == "no-cache"
@@ -411,7 +411,7 @@ def test_public_plans_answer_not_modified_until_a_price_changes():
     assert again["ETag"] == first["ETag"]
     assert again["Access-Control-Allow-Origin"] == "*"
 
-    Plan.objects.filter(slug="growth").update(is_active=False)
+    Plan.objects.filter(slug="complete").update(is_active=False)
     changed = APIClient().get(PUBLIC_PLANS, HTTP_IF_NONE_MATCH=first["ETag"])
 
     assert changed.status_code == 200
@@ -419,11 +419,43 @@ def test_public_plans_answer_not_modified_until_a_price_changes():
 
 
 def test_public_plans_list_active_plans_only():
-    Plan.objects.filter(slug="starter").update(is_active=False)
+    Plan.objects.filter(slug="sell").update(is_active=False)
 
     body = APIClient().get(PUBLIC_PLANS).json()
 
-    assert [plan["id"] for plan in body["plans"]] == ["growth", "pro"]
+    assert [plan["id"] for plan in body["plans"]] == ["engage", "complete"]
+
+
+def test_public_plans_include_meta_rates_from_settings(settings):
+    settings.WHATSAPP_RATE_CARD_INR = {
+        "MARKETING": "0.8631",
+        "UTILITY": "0.1150",
+        "AUTHENTICATION": "0.1150",
+        "SERVICE": "0.1150",
+    }
+    settings.WHATSAPP_FREE_SERVICE_PER_NUMBER = 1000
+    settings.WHATSAPP_RATES_AS_OF = "2026-10-01"
+
+    body = APIClient().get(PUBLIC_PLANS).json()
+
+    assert body["meta_rates"] == {
+        "marketing": "0.8631",
+        "utility": "0.1150",
+        "authentication": "0.1150",
+        "service": "0.1150",
+        "free_service_per_number": 1000,
+        "as_of": "2026-10-01",
+    }
+
+
+def test_a_meta_rate_change_changes_the_etag(settings):
+    first = APIClient().get(PUBLIC_PLANS)
+    settings.WHATSAPP_RATE_CARD_INR = {**settings.WHATSAPP_RATE_CARD_INR, "MARKETING": "0.9000"}
+
+    changed = APIClient().get(PUBLIC_PLANS, HTTP_IF_NONE_MATCH=first["ETag"])
+
+    assert changed.status_code == 200
+    assert changed.json()["meta_rates"]["marketing"] == "0.9000"
 
 
 def test_public_plans_are_throttled_per_ip():
@@ -449,15 +481,15 @@ def test_public_plans_show_null_prices_when_razorpay_is_unreachable(unpriced, fa
 
 
 def test_plan_list_and_subscription_have_null_prices_for_unbuyable_intervals(auth_client, settings):
-    settings.RAZORPAY_PLAN_IDS = {"growth": {"monthly": "plan_test_growth_monthly"}}
+    settings.RAZORPAY_PLAN_IDS = {"complete": {"monthly": "plan_test_complete_monthly"}}
 
     plans = {plan["id"]: plan for plan in auth_client(Role.VIEWER).get(PLANS).json()}
     subscription = auth_client(Role.VIEWER).get(SUBSCRIPTION)
 
-    assert (plans["growth"]["monthly_price_paise"], plans["growth"]["annual_price_paise"]) == (
-        249_900,
+    assert (plans["complete"]["monthly_price_paise"], plans["complete"]["annual_price_paise"]) == (
+        199_900,
         None,
     )
-    assert plans["pro"]["monthly_price_paise"] is None
+    assert plans["sell"]["monthly_price_paise"] is None
     assert subscription.status_code == 200
     assert subscription.json()["plan"]["annual_price_paise"] is None

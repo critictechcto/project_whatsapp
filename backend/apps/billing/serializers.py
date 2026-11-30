@@ -17,7 +17,6 @@ from .schema_enums import (
     SUBSCRIPTION_STATUSES,
 )
 
-PLAN_SLUGS = ("starter", "growth", "pro")
 GSTIN_PATTERN = r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$"
 STATE_CODE_PATTERN = r"^\d{2}$"
 POSTAL_CODE_PATTERN = r"^\d{6}$"
@@ -33,7 +32,7 @@ class PlanLimitsSerializer(serializers.Serializer):
 
 class PlanSerializer(serializers.Serializer):
     id = serializers.CharField(
-        source="slug", read_only=True, help_text="Plan slug: starter, growth or pro."
+        source="slug", read_only=True, help_text="Plan slug, e.g. sell, engage or complete."
     )
     name = serializers.CharField(read_only=True)
     monthly_price_paise = serializers.SerializerMethodField(
@@ -60,11 +59,40 @@ class PlanSerializer(serializers.Serializer):
         return obj.price_paise("annual")
 
 
+def _rate_field(kind: str) -> serializers.DecimalField:
+    return serializers.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        read_only=True,
+        help_text=f"Meta's charge per {kind} message in INR, before GST.",
+    )
+
+
+class MetaRatesSerializer(serializers.Serializer):
+    """Meta's current per-message rates for India (``WHATSAPP_RATE_CARD_INR``). Meta bills them
+    to the business's own WhatsApp Business Account and may change them."""
+
+    marketing = _rate_field("marketing")
+    utility = _rate_field("utility")
+    authentication = _rate_field("authentication")
+    service = _rate_field("service")
+    free_service_per_number = serializers.IntegerField(
+        read_only=True,
+        help_text="Service messages Meta leaves free per phone number per calendar month.",
+    )
+    as_of = serializers.DateField(
+        read_only=True, help_text="When these rates were last checked against Meta's."
+    )
+
+
 class PublicPlansSerializer(serializers.Serializer):
     gst_rate_percent = serializers.IntegerField(
         read_only=True, help_text="GST added to plan prices at checkout; 0 while not charged."
     )
     plans = PlanSerializer(many=True, read_only=True, help_text="Active plans in display order.")
+    meta_rates = MetaRatesSerializer(
+        read_only=True, help_text="Meta's message rates, for the landing page cost calculator."
+    )
 
 
 class SubscriptionSerializer(serializers.Serializer):
@@ -111,7 +139,10 @@ class SubscriptionSerializer(serializers.Serializer):
 
 
 class CheckoutSerializer(serializers.Serializer):
-    plan_id = serializers.CharField(max_length=32, help_text="Plan slug: starter, growth or pro.")
+    plan_id = serializers.CharField(
+        max_length=32,
+        help_text="An active plan: sell, engage or complete. Retired plans can't be bought.",
+    )
     interval = serializers.ChoiceField(choices=BILLING_INTERVALS)
     payment_mode = serializers.ChoiceField(
         choices=PAYMENT_MODES,
@@ -121,11 +152,6 @@ class CheckoutSerializer(serializers.Serializer):
             "autopay on Razorpay and one_time on Cashfree, which has no auto-pay."
         ),
     )
-
-    def validate_plan_id(self, value: str) -> str:
-        if value not in PLAN_SLUGS:
-            raise serializers.ValidationError(f"Unknown plan; use one of {', '.join(PLAN_SLUGS)}.")
-        return value
 
 
 class CheckoutPrefillSerializer(serializers.Serializer):

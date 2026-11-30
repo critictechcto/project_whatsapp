@@ -39,8 +39,8 @@ VERIFY = f"{BASE}/subscription/verify/"
 CANCEL = f"{BASE}/subscription/cancel/"
 PROFILE = f"{BASE}/billing-profile/"
 
-GROWTH_MONTHLY_PAISE = 249900
-GROWTH_MONTHLY_TOTAL = 294882  # + 18% GST (44982)
+COMPLETE_MONTHLY_PAISE = 199900
+COMPLETE_MONTHLY_TOTAL = 235882  # + 18% GST (35982)
 PHONE = "+919876543210"
 
 
@@ -54,7 +54,7 @@ def profile(workspace):
     return BillingProfile.objects.create(workspace=workspace, phone=PHONE, **MAHARASHTRA_PROFILE)
 
 
-def checkout(auth_client, plan_id="growth", interval="monthly") -> dict:
+def checkout(auth_client, plan_id="complete", interval="monthly") -> dict:
     response = auth_client().post(
         CHECKOUT, {"plan_id": plan_id, "interval": interval}, format="json"
     )
@@ -80,18 +80,18 @@ def test_checkout_creates_a_gst_inclusive_cashfree_order(
         "provider": "cashfree",
         "payment_mode": "one_time",
         "name": "UpChatz",
-        "description": "Growth plan: ₹2,499 + 18% GST per month",
+        "description": "Complete plan: ₹1,999 + 18% GST per month",
         "prefill": {"name": MAHARASHTRA_PROFILE["legal_name"], "email": profile.email},
         "key_id": None,
         "subscription_id": None,
         "order_id": order_id,
         "payment_session_id": "session_fake000001",
         "mode": "sandbox",
-        "amount_paise": GROWTH_MONTHLY_TOTAL,
+        "amount_paise": COMPLETE_MONTHLY_TOTAL,
     }
     [call] = fake_cashfree.calls_to("create_order")
     body = call["body"]
-    assert body["order_amount"] == 2948.82
+    assert body["order_amount"] == 2358.82
     assert body["order_currency"] == "INR"
     assert body["customer_details"] == {
         "customer_id": workspace.pk.hex,
@@ -107,7 +107,7 @@ def test_checkout_creates_a_gst_inclusive_cashfree_order(
     assert body["order_note"] == session["description"]
     assert body["order_tags"] == {
         "workspace_id": str(workspace.pk),
-        "plan": "growth",
+        "plan": "complete",
         "interval": "monthly",
     }
     expiry = datetime.fromisoformat(body["order_expiry_time"])
@@ -117,10 +117,10 @@ def test_checkout_creates_a_gst_inclusive_cashfree_order(
     order = BillingOrder.objects.get(order_id=order_id)
     assert (order.workspace_id, order.plan_id, order.interval) == (
         workspace.pk,
-        "growth",
+        "complete",
         "monthly",
     )
-    assert (order.amount_paise, order.status) == (GROWTH_MONTHLY_TOTAL, "created")
+    assert (order.amount_paise, order.status) == (COMPLETE_MONTHLY_TOTAL, "created")
     # The subscription only changes once the order is paid.
     assert Subscription.objects.get(workspace=workspace).status == "trialing"
 
@@ -128,10 +128,10 @@ def test_checkout_creates_a_gst_inclusive_cashfree_order(
 def test_checkout_amount_matches_the_intra_state_invoice(auth_client, workspace, fake_cashfree):
     BillingProfile.objects.create(workspace=workspace, phone=PHONE, **KARNATAKA_PROFILE)
 
-    session = checkout(auth_client, "pro", "annual")
+    session = checkout(auth_client, "sell", "annual")
 
     expected = services.checkout_total_paise(
-        services.Plan.objects.get(slug="pro"), "annual", KARNATAKA_PROFILE["state_code"]
+        services.Plan.objects.get(slug="sell"), "annual", KARNATAKA_PROFILE["state_code"]
     )
     assert session["amount_paise"] == expected
     assert fake_cashfree.calls_to("create_order")[0]["body"]["order_amount"] == expected / 100
@@ -147,16 +147,16 @@ def test_without_gst_the_plan_price_is_charged_and_invoiced(
 
     session = checkout(auth_client)
 
-    assert session["description"] == "Growth plan: ₹2,499 per month"
-    assert session["amount_paise"] == GROWTH_MONTHLY_PAISE
-    assert fake_cashfree.calls_to("create_order")[0]["body"]["order_amount"] == 2499.0
+    assert session["description"] == "Complete plan: ₹1,999 per month"
+    assert session["amount_paise"] == COMPLETE_MONTHLY_PAISE
+    assert fake_cashfree.calls_to("create_order")[0]["body"]["order_amount"] == 1999.0
     fake_cashfree.pay(session["order_id"], cf_payment_id="885000777")
     assert auth_client().post(VERIFY, {"order_id": session["order_id"]}).status_code == 200
     invoice = Invoice.objects.get(workspace=workspace)
     assert (invoice.gst_rate_percent, invoice.subtotal_paise, invoice.total_paise) == (
         0,
-        GROWTH_MONTHLY_PAISE,
-        GROWTH_MONTHLY_PAISE,
+        COMPLETE_MONTHLY_PAISE,
+        COMPLETE_MONTHLY_PAISE,
     )
     assert invoice.cgst_paise == invoice.sgst_paise == invoice.igst_paise == 0
 
@@ -168,7 +168,7 @@ def test_subscription_reports_the_gst_rate(auth_client):
 def test_checkout_needs_a_phone_on_the_billing_profile(auth_client, workspace, fake_cashfree):
     BillingProfile.objects.create(workspace=workspace, **MAHARASHTRA_PROFILE)
 
-    response = auth_client().post(CHECKOUT, {"plan_id": "growth", "interval": "monthly"})
+    response = auth_client().post(CHECKOUT, {"plan_id": "complete", "interval": "monthly"})
 
     body = error(response, 409)
     assert body["code"] == "billing_profile_required"
@@ -180,7 +180,7 @@ def test_checkout_needs_a_phone_on_the_billing_profile(auth_client, workspace, f
 def test_checkout_reports_cashfree_outages(auth_client, profile, fake_cashfree):
     fake_cashfree.fail_with = CashfreeError("Cashfree returned HTTP 502.", status_code=502)
 
-    response = auth_client().post(CHECKOUT, {"plan_id": "growth", "interval": "monthly"})
+    response = auth_client().post(CHECKOUT, {"plan_id": "complete", "interval": "monthly"})
 
     assert error(response, 503)["code"] == "upstream_unavailable"
     assert not BillingOrder.objects.exists()
@@ -189,7 +189,7 @@ def test_checkout_reports_cashfree_outages(auth_client, profile, fake_cashfree):
 def test_checkout_without_cashfree_keys_is_unavailable(auth_client, profile, settings):
     settings.BILLING_CASHFREE_APP_ID = ""
     with override_cashfree_client(None):
-        response = auth_client().post(CHECKOUT, {"plan_id": "growth", "interval": "monthly"})
+        response = auth_client().post(CHECKOUT, {"plan_id": "complete", "interval": "monthly"})
 
     assert error(response, 503)["code"] == "upstream_unavailable"
 
@@ -205,7 +205,7 @@ def test_checkout_is_refused_while_a_razorpay_subscription_is_active(
 ):
     make_active(workspace)
 
-    response = auth_client().post(CHECKOUT, {"plan_id": "growth", "interval": "monthly"})
+    response = auth_client().post(CHECKOUT, {"plan_id": "complete", "interval": "monthly"})
 
     assert error(response, 409)["code"] == "subscription_active"
     assert fake_cashfree.calls == []
@@ -270,7 +270,11 @@ def test_verify_paid_order_activates_the_plan_and_issues_the_invoice(
 
     assert response.status_code == 200, response.content
     body = response.json()
-    assert (body["status"], body["plan"]["id"], body["interval"]) == ("active", "growth", "monthly")
+    assert (body["status"], body["plan"]["id"], body["interval"]) == (
+        "active",
+        "complete",
+        "monthly",
+    )
     assert (body["provider"], body["auto_renews"]) == ("cashfree", False)
     subscription = Subscription.objects.get(workspace=workspace)
     now = timezone.now()
@@ -278,7 +282,7 @@ def test_verify_paid_order_activates_the_plan_and_issues_the_invoice(
     assert approx(subscription.current_period_end, now + timedelta(days=30))
     invoice = Invoice.objects.get(workspace=workspace)
     assert (invoice.payment_id, invoice.payment_provider) == ("885000123", "cashfree")
-    assert (invoice.status, invoice.total_paise) == ("paid", GROWTH_MONTHLY_TOTAL)
+    assert (invoice.status, invoice.total_paise) == ("paid", COMPLETE_MONTHLY_TOTAL)
     assert (invoice.period_start, invoice.period_end) == (
         subscription.current_period_start,
         subscription.current_period_end,
@@ -371,15 +375,15 @@ def test_renewal_on_the_same_plan_extends_the_period(
 
 
 def test_plan_change_starts_now(auth_client, workspace, profile, fake_cashfree):
-    make_cashfree_active(workspace, plan="growth", interval="monthly", days_left=20)
-    order_id = checkout(auth_client, "pro", "annual")["order_id"]
+    make_cashfree_active(workspace, plan="complete", interval="monthly", days_left=20)
+    order_id = checkout(auth_client, "sell", "annual")["order_id"]
     fake_cashfree.pay(order_id)
 
     auth_client().post(VERIFY, {"order_id": order_id}, format="json")
 
     subscription = Subscription.objects.get(workspace=workspace)
     now = timezone.now()
-    assert (subscription.plan_id, subscription.interval) == ("pro", "annual")
+    assert (subscription.plan_id, subscription.interval) == ("sell", "annual")
     assert approx(subscription.current_period_start, now)
     assert approx(subscription.current_period_end, now + timedelta(days=365))
 
@@ -407,7 +411,7 @@ def test_paying_replaces_an_open_razorpay_checkout(
     django_capture_on_commit_callbacks,
 ):
     entity = fake_razorpay.create_subscription(
-        plan_id="plan_test_growth_monthly", total_count=120, notes={}
+        plan_id="plan_test_complete_monthly", total_count=120, notes={}
     )
     subscription = services.get_subscription(workspace)
     subscription.razorpay_subscription_id = entity["id"]
@@ -432,7 +436,7 @@ def test_verify_and_webhook_fulfil_once(auth_client, client, workspace, profile,
 
     first = auth_client().post(VERIFY, {"order_id": order_id}, format="json")
     end = Subscription.objects.get(workspace=workspace).current_period_end
-    hook = post_cashfree_webhook(client, cashfree_payment_event(order_id, 2948.82))
+    hook = post_cashfree_webhook(client, cashfree_payment_event(order_id, 2358.82))
     again = auth_client().post(VERIFY, {"order_id": order_id}, format="json")
 
     assert (first.status_code, again.status_code) == (200, 200)
@@ -449,7 +453,7 @@ def test_webhook_fulfils_a_paid_order(auth_client, client, workspace, profile):
     order_id = checkout(auth_client)["order_id"]
 
     response = post_cashfree_webhook(
-        client, cashfree_payment_event(order_id, 2948.82, cf_payment_id=885000901)
+        client, cashfree_payment_event(order_id, 2358.82, cf_payment_id=885000901)
     )
 
     assert (response.status_code, response.json()) == (200, {"status": "processed"})
@@ -465,7 +469,7 @@ def test_webhook_rejects_bad_or_missing_signatures(auth_client, client, profile,
     order_id = checkout(auth_client)["order_id"]
 
     response = post_cashfree_webhook(
-        client, cashfree_payment_event(order_id, 2948.82), signature=signature
+        client, cashfree_payment_event(order_id, 2358.82), signature=signature
     )
 
     assert response.status_code == 400
@@ -475,7 +479,7 @@ def test_webhook_rejects_bad_or_missing_signatures(auth_client, client, profile,
 
 def test_webhook_signed_with_another_secret_is_rejected(auth_client, client, profile):
     order_id = checkout(auth_client)["order_id"]
-    payload = cashfree_payment_event(order_id, 2948.82)
+    payload = cashfree_payment_event(order_id, 2358.82)
 
     body = json.dumps(payload).encode()
     response = post_cashfree_webhook(
@@ -515,7 +519,7 @@ def test_webhook_other_events_change_nothing(
 ):
     order_id = checkout(auth_client)["order_id"]
     payload = cashfree_payment_event(
-        order_id, 2948.82, event_type=event_type, payment_status=status
+        order_id, 2358.82, event_type=event_type, payment_status=status
     )
 
     response = post_cashfree_webhook(client, payload)
@@ -608,7 +612,7 @@ def test_renewal_reminders_go_out_once_at_7_and_1_days(
     assert _remind(week_before + timedelta(days=1), django_capture_on_commit_callbacks) == 0
     assert sorted(message.to[0] for message in mail.outbox) == sorted([user.email, profile.email])
     reminder = mail.outbox[0]
-    assert "Growth" in reminder.subject
+    assert "Complete" in reminder.subject
     assert f"/app/w/{workspace.pk}/billing/plans" in reminder.body
     subscription.refresh_from_db()
     assert subscription.renewal_reminder_key == f"{end.isoformat()}:7"

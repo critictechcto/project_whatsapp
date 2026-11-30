@@ -11,9 +11,10 @@ from django.utils import timezone
 from apps.billing import demo, entitlements, services, tasks
 from apps.billing.gst import is_valid_gstin
 from apps.billing.models import BillingProfile, Invoice, Plan, Subscription
-from apps.billing.plans import DEFAULT_PLANS, plan_fields
+from apps.billing.plans import DEFAULT_PLANS, LEGACY_PLAN_SLUGS, plan_fields
 from apps.billing.schedules import BEAT_SCHEDULE
 from apps.billing.schema_enums import BILLING_INTERVALS, INVOICE_STATUSES, SUBSCRIPTION_STATUSES
+from apps.billing.tests.helpers import legacy_plan
 from apps.tenants.factories import WorkspaceFactory
 
 pytestmark = pytest.mark.django_db
@@ -63,12 +64,15 @@ def test_expire_trials_expires_only_ended_unpaid_trials():
 
 def test_a_new_trial_expires_after_14_days(workspace, time_machine):
     subscription = services.get_subscription(workspace)
-    assert entitlements.remaining_quota(workspace, entitlements.CONTACTS) == 25000
+    assert subscription.plan_id == "complete"
+    assert entitlements.remaining_quota(workspace, entitlements.WHATSAPP_NUMBERS) == 2
+    assert entitlements.remaining_quota(workspace, entitlements.CONTACTS) is None
 
     time_machine.move_to(subscription.trial_ends_at + timedelta(minutes=1))
     assert services.expire_trials() == 1
 
     entitlements.clear_cache(workspace)
+    assert entitlements.remaining_quota(workspace, entitlements.WHATSAPP_NUMBERS) == 0
     assert entitlements.remaining_quota(workspace, entitlements.CONTACTS) == 0
 
 
@@ -80,45 +84,64 @@ def test_expire_trials_runs_hourly():
 
 
 def test_seeded_plans_are_priced_by_their_razorpay_plans():
-    plans = {plan.slug: plan for plan in Plan.objects.all()}
+    plans = {plan.slug: plan for plan in Plan.objects.filter(is_active=True)}
 
-    assert not hasattr(plans["pro"], "monthly_price_paise")
+    assert not hasattr(plans["sell"], "monthly_price_paise")
     assert [
         (slug, plans[slug].price_paise("monthly"), plans[slug].price_paise("annual"))
-        for slug in ("starter", "growth", "pro")
-    ] == [("starter", 99900, 999000), ("growth", 249900, 2499000), ("pro", 599900, 5999000)]
-    assert plans["pro"].limits == {"whatsapp_numbers": 5, "members": 15, "contacts": 100000}
+        for slug in ("sell", "engage", "complete")
+    ] == [("sell", 149900, 1499000), ("engage", 99900, 999000), ("complete", 199900, 1999000)]
+    assert plans["complete"].limits == {"whatsapp_numbers": 2, "members": 5, "contacts": None}
 
 
-def test_the_data_migrations_seed_the_default_catalogue():
-    seed = importlib.import_module("apps.billing.migrations.0002_seed_plans")
-    commerce = importlib.import_module("apps.billing.migrations.0003_add_commerce_feature")
-    analytics = importlib.import_module("apps.billing.migrations.0004_add_analytics_feature")
+def test_the_data_migration_seeds_the_default_catalogue():
+    catalogue = importlib.import_module("apps.billing.migrations.0008_sell_engage_complete_plans")
 
-    migrated = {}
-    for slug, fields in seed.PLANS.items():
-        features = commerce.with_commerce(fields["features"])
-        if slug in analytics.PLAN_SLUGS:
-            features = analytics.with_analytics(features)
-        # Migration 0007 dropped the prices: Razorpay plans price them now.
-        unpriced = {key: value for key, value in fields.items() if "price" not in key}
-        migrated[slug] = {**unpriced, "features": features}
+    migrated = {slug: {**fields, "is_active": True} for slug, fields in catalogue.PLANS.items()}
     assert {spec["slug"]: plan_fields(spec) for spec in DEFAULT_PLANS} == migrated
+    assert catalogue.LEGACY_SLUGS == LEGACY_PLAN_SLUGS
 
 
-def test_every_seeded_plan_includes_commerce():
-    assert all("commerce" in plan.features for plan in Plan.objects.all())
+def test_the_catalogue_migration_retires_the_legacy_plans_and_is_idempotent():
+    catalogue = importlib.import_module("apps.billing.migrations.0008_sell_engage_complete_plans")
+    for slug in LEGACY_PLAN_SLUGS:
+        legacy_plan(slug)
+    Plan.objects.filter(slug__in=LEGACY_PLAN_SLUGS).update(is_active=True)
+    Plan.objects.filter(slug="engage").delete()
+
+    catalogue.forward(django_apps, None)
+    catalogue.forward(django_apps, None)
+
+    rows = {plan.slug: plan for plan in Plan.objects.all()}
+    assert [plan.slug for plan in Plan.objects.filter(is_active=True).order_by("sort_order")] == [
+        "sell",
+        "engage",
+        "complete",
+    ]
+    assert [(slug, rows[slug].is_active, rows[slug].sort_order) for slug in LEGACY_PLAN_SLUGS] == [
+        ("starter", False, 100),
+        ("growth", False, 101),
+        ("pro", False, 102),
+    ]
+    assert rows["engage"].limits == {"whatsapp_numbers": 1, "members": 3, "contacts": None}
 
 
-def test_analytics_is_on_growth_and_pro_only():
-    features = dict(Plan.objects.values_list("slug", "features"))
-    assert "analytics" not in features["starter"]
-    assert "analytics" in features["growth"]
-    assert "analytics" in features["pro"]
+def test_commerce_is_on_sell_and_complete_and_analytics_on_every_plan():
+    features = dict(Plan.objects.filter(is_active=True).values_list("slug", "features"))
+
+    assert sorted(features) == ["complete", "engage", "sell"]
+    assert sorted(slug for slug, found in features.items() if "commerce" in found) == [
+        "complete",
+        "sell",
+    ]
+    assert all("analytics" in found for found in features.values())
+    assert "campaigns" not in features["sell"]
 
 
 def test_the_analytics_migration_is_idempotent():
     analytics = importlib.import_module("apps.billing.migrations.0004_add_analytics_feature")
+    for slug in LEGACY_PLAN_SLUGS:
+        legacy_plan(slug)
     Plan.objects.filter(slug="starter").update(features=["commerce"])
     Plan.objects.filter(slug="growth").update(features=["commerce"])
 
@@ -136,6 +159,8 @@ def test_the_analytics_migration_is_idempotent():
 
 def test_the_commerce_migration_is_idempotent():
     commerce = importlib.import_module("apps.billing.migrations.0003_add_commerce_feature")
+    for slug in LEGACY_PLAN_SLUGS:
+        legacy_plan(slug)
     Plan.objects.filter(slug="starter").update(features=[])
     Plan.objects.filter(slug="growth").update(features=["api_access"])
 
@@ -162,7 +187,7 @@ def test_demo_seed_is_idempotent(workspace):
     demo.seed(workspace)
 
     subscription = Subscription.objects.get(workspace=workspace)
-    assert (subscription.status, subscription.plan_id) == ("trialing", "growth")
+    assert (subscription.status, subscription.plan_id) == ("trialing", "complete")
     profile = BillingProfile.objects.get(workspace=workspace)
     assert profile.is_complete
     assert is_valid_gstin(profile.gstin)
