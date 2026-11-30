@@ -42,7 +42,7 @@ RAZORPAY_WEBHOOK_SECRET = "rzp-test-webhook-secret"
 BILLING_RAZORPAY_CLIENT = "apps.billing.razorpay.FakeRazorpayClient"
 RAZORPAY_PLAN_IDS = {
     slug: {"monthly": f"plan_test_{slug}_monthly", "annual": f"plan_test_{slug}_annual"}
-    for slug in ("starter", "growth", "pro")
+    for slug in ("sell", "engage", "complete", "starter", "growth", "pro")
 }
 BILLING_SELLER_LEGAL_NAME = "UpChatz Test Seller Private Limited"
 # Sample Karnataka GSTIN with a valid check character (matches BILLING_SELLER_STATE_CODE).

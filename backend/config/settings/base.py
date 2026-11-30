@@ -417,7 +417,7 @@ RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET = razorpay_credentials_for(
 )
 RAZORPAY_WEBHOOK_SECRET = env("RAZORPAY_WEBHOOK_SECRET", default="")
 # Razorpay plan ids by plan slug and interval, as JSON:
-#   {"starter": {"monthly": "plan_...", "annual": "plan_..."}, "growth": {...}, "pro": {...}}
+#   {"sell": {"monthly": "plan_...", "annual": "plan_..."}, "engage": {...}, "complete": {...}}
 RAZORPAY_PLAN_IDS = env.json("RAZORPAY_PLAN_IDS", default={})
 
 # Seller details printed on GST tax invoices. The seller state code decides CGST+SGST vs IGST.
