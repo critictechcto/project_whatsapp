@@ -2,12 +2,14 @@
 
 A frozen copy of ``apps.billing.plans.DEFAULT_PLANS`` so later catalogue edits don't rewrite
 history. Prices come from Razorpay plans, set in admin. The legacy plans stay (inactive), so
-existing subscriptions and trials keep them; they leave the public list and checkout.
+existing subscriptions and trials keep them; they leave the public list and checkout. They gain
+the new ``campaigns`` feature, because every plan could send campaigns before it existed.
 """
 
 from django.db import migrations
 
 LEGACY_SLUGS = ("starter", "growth", "pro")
+CAMPAIGNS = "campaigns"
 
 _MARKETING = ["campaigns", "scheduled_campaigns", "keyword_automations"]
 
@@ -48,9 +50,19 @@ def forward(apps, schema_editor):
                 "is_active": True,
             },
         )
-    # Keep the legacy rows out of the way of the new display order.
+    # Keep the legacy rows out of the way of the new display order, and keep their subscribers
+    # able to send campaigns (the new ``campaigns`` gate didn't exist when they subscribed).
     for offset, slug in enumerate(LEGACY_SLUGS):
-        Plan.objects.filter(slug=slug).update(is_active=False, sort_order=100 + offset)
+        plan = Plan.objects.filter(slug=slug).first()
+        if plan is None:
+            continue
+        features = list(plan.features or [])
+        if CAMPAIGNS not in features:
+            features.insert(0, CAMPAIGNS)
+        plan.features = features
+        plan.is_active = False
+        plan.sort_order = 100 + offset
+        plan.save(update_fields=["features", "is_active", "sort_order"])
 
 
 def backward(apps, schema_editor):
@@ -58,7 +70,13 @@ def backward(apps, schema_editor):
     Subscription = apps.get_model("billing", "Subscription")
     BillingOrder = apps.get_model("billing", "BillingOrder")
     for slug, sort_order in _LEGACY_SORT.items():
-        Plan.objects.filter(slug=slug).update(is_active=True, sort_order=sort_order)
+        plan = Plan.objects.filter(slug=slug).first()
+        if plan is None:
+            continue
+        plan.features = [feature for feature in plan.features or [] if feature != CAMPAIGNS]
+        plan.is_active = True
+        plan.sort_order = sort_order
+        plan.save(update_fields=["features", "is_active", "sort_order"])
     # New plans can be removed only while nothing points at them.
     for slug in PLANS:
         in_use = (
