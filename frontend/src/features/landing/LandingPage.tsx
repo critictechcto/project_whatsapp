@@ -1,6 +1,7 @@
 import { ScrollProgressBar } from '../../components/ui/ScrollProgressBar'
 import { BuiltFor } from './sections/BuiltFor'
 import { CostEstimate } from './sections/CostEstimate'
+import { Developers } from './sections/Developers'
 import { Faq } from './sections/Faq'
 import { Features } from './sections/Features'
 import { FinalCta } from './sections/FinalCta'
@@ -42,6 +43,7 @@ export function LandingPage() {
         <Pricing />
         <CostEstimate />
         <Security />
+        <Developers />
         <Faq />
         <FinalCta />
       </main>
