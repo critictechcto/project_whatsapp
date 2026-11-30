@@ -16,6 +16,8 @@ Action configs are validated against the request's workspace and stored normalis
   confirmation uses the default, a blank decline sends nothing).
 - ``send_collection {collection_id}``: a UUID. The collection is looked up when the rule runs; a
   missing collection fails that action.
+- ``start_flow {flow_id}``: a chatbot flow of this workspace. Its published version starts when
+  the rule runs; a flow that isn't active then fails the action.
 """
 
 import copy
@@ -34,7 +36,7 @@ from apps.whatsapp.models import PhoneNumber
 
 from . import business_hours, consent, matching
 from .engine import CONTACT_FIELDS
-from .models import AutomationRule, BusinessHours
+from .models import AutomationRule, BusinessHours, Flow
 from .schema_enums import (
     AUTOMATION_ACTION_TYPES,
     AUTOMATION_RUN_STATUSES,
@@ -61,6 +63,7 @@ ACTION_CONFIG_KEYS = {
     "send_catalog": (),
     "send_collection": ("collection_id",),
     consent.ACTION_TYPE: ("text",),
+    "start_flow": ("flow_id",),
 }
 
 KEYWORDS_REQUIRED = "Add at least one keyword for the keyword trigger."
@@ -257,6 +260,13 @@ def _clean_send_collection(workspace, config: Mapping[str, Any]) -> dict[str, An
     return {"collection_id": str(collection_id)}
 
 
+def _clean_start_flow(workspace, config: Mapping[str, Any]) -> dict[str, Any]:
+    flow_id = _as_uuid(config.get("flow_id"))
+    if flow_id is None or not Flow.objects.filter(workspace=workspace, pk=flow_id).exists():
+        raise ConfigError({"flow_id": ["Choose a flow from this workspace."]})
+    return {"flow_id": str(flow_id)}
+
+
 CONFIG_CLEANERS = {
     "send_text": _clean_send_text,
     "send_template": _clean_send_template,
@@ -267,6 +277,7 @@ CONFIG_CLEANERS = {
     "send_catalog": _clean_close,
     "send_collection": _clean_send_collection,
     consent.ACTION_TYPE: _clean_send_opt_in_request,
+    "start_flow": _clean_start_flow,
 }
 
 
