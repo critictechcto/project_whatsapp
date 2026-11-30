@@ -3,7 +3,7 @@ import type { VariableSource } from '../campaigns/api'
 import { variableSourceSchema } from '../campaigns/wizardSchema'
 import type { AutomationActionType, AutomationRule, RuleWrite } from './api'
 
-export const actionTypes = ['send_text', 'send_template', 'add_tags', 'assign', 'close_conversation', 'send_shop_menu', 'send_catalog', 'send_collection', 'send_opt_in_request'] as const
+export const actionTypes = ['send_text', 'send_template', 'add_tags', 'assign', 'close_conversation', 'send_shop_menu', 'send_catalog', 'send_collection', 'send_opt_in_request', 'start_flow'] as const
 /** Meta's limits for an interactive message body and a reply button title. */
 export const MAX_OPT_IN_TEXT = 1024
 export const MAX_BUTTON_LABEL = 20
@@ -27,6 +27,7 @@ const actionSchema = z
     no_label: z.string(),
     confirmation_text: z.string(),
     decline_text: z.string(),
+    flow_id: z.string(),
   })
   .superRefine((action, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
@@ -38,6 +39,7 @@ const actionSchema = z
     if (action.type === 'add_tags' && !action.tag_ids.length) issue('tag_ids', 'Choose at least one tag.')
     if (action.type === 'assign' && !action.user_id) issue('user_id', 'Choose a team member.')
     if (action.type === 'send_collection' && !action.collection_id) issue('collection_id', 'Choose a collection.')
+    if (action.type === 'start_flow' && !action.flow_id) issue('flow_id', 'Choose a flow.')
     if (action.type === 'send_opt_in_request') {
       if (!action.text.trim()) issue('text', 'Enter the question to ask.')
       else if (action.text.length > MAX_OPT_IN_TEXT) issue('text', `A message with buttons can be up to ${MAX_OPT_IN_TEXT.toLocaleString('en-IN')} characters.`)
@@ -90,6 +92,7 @@ export function emptyAction(type: AutomationActionType = 'send_text'): ActionFor
     no_label: optIn ? DEFAULT_NO_LABEL : '',
     confirmation_text: '',
     decline_text: '',
+    flow_id: '',
   }
 }
 
@@ -125,6 +128,7 @@ export function ruleToForm(rule: AutomationRule | null): RuleFormValues {
           no_label: text(action.config?.no_label),
           confirmation_text: text(action.config?.confirmation_text),
           decline_text: text(action.config?.decline_text),
+          flow_id: text(action.config?.flow_id),
         }))
       : [emptyAction()],
     cooldown_minutes: rule?.cooldown_minutes ?? 0,
@@ -156,6 +160,8 @@ export function actionConfig(action: ActionFormValues): Record<string, unknown> 
         confirmation_text: action.confirmation_text,
         decline_text: action.decline_text,
       }
+    case 'start_flow':
+      return { flow_id: action.flow_id }
   }
 }
 
@@ -185,6 +191,7 @@ export const actionConfigKeys: Record<AutomationActionType, string | null> = {
   send_catalog: null,
   send_collection: 'collection_id',
   send_opt_in_request: 'text',
+  start_flow: 'flow_id',
 }
 
 /** Maps API error paths such as `actions.0.config` onto form fields such as `actions.0.text`. */

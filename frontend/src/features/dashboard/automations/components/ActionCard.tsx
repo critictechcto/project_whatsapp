@@ -96,7 +96,7 @@ export function ActionCard({ index, count, onMove, onRemove, readOnly }: ActionC
         <Field label="Do this">
           <Select
             value={type}
-            options={actionTypes.map((value) => ({ value, label: actionLabels[value] }))}
+            options={actionTypes.filter((value) => value !== 'start_flow').map((value) => ({ value, label: actionLabels[value] }))}
             onChange={(event) =>
               setValue(`actions.${index}`, emptyAction(event.target.value as AutomationActionType), { shouldDirty: true })
             }

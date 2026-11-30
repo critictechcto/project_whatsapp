@@ -677,6 +677,532 @@ paths:
               schema:
                 $ref: '#/components/schemas/BusinessHours'
           description: ''
+  /api/v1/automations/flow-sessions/:
+    get:
+      operationId: automations_flow_sessions_list
+      description: 'Customers'' ways through flows: the per-customer run log.'
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: query
+        name: contact
+        schema:
+          type: string
+          format: uuid
+        description: Contact id.
+      - name: cursor
+        required: false
+        in: query
+        description: The pagination cursor value.
+        schema:
+          type: string
+      - in: query
+        name: flow
+        schema:
+          type: string
+          format: uuid
+        description: Flow id.
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - active
+          - completed
+          - expired
+          - failed
+          - handed_over
+          - replaced
+          - waiting_reply
+          - waiting_timer
+      tags:
+      - automations
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedFlowSessionList'
+          description: ''
+  /api/v1/automations/flow-sessions/{id}/:
+    get:
+      operationId: automations_flow_sessions_retrieve
+      description: 'Customers'' ways through flows: the per-customer run log.'
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - automations
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlowSessionDetail'
+          description: ''
+  /api/v1/automations/flow-sessions/{id}/end/:
+    post:
+      operationId: automations_flow_sessions_end
+      description: 'Customers'' ways through flows: the per-customer run log.'
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - automations
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlowSessionDetail'
+          description: ''
+  /api/v1/automations/flows/:
+    get:
+      operationId: automations_flows_list
+      description: Multi-step chatbots built on the canvas.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - name: cursor
+        required: false
+        in: query
+        description: The pagination cursor value.
+        schema:
+          type: string
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - active
+          - draft
+          - paused
+      tags:
+      - automations
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedFlowList'
+          description: ''
+    post:
+      operationId: automations_flows_create
+      description: Multi-step chatbots built on the canvas.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      tags:
+      - automations
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FlowRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/FlowRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/FlowRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Flow'
+          description: ''
+  /api/v1/automations/flows/{id}/:
+    get:
+      operationId: automations_flows_retrieve
+      description: Multi-step chatbots built on the canvas.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - automations
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Flow'
+          description: ''
+    patch:
+      operationId: automations_flows_partial_update
+      description: Multi-step chatbots built on the canvas.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - automations
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedFlowRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedFlowRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedFlowRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Flow'
+          description: ''
+    delete:
+      operationId: automations_flows_destroy
+      description: Multi-step chatbots built on the canvas.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - automations
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/automations/flows/{id}/activate/:
+    post:
+      operationId: automations_flows_activate
+      description: Multi-step chatbots built on the canvas.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - automations
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Flow'
+          description: ''
+  /api/v1/automations/flows/{id}/pause/:
+    post:
+      operationId: automations_flows_pause
+      description: Multi-step chatbots built on the canvas.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - automations
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Flow'
+          description: ''
+  /api/v1/automations/flows/{id}/publish/:
+    post:
+      operationId: automations_flows_publish
+      description: Multi-step chatbots built on the canvas.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - automations
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Flow'
+          description: ''
+  /api/v1/automations/flows/{id}/restore/:
+    post:
+      operationId: automations_flows_restore
+      description: Multi-step chatbots built on the canvas.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - automations
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FlowRestoreRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/FlowRestoreRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/FlowRestoreRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Flow'
+          description: ''
+  /api/v1/automations/flows/{id}/test/:
+    post:
+      operationId: automations_flows_test
+      description: Multi-step chatbots built on the canvas.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - automations
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FlowTestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/FlowTestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/FlowTestRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlowTestStarted'
+          description: ''
+  /api/v1/automations/flows/{id}/validate/:
+    post:
+      operationId: automations_flows_validate
+      description: Multi-step chatbots built on the canvas.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - automations
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlowValidation'
+          description: ''
+  /api/v1/automations/flows/{id}/versions/:
+    get:
+      operationId: automations_flows_versions_list
+      description: Multi-step chatbots built on the canvas.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - name: cursor
+        required: false
+        in: query
+        description: The pagination cursor value.
+        schema:
+          type: string
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - automations
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedFlowVersionList'
+          description: ''
   /api/v1/automations/rules/:
     get:
       operationId: automations_rules_list
@@ -6865,6 +7391,7 @@ components:
       - send_catalog
       - send_collection
       - send_opt_in_request
+      - start_flow
       type: string
       description: |-
         * `send_text` - send_text
@@ -6876,6 +7403,7 @@ components:
         * `send_catalog` - send_catalog
         * `send_collection` - send_collection
         * `send_opt_in_request` - send_opt_in_request
+        * `start_flow` - start_flow
     AutomationRule:
       type: object
       properties:
@@ -8461,6 +8989,687 @@ components:
       required:
       - code
       - waba_id
+    Flow:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          maxLength: 120
+        status:
+          allOf:
+          - $ref: '#/components/schemas/FlowStatusEnum'
+          readOnly: true
+        phone_number_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Null applies to every number.
+        draft_graph:
+          $ref: '#/components/schemas/FlowGraph'
+        priority:
+          type: integer
+          default: 0
+          description: Lower is checked first.
+        session_timeout_minutes:
+          type: integer
+          maximum: 10080
+          minimum: 5
+          default: 1440
+        published_version:
+          allOf:
+          - $ref: '#/components/schemas/FlowVersionRef'
+          readOnly: true
+          nullable: true
+        has_unpublished_changes:
+          type: boolean
+          readOnly: true
+        trigger:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/FlowTriggerEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        keywords:
+          type: array
+          items:
+            type: string
+          readOnly: true
+        keyword_match:
+          allOf:
+          - $ref: '#/components/schemas/KeywordMatchEnum'
+          readOnly: true
+        run_count:
+          type: integer
+          readOnly: true
+        live_sessions:
+          type: integer
+          readOnly: true
+        last_triggered_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - has_unpublished_changes
+      - id
+      - keyword_match
+      - keywords
+      - last_triggered_at
+      - live_sessions
+      - name
+      - published_version
+      - run_count
+      - status
+      - trigger
+      - updated_at
+    FlowEdge:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,40}$
+        source:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,40}$
+        source_handle:
+          type: string
+          description: next, button:<id>, row:<id>, other, no_reply, answered, …
+          maxLength: 50
+        target:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,40}$
+      required:
+      - id
+      - source
+      - source_handle
+      - target
+    FlowEdgeRequest:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^[A-Za-z0-9_-]{1,40}$
+        source:
+          type: string
+          minLength: 1
+          pattern: ^[A-Za-z0-9_-]{1,40}$
+        source_handle:
+          type: string
+          minLength: 1
+          description: next, button:<id>, row:<id>, other, no_reply, answered, …
+          maxLength: 50
+        target:
+          type: string
+          minLength: 1
+          pattern: ^[A-Za-z0-9_-]{1,40}$
+      required:
+      - id
+      - source
+      - source_handle
+      - target
+    FlowGraph:
+      type: object
+      properties:
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/FlowNode'
+        edges:
+          type: array
+          items:
+            $ref: '#/components/schemas/FlowEdge'
+      required:
+      - edges
+      - nodes
+    FlowGraphRequest:
+      type: object
+      properties:
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/FlowNodeRequest'
+        edges:
+          type: array
+          items:
+            $ref: '#/components/schemas/FlowEdgeRequest'
+      required:
+      - edges
+      - nodes
+    FlowIssue:
+      type: object
+      properties:
+        severity:
+          $ref: '#/components/schemas/FlowIssueSeverityEnum'
+        code:
+          type: string
+        message:
+          type: string
+        node_id:
+          type: string
+          nullable: true
+        field:
+          type: string
+          nullable: true
+      required:
+      - code
+      - field
+      - message
+      - node_id
+      - severity
+    FlowIssueSeverityEnum:
+      enum:
+      - error
+      - warning
+      type: string
+      description: |-
+        * `error` - error
+        * `warning` - warning
+    FlowNode:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,40}$
+        type:
+          $ref: '#/components/schemas/FlowNodeTypeEnum'
+        position:
+          $ref: '#/components/schemas/FlowPosition'
+        config:
+          type: object
+          additionalProperties: {}
+          description: Per node type; see docs/contracts/flows.md (Node types).
+      required:
+      - id
+      - position
+      - type
+    FlowNodeRequest:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^[A-Za-z0-9_-]{1,40}$
+        type:
+          $ref: '#/components/schemas/FlowNodeTypeEnum'
+        position:
+          $ref: '#/components/schemas/FlowPositionRequest'
+        config:
+          type: object
+          additionalProperties: {}
+          description: Per node type; see docs/contracts/flows.md (Node types).
+      required:
+      - id
+      - position
+      - type
+    FlowNodeTypeEnum:
+      enum:
+      - start
+      - send_message
+      - send_buttons
+      - send_list
+      - ask_question
+      - condition
+      - add_tags
+      - remove_tags
+      - set_contact_field
+      - assign
+      - handover
+      - opt_in_request
+      - send_template
+      - send_store
+      - wait
+      - go_to_flow
+      - end
+      type: string
+      description: |-
+        * `start` - start
+        * `send_message` - send_message
+        * `send_buttons` - send_buttons
+        * `send_list` - send_list
+        * `ask_question` - ask_question
+        * `condition` - condition
+        * `add_tags` - add_tags
+        * `remove_tags` - remove_tags
+        * `set_contact_field` - set_contact_field
+        * `assign` - assign
+        * `handover` - handover
+        * `opt_in_request` - opt_in_request
+        * `send_template` - send_template
+        * `send_store` - send_store
+        * `wait` - wait
+        * `go_to_flow` - go_to_flow
+        * `end` - end
+    FlowPosition:
+      type: object
+      properties:
+        x:
+          type: number
+          format: double
+        y:
+          type: number
+          format: double
+      required:
+      - x
+      - y
+    FlowPositionRequest:
+      type: object
+      properties:
+        x:
+          type: number
+          format: double
+        y:
+          type: number
+          format: double
+      required:
+      - x
+      - y
+    FlowRef:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+      required:
+      - id
+      - name
+    FlowRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        phone_number_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Null applies to every number.
+        draft_graph:
+          $ref: '#/components/schemas/FlowGraphRequest'
+        priority:
+          type: integer
+          default: 0
+          description: Lower is checked first.
+        session_timeout_minutes:
+          type: integer
+          maximum: 10080
+          minimum: 5
+          default: 1440
+      required:
+      - name
+    FlowRestoreRequest:
+      type: object
+      properties:
+        version_id:
+          type: string
+          format: uuid
+      required:
+      - version_id
+    FlowSession:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        flow:
+          allOf:
+          - $ref: '#/components/schemas/FlowRef'
+          readOnly: true
+        version_number:
+          type: integer
+          readOnly: true
+        contact:
+          allOf:
+          - $ref: '#/components/schemas/FlowSessionContact'
+          readOnly: true
+        conversation_id:
+          type: string
+          format: uuid
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/FlowSessionStatusEnum'
+          readOnly: true
+        source:
+          allOf:
+          - $ref: '#/components/schemas/FlowSessionSourceEnum'
+          readOnly: true
+        current_node_id:
+          type: string
+          readOnly: true
+        variables:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        wait_until:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        ended_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - contact
+      - conversation_id
+      - created_at
+      - current_node_id
+      - ended_at
+      - expires_at
+      - flow
+      - id
+      - source
+      - status
+      - updated_at
+      - variables
+      - version_number
+      - wait_until
+    FlowSessionContact:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        phone_e164:
+          type: string
+          readOnly: true
+      required:
+      - id
+      - name
+      - phone_e164
+    FlowSessionDetail:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        flow:
+          allOf:
+          - $ref: '#/components/schemas/FlowRef'
+          readOnly: true
+        version_number:
+          type: integer
+          readOnly: true
+        contact:
+          allOf:
+          - $ref: '#/components/schemas/FlowSessionContact'
+          readOnly: true
+        conversation_id:
+          type: string
+          format: uuid
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/FlowSessionStatusEnum'
+          readOnly: true
+        source:
+          allOf:
+          - $ref: '#/components/schemas/FlowSessionSourceEnum'
+          readOnly: true
+        current_node_id:
+          type: string
+          readOnly: true
+        variables:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        wait_until:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        ended_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/FlowStep'
+          readOnly: true
+      required:
+      - contact
+      - conversation_id
+      - created_at
+      - current_node_id
+      - ended_at
+      - expires_at
+      - flow
+      - id
+      - source
+      - status
+      - steps
+      - updated_at
+      - variables
+      - version_number
+      - wait_until
+    FlowSessionSourceEnum:
+      enum:
+      - trigger
+      - rule
+      - test
+      - flow
+      type: string
+      description: |-
+        * `trigger` - trigger
+        * `rule` - rule
+        * `test` - test
+        * `flow` - flow
+    FlowSessionStatusEnum:
+      enum:
+      - active
+      - waiting_reply
+      - waiting_timer
+      - completed
+      - handed_over
+      - expired
+      - replaced
+      - failed
+      type: string
+      description: |-
+        * `active` - active
+        * `waiting_reply` - waiting_reply
+        * `waiting_timer` - waiting_timer
+        * `completed` - completed
+        * `handed_over` - handed_over
+        * `expired` - expired
+        * `replaced` - replaced
+        * `failed` - failed
+    FlowStatusEnum:
+      enum:
+      - draft
+      - active
+      - paused
+      type: string
+      description: |-
+        * `draft` - draft
+        * `active` - active
+        * `paused` - paused
+    FlowStep:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        node_id:
+          type: string
+          readOnly: true
+        node_type:
+          allOf:
+          - $ref: '#/components/schemas/FlowNodeTypeEnum'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/FlowStepStatusEnum'
+          readOnly: true
+        detail:
+          type: string
+          readOnly: true
+        message_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - detail
+      - id
+      - message_id
+      - node_id
+      - node_type
+      - status
+    FlowStepStatusEnum:
+      enum:
+      - succeeded
+      - waiting
+      - skipped
+      - failed
+      type: string
+      description: |-
+        * `succeeded` - succeeded
+        * `waiting` - waiting
+        * `skipped` - skipped
+        * `failed` - failed
+    FlowTestRequest:
+      type: object
+      properties:
+        contact_id:
+          type: string
+          format: uuid
+      required:
+      - contact_id
+    FlowTestStarted:
+      type: object
+      properties:
+        session_id:
+          type: string
+          format: uuid
+      required:
+      - session_id
+    FlowTriggerEnum:
+      enum:
+      - keyword
+      - first_inbound
+      - new_contact
+      - manual
+      type: string
+      description: |-
+        * `keyword` - keyword
+        * `first_inbound` - first_inbound
+        * `new_contact` - new_contact
+        * `manual` - manual
+    FlowValidation:
+      type: object
+      properties:
+        valid:
+          type: boolean
+        issues:
+          type: array
+          items:
+            $ref: '#/components/schemas/FlowIssue'
+      required:
+      - issues
+      - valid
+    FlowVersion:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        number:
+          type: integer
+          readOnly: true
+        published_at:
+          type: string
+          format: date-time
+          readOnly: true
+        published_by:
+          allOf:
+          - $ref: '#/components/schemas/UserSummary'
+          readOnly: true
+          nullable: true
+      required:
+      - id
+      - number
+      - published_at
+      - published_by
+    FlowVersionRef:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        number:
+          type: integer
+          readOnly: true
+        published_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - id
+      - number
+      - published_at
     ImportRowError:
       type: object
       properties:
@@ -10822,6 +12031,63 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ConversationNote'
+    PaginatedFlowList:
+      type: object
+      required:
+      - results
+      properties:
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?cursor=cD00ODY%3D"
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?cursor=cj0xJnA9NDg3
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Flow'
+    PaginatedFlowSessionList:
+      type: object
+      required:
+      - results
+      properties:
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?cursor=cD00ODY%3D"
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?cursor=cj0xJnA9NDg3
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/FlowSession'
+    PaginatedFlowVersionList:
+      type: object
+      required:
+      - results
+      properties:
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?cursor=cD00ODY%3D"
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?cursor=cj0xJnA9NDg3
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/FlowVersion'
     PaginatedInvitationList:
       type: object
       required:
@@ -11378,6 +12644,29 @@ components:
           items:
             type: string
             format: uuid
+    PatchedFlowRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        phone_number_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Null applies to every number.
+        draft_graph:
+          $ref: '#/components/schemas/FlowGraphRequest'
+        priority:
+          type: integer
+          default: 0
+          description: Lower is checked first.
+        session_timeout_minutes:
+          type: integer
+          maximum: 10080
+          minimum: 5
+          default: 1440
     PatchedMeRequest:
       type: object
       properties:

@@ -33,11 +33,11 @@ export const mockPlans: Plan[] = [
     monthly_price_paise: 199_900,
     annual_price_paise: 1_919_000,
     limits: { whatsapp_numbers: 2, members: 5, contacts: null },
-    features: ['commerce', ...marketing, 'analytics'],
+    features: ['commerce', ...marketing, 'analytics', 'chatbot_flows'],
   },
 ]
 
-const legacyAll = ['scheduled_campaigns', 'keyword_automations', 'api_access', 'commerce', 'analytics']
+const legacyAll = ['scheduled_campaigns', 'keyword_automations', 'api_access', 'commerce', 'analytics', 'chatbot_flows']
 
 /** Retired plans (`is_active=False`) with their stored features, as the backend keeps them. */
 export const mockLegacyPlans: Plan[] = [
