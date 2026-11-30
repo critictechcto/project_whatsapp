@@ -27,11 +27,11 @@ CHECKOUT_ID = "sub_hook0001"
 
 @pytest.fixture
 def checkout(workspace):
-    """A trialing workspace with an open checkout for Pro monthly."""
+    """A trialing workspace with an open checkout for Sell monthly."""
     subscription = services.get_subscription(workspace)
     subscription.status = "pending"
     subscription.razorpay_subscription_id = CHECKOUT_ID
-    subscription.checkout_plan_id = "pro"
+    subscription.checkout_plan_id = "sell"
     subscription.checkout_interval = "monthly"
     subscription.save()
     return subscription
@@ -165,7 +165,7 @@ def test_activation_applies_the_plan_and_period(client, checkout, event):
     payload = subscription_event(
         event,
         CHECKOUT_ID,
-        plan_id="plan_test_pro_monthly",
+        plan_id="plan_test_sell_monthly",
         current_start=ts(start),
         current_end=ts(end),
     )
@@ -175,7 +175,7 @@ def test_activation_applies_the_plan_and_period(client, checkout, event):
     subscription = reload(checkout)
     assert (subscription.status, subscription.plan_id, subscription.interval) == (
         "active",
-        "pro",
+        "sell",
         "monthly",
     )
     assert ts(subscription.current_period_start) == ts(start)
@@ -190,10 +190,10 @@ def test_activation_falls_back_to_the_checkout_plan(client, checkout):
 
     post_webhook(client, payload)
 
-    assert (reload(checkout).plan_id, reload(checkout).interval) == ("pro", "monthly")
+    assert (reload(checkout).plan_id, reload(checkout).interval) == ("sell", "monthly")
 
 
-def charged_payload(*, payment_id="pay_hook1", amount=707882) -> dict:
+def charged_payload(*, payment_id="pay_hook1", amount=176882) -> dict:
     now = timezone.now()
     payment = {
         "id": payment_id,
@@ -206,7 +206,7 @@ def charged_payload(*, payment_id="pay_hook1", amount=707882) -> dict:
     return subscription_event(
         "subscription.charged",
         CHECKOUT_ID,
-        plan_id="plan_test_pro_monthly",
+        plan_id="plan_test_sell_monthly",
         current_start=ts(now),
         current_end=ts(now + timedelta(days=30)),
         payment=payment,
@@ -222,19 +222,19 @@ def test_charge_activates_and_issues_one_igst_invoice(client, workspace, checkou
 
     assert (first.status_code, retry.status_code) == (200, 200)
     subscription = reload(checkout)
-    assert (subscription.status, subscription.plan_id) == ("active", "pro")
+    assert (subscription.status, subscription.plan_id) == ("active", "sell")
     invoice = Invoice.objects.get(workspace=workspace)
     fiscal_year = invoices.financial_year(invoice.issued_at)
     assert invoice.number == invoices.format_invoice_number(fiscal_year, 1)
     assert invoice.status == "paid"
-    assert (invoice.subtotal_paise, invoice.cgst_paise, invoice.sgst_paise) == (599900, 0, 0)
-    assert (invoice.igst_paise, invoice.total_paise) == (107982, 707882)
+    assert (invoice.subtotal_paise, invoice.cgst_paise, invoice.sgst_paise) == (149900, 0, 0)
+    assert (invoice.igst_paise, invoice.total_paise) == (26982, 176882)
     assert (invoice.payment_id, invoice.razorpay_invoice_id) == ("pay_hook1", "inv_hook1")
     assert (invoice.sac_code, invoice.gst_rate_percent) == ("998314", 18)
     assert invoice.buyer["gstin"] == MAHARASHTRA_PROFILE["gstin"]
     assert invoice.buyer["state_name"] == "Maharashtra"
     assert invoice.seller["gstin"] == settings.BILLING_SELLER_GSTIN
-    assert (invoice.plan_slug, invoice.subscription_id) == ("pro", subscription.pk)
+    assert (invoice.plan_slug, invoice.subscription_id) == ("sell", subscription.pk)
     assert invoice.period_end > invoice.period_start
 
 
@@ -244,8 +244,8 @@ def test_same_state_buyer_invoice_splits_cgst_and_sgst(client, workspace, checko
     post_webhook(client, charged_payload())
 
     invoice = Invoice.objects.get(workspace=workspace)
-    assert (invoice.cgst_paise, invoice.sgst_paise, invoice.igst_paise) == (53991, 53991, 0)
-    assert invoice.total_paise == 707882
+    assert (invoice.cgst_paise, invoice.sgst_paise, invoice.igst_paise) == (13491, 13491, 0)
+    assert invoice.total_paise == 176882
 
 
 def test_invoice_follows_the_amount_actually_charged(client, workspace, checkout):
@@ -283,24 +283,24 @@ def test_invoice_of_an_amount_without_an_exact_base_still_adds_up(client, worksp
 def test_charge_on_an_older_razorpay_plan_maps_through_its_saved_copy(
     client, workspace, checkout, settings
 ):
-    """The Pro plan moved to a new Razorpay plan; a renewal on the old one still means Pro."""
+    """The Sell plan moved to a new Razorpay plan; a renewal on the old one still means Sell."""
     BillingProfile.objects.create(workspace=workspace, **MAHARASHTRA_PROFILE)
     settings.RAZORPAY_PLAN_IDS = {}
-    Plan.objects.filter(slug="pro").update(razorpay_plan_id_monthly="plan_NewPro01")
+    Plan.objects.filter(slug="sell").update(razorpay_plan_id_monthly="plan_NewSell01")
     subscription = reload(checkout)
     subscription.checkout_plan_id = None
     subscription.checkout_interval = ""
     subscription.save()
 
-    post_webhook(client, charged_payload())  # on plan_test_pro_monthly, saved as a copy
+    post_webhook(client, charged_payload())  # on plan_test_sell_monthly, saved as a copy
 
     subscription = reload(checkout)
     assert (subscription.status, subscription.plan_id, subscription.interval) == (
         "active",
-        "pro",
+        "sell",
         "monthly",
     )
-    assert Invoice.objects.get(workspace=workspace).total_paise == 707882
+    assert Invoice.objects.get(workspace=workspace).total_paise == 176882
 
 
 @pytest.mark.parametrize(

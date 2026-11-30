@@ -25,8 +25,21 @@ from apps.contacts.models import Contact
 pytestmark = pytest.mark.django_db
 
 BILLING = "/api/v1/billing"
-GROWTH_MONTHLY_PAISE = 249900
-GST_PAISE = 44982  # 18% of 249900
+COMPLETE_MONTHLY_PAISE = 199900
+GST_PAISE = 35982  # 18% of 199900
+
+
+@pytest.fixture(autouse=True)
+def _razorpay_plan_ids(settings):
+    """Test Razorpay plan ids for the current plans (the test settings name only the retired
+    starter/growth/pro)."""
+    settings.RAZORPAY_PLAN_IDS = {
+        **settings.RAZORPAY_PLAN_IDS,
+        **{
+            slug: {"monthly": f"plan_test_{slug}_monthly", "annual": f"plan_test_{slug}_annual"}
+            for slug in ("sell", "engage", "complete")
+        },
+    }
 
 
 @pytest.fixture
@@ -46,7 +59,7 @@ def test_checkout_and_charge_webhook_activate_and_invoice_once(
 
     checkout = owner.post(
         f"{BILLING}/subscription/checkout/",
-        {"plan_id": "growth", "interval": "monthly"},
+        {"plan_id": "complete", "interval": "monthly"},
         format="json",
     )
 
@@ -54,19 +67,19 @@ def test_checkout_and_charge_webhook_activate_and_invoice_once(
     razorpay_id = checkout.json()["subscription_id"]
     assert Subscription.objects.get(workspace=workspace).status == "pending"
     [created] = fake_razorpay.calls_to("create_subscription")
-    assert created["plan_id"] == "plan_test_growth_monthly"
+    assert created["plan_id"] == "plan_test_complete_monthly"
 
     now = timezone.now()
     payload = subscription_event(
         "subscription.charged",
         razorpay_id,
-        plan_id="plan_test_growth_monthly",
+        plan_id="plan_test_complete_monthly",
         current_start=ts(now),
         current_end=ts(now + timedelta(days=30)),
         payment={
             "id": "pay_e2e1",
             "entity": "payment",
-            "amount": GROWTH_MONTHLY_PAISE + GST_PAISE,
+            "amount": COMPLETE_MONTHLY_PAISE + GST_PAISE,
             "currency": "INR",
             "status": "captured",
             "invoice_id": "inv_e2e1",
@@ -81,20 +94,20 @@ def test_checkout_and_charge_webhook_activate_and_invoice_once(
     assert subscription.provider == "razorpay"
     assert (subscription.status, subscription.plan_id, subscription.interval) == (
         "active",
-        "growth",
+        "complete",
         "monthly",
     )
     invoice = Invoice.objects.get(workspace=workspace)  # exactly one
     assert invoice.status == "paid"
-    assert invoice.subtotal_paise == GROWTH_MONTHLY_PAISE
+    assert invoice.subtotal_paise == COMPLETE_MONTHLY_PAISE
     # Maharashtra buyer, Karnataka seller: inter-state, so IGST only.
     assert (invoice.cgst_paise, invoice.sgst_paise, invoice.igst_paise) == (0, 0, GST_PAISE)
-    assert invoice.total_paise == GROWTH_MONTHLY_PAISE + GST_PAISE
+    assert invoice.total_paise == COMPLETE_MONTHLY_PAISE + GST_PAISE
     assert invoice.payment_id == "pay_e2e1"
     assert invoice.payment_provider == "razorpay"
 
     body = owner.get(f"{BILLING}/subscription/").json()
-    assert (body["status"], body["plan"]["id"]) == ("active", "growth")
+    assert (body["status"], body["plan"]["id"]) == ("active", "complete")
     invoices = owner.get(f"{BILLING}/invoices/").json()["results"]
     assert [row["id"] for row in invoices] == [str(invoice.pk)]
 
@@ -114,19 +127,19 @@ def test_cashfree_checkout_and_signed_webhook_activate_and_invoice_once(
     with override_cashfree_client(fake):
         checkout = owner.post(
             f"{BILLING}/subscription/checkout/",
-            {"plan_id": "growth", "interval": "monthly"},
+            {"plan_id": "complete", "interval": "monthly"},
             format="json",
         )
         assert checkout.status_code == 200, checkout.content
         session = checkout.json()
         assert (session["provider"], session["amount_paise"]) == (
             "cashfree",
-            GROWTH_MONTHLY_PAISE + GST_PAISE,
+            COMPLETE_MONTHLY_PAISE + GST_PAISE,
         )
         order_id = session["order_id"]
         assert Subscription.objects.get(workspace=workspace).status == "trialing"
 
-        payload = cashfree_payment_event(order_id, 2948.82, cf_payment_id=885000555)
+        payload = cashfree_payment_event(order_id, 2358.82, cf_payment_id=885000555)
         first = post_cashfree_webhook(client, payload)
         retry = post_cashfree_webhook(client, payload)
         fake.pay(order_id, cf_payment_id="885000555")
@@ -135,11 +148,11 @@ def test_cashfree_checkout_and_signed_webhook_activate_and_invoice_once(
     assert (first.json(), retry.json()) == ({"status": "processed"}, {"status": "duplicate"})
     assert verify.status_code == 200, verify.content
     body = owner.get(f"{BILLING}/subscription/").json()
-    assert (body["status"], body["plan"]["id"]) == ("active", "growth")
+    assert (body["status"], body["plan"]["id"]) == ("active", "complete")
     assert (body["provider"], body["auto_renews"]) == ("cashfree", False)
     invoice = Invoice.objects.get(workspace=workspace)  # exactly one
     assert (invoice.payment_id, invoice.payment_provider) == ("885000555", "cashfree")
-    assert invoice.total_paise == GROWTH_MONTHLY_PAISE + GST_PAISE
+    assert invoice.total_paise == COMPLETE_MONTHLY_PAISE + GST_PAISE
     assert BillingOrder.objects.get(order_id=order_id).status == "paid"
     # Once paid, verify answers from the database without asking Cashfree again.
     assert fake.calls_to("fetch_order") == []

@@ -48,7 +48,7 @@ CHECKOUT = f"{BASE}/subscription/checkout/"
 VERIFY = f"{BASE}/subscription/verify/"
 CANCEL = f"{BASE}/subscription/cancel/"
 
-GROWTH_MONTHLY_TOTAL = 294882  # 249900 + 18% GST (IGST for a Maharashtra buyer)
+COMPLETE_MONTHLY_TOTAL = 235882  # 199900 + 18% GST (IGST for a Maharashtra buyer)
 PREPAID_MESSAGE = "You can switch to auto-pay when your paid period ends."
 
 
@@ -68,7 +68,7 @@ def error(response, status: int) -> dict:
     return response.json()["error"]
 
 
-def pay_once(auth_client, plan_id="growth", interval="monthly") -> dict:
+def pay_once(auth_client, plan_id="complete", interval="monthly") -> dict:
     response = auth_client().post(
         CHECKOUT,
         {"plan_id": plan_id, "interval": interval, "payment_mode": "one_time"},
@@ -113,22 +113,22 @@ def test_one_time_checkout_creates_a_razorpay_order(auth_client, workspace, prof
         "provider": "razorpay",
         "payment_mode": "one_time",
         "name": "UpChatz",
-        "description": "Growth plan: ₹2,499 + 18% GST per month",
+        "description": "Complete plan: ₹1,999 + 18% GST per month",
         "prefill": {"name": profile.legal_name, "email": profile.email},
         "key_id": "rzp_test_key",
         "subscription_id": None,
         "order_id": "order_fake000001",
         "payment_session_id": None,
         "mode": None,
-        "amount_paise": GROWTH_MONTHLY_TOTAL,
+        "amount_paise": COMPLETE_MONTHLY_TOTAL,
     }
     [call] = fake_razorpay.calls_to("create_order")
-    assert (call["amount"], call["currency"]) == (GROWTH_MONTHLY_TOTAL, "INR")
+    assert (call["amount"], call["currency"]) == (COMPLETE_MONTHLY_TOTAL, "INR")
     assert re.fullmatch(r"upc_[0-9a-f]{32}", call["receipt"])
     assert len(call["receipt"]) <= 40
     assert call["notes"] == {
         "workspace_id": str(workspace.pk),
-        "plan": "growth",
+        "plan": "complete",
         "interval": "monthly",
     }
     assert fake_razorpay.calls_to("create_subscription") == []
@@ -136,11 +136,11 @@ def test_one_time_checkout_creates_a_razorpay_order(auth_client, workspace, prof
     assert (order.workspace_id, order.provider, order.plan_id, order.interval) == (
         workspace.pk,
         "razorpay",
-        "growth",
+        "complete",
         "monthly",
     )
     assert (order.amount_paise, order.status, order.payment_session_id) == (
-        GROWTH_MONTHLY_TOTAL,
+        COMPLETE_MONTHLY_TOTAL,
         "created",
         "",
     )
@@ -157,7 +157,7 @@ def test_one_time_amount_follows_the_gst_setting(auth_client, profile, settings)
     settings.BILLING_GST_ENABLED = False
     RazorpayPlan.objects.all().delete()  # the fake prices plans for the current GST setting
 
-    assert pay_once(auth_client)["amount_paise"] == 249900
+    assert pay_once(auth_client)["amount_paise"] == 199900
 
 
 @pytest.mark.parametrize("gst_enabled", [True, False])
@@ -166,24 +166,24 @@ def test_pay_once_charges_the_razorpay_plan_amount(
 ):
     settings.BILLING_GST_ENABLED = gst_enabled
     RazorpayPlan.objects.all().delete()
-    fake_razorpay.add_plan("plan_test_growth_monthly", amount=GROWTH_MONTHLY_TOTAL)
+    fake_razorpay.add_plan("plan_test_complete_monthly", amount=COMPLETE_MONTHLY_TOTAL)
 
     session = pay_once(auth_client)
 
-    # With GST on, 2,499.00 + 18% = 2,948.82 is a base that adds up exactly.
-    assert session["amount_paise"] == GROWTH_MONTHLY_TOTAL
-    assert fake_razorpay.calls_to("create_order")[0]["amount"] == GROWTH_MONTHLY_TOTAL
+    # With GST on, 1,999.00 + 18% = 2,358.82 is a base that adds up exactly.
+    assert session["amount_paise"] == COMPLETE_MONTHLY_TOTAL
+    assert fake_razorpay.calls_to("create_order")[0]["amount"] == COMPLETE_MONTHLY_TOTAL
 
 
 @pytest.mark.parametrize("payment_mode", ["one_time", "autopay"])
 def test_checkout_of_an_unconfigured_interval_is_plan_unavailable(
     auth_client, profile, settings, fake_razorpay, payment_mode
 ):
-    settings.RAZORPAY_PLAN_IDS = {"growth": {"monthly": "plan_test_growth_monthly"}}
+    settings.RAZORPAY_PLAN_IDS = {"complete": {"monthly": "plan_test_complete_monthly"}}
 
     response = auth_client().post(
         CHECKOUT,
-        {"plan_id": "growth", "interval": "annual", "payment_mode": payment_mode},
+        {"plan_id": "complete", "interval": "annual", "payment_mode": payment_mode},
         format="json",
     )
 
@@ -196,11 +196,11 @@ def test_checkout_of_an_unconfigured_interval_is_plan_unavailable(
 def test_checkout_of_a_missing_razorpay_plan_is_plan_unavailable(
     auth_client, profile, fake_razorpay, payment_mode
 ):
-    Plan.objects.filter(slug="growth").update(razorpay_plan_id_monthly="plan_gone")
+    Plan.objects.filter(slug="complete").update(razorpay_plan_id_monthly="plan_gone")
 
     response = auth_client().post(
         CHECKOUT,
-        {"plan_id": "growth", "interval": "monthly", "payment_mode": payment_mode},
+        {"plan_id": "complete", "interval": "monthly", "payment_mode": payment_mode},
         format="json",
     )
 
@@ -217,7 +217,7 @@ def test_checkout_while_razorpay_cant_price_the_plan_is_upstream_unavailable(
 
     response = auth_client().post(
         CHECKOUT,
-        {"plan_id": "growth", "interval": "monthly", "payment_mode": payment_mode},
+        {"plan_id": "complete", "interval": "monthly", "payment_mode": payment_mode},
         format="json",
     )
 
@@ -226,20 +226,20 @@ def test_checkout_while_razorpay_cant_price_the_plan_is_upstream_unavailable(
 
 
 def test_autopay_checkout_uses_the_plan_field(auth_client, profile, fake_razorpay):
-    fake_razorpay.add_plan("plan_NewGrowth01", amount=GROWTH_MONTHLY_TOTAL)
-    Plan.objects.filter(slug="growth").update(razorpay_plan_id_monthly="plan_NewGrowth01")
+    fake_razorpay.add_plan("plan_NewComplete01", amount=COMPLETE_MONTHLY_TOTAL)
+    Plan.objects.filter(slug="complete").update(razorpay_plan_id_monthly="plan_NewComplete01")
 
     response = auth_client().post(
-        CHECKOUT, {"plan_id": "growth", "interval": "monthly"}, format="json"
+        CHECKOUT, {"plan_id": "complete", "interval": "monthly"}, format="json"
     )
 
     assert response.status_code == 200, response.content
-    assert fake_razorpay.calls_to("create_subscription")[0]["plan_id"] == "plan_NewGrowth01"
+    assert fake_razorpay.calls_to("create_subscription")[0]["plan_id"] == "plan_NewComplete01"
 
 
 def test_razorpay_defaults_to_autopay(auth_client, profile, fake_razorpay):
     response = auth_client().post(
-        CHECKOUT, {"plan_id": "growth", "interval": "monthly"}, format="json"
+        CHECKOUT, {"plan_id": "complete", "interval": "monthly"}, format="json"
     )
 
     session = response.json()
@@ -252,9 +252,9 @@ def test_cashfree_defaults_to_one_time(auth_client, workspace, settings, fake_ca
     settings.BILLING_PROVIDER = "cashfree"
     BillingProfile.objects.create(workspace=workspace, phone="+919876543210", **MAHARASHTRA_PROFILE)
 
-    default = auth_client().post(CHECKOUT, {"plan_id": "growth", "interval": "monthly"})
+    default = auth_client().post(CHECKOUT, {"plan_id": "complete", "interval": "monthly"})
     explicit = auth_client().post(
-        CHECKOUT, {"plan_id": "growth", "interval": "monthly", "payment_mode": "one_time"}
+        CHECKOUT, {"plan_id": "complete", "interval": "monthly", "payment_mode": "one_time"}
     )
 
     for response in (default, explicit):
@@ -269,7 +269,7 @@ def test_autopay_on_cashfree_is_invalid(auth_client, profile, settings, fake_cas
     settings.BILLING_PROVIDER = "cashfree"
 
     response = auth_client().post(
-        CHECKOUT, {"plan_id": "growth", "interval": "monthly", "payment_mode": "autopay"}
+        CHECKOUT, {"plan_id": "complete", "interval": "monthly", "payment_mode": "autopay"}
     )
 
     body = error(response, 400)
@@ -280,7 +280,7 @@ def test_autopay_on_cashfree_is_invalid(auth_client, profile, settings, fake_cas
 
 def test_unknown_payment_mode_is_invalid(auth_client, profile):
     response = auth_client().post(
-        CHECKOUT, {"plan_id": "growth", "interval": "monthly", "payment_mode": "monthly"}
+        CHECKOUT, {"plan_id": "complete", "interval": "monthly", "payment_mode": "monthly"}
     )
 
     assert "payment_mode" in error(response, 400)["details"]
@@ -290,7 +290,7 @@ def test_one_time_checkout_needs_a_complete_profile(auth_client, workspace, fake
     BillingProfile.objects.create(workspace=workspace, legal_name="Asha Traders")
 
     response = auth_client().post(
-        CHECKOUT, {"plan_id": "growth", "interval": "monthly", "payment_mode": "one_time"}
+        CHECKOUT, {"plan_id": "complete", "interval": "monthly", "payment_mode": "one_time"}
     )
 
     assert error(response, 409)["code"] == "billing_profile_required"
@@ -301,7 +301,7 @@ def test_one_time_checkout_reports_razorpay_outages(auth_client, profile, fake_r
     fake_razorpay.fail_with = RazorpayError("Gateway down", status_code=503)
 
     response = auth_client().post(
-        CHECKOUT, {"plan_id": "growth", "interval": "monthly", "payment_mode": "one_time"}
+        CHECKOUT, {"plan_id": "complete", "interval": "monthly", "payment_mode": "one_time"}
     )
 
     assert error(response, 503)["code"] == "upstream_unavailable"
@@ -317,7 +317,7 @@ def test_one_time_is_refused_while_autopay_is_active(
     make_autopay_active(workspace)
 
     response = auth_client().post(
-        CHECKOUT, {"plan_id": "growth", "interval": "monthly", "payment_mode": "one_time"}
+        CHECKOUT, {"plan_id": "complete", "interval": "monthly", "payment_mode": "one_time"}
     )
 
     body = error(response, 409)
@@ -333,7 +333,7 @@ def test_autopay_waits_for_the_prepaid_period_to_end(
     make_prepaid(workspace)
 
     response = auth_client().post(
-        CHECKOUT, {"plan_id": "growth", "interval": "monthly", "payment_mode": "autopay"}
+        CHECKOUT, {"plan_id": "complete", "interval": "monthly", "payment_mode": "autopay"}
     )
 
     body = error(response, 409)
@@ -347,7 +347,7 @@ def test_an_active_prepaid_plan_may_pay_once_again(
 ):
     make_prepaid(workspace)
 
-    assert pay_once(auth_client, "pro", "annual")["order_id"] == "order_fake000001"
+    assert pay_once(auth_client, "sell", "annual")["order_id"] == "order_fake000001"
 
 
 def test_autopay_after_a_prepaid_period_ends_clears_prepaid(
@@ -358,7 +358,7 @@ def test_autopay_after_a_prepaid_period_ends_clears_prepaid(
     expired.save()
     subscription_id = (
         auth_client()
-        .post(CHECKOUT, {"plan_id": "pro", "interval": "monthly"}, format="json")
+        .post(CHECKOUT, {"plan_id": "sell", "interval": "monthly"}, format="json")
         .json()["subscription_id"]
     )
     now = timezone.now()
@@ -374,7 +374,7 @@ def test_autopay_after_a_prepaid_period_ends_clears_prepaid(
     )
 
     body = auth_client().get(SUBSCRIPTION).json()
-    assert (body["status"], body["plan"]["id"]) == ("active", "pro")
+    assert (body["status"], body["plan"]["id"]) == ("active", "sell")
     assert (body["provider"], body["payment_mode"], body["auto_renews"]) == (
         "razorpay",
         "autopay",
@@ -391,7 +391,7 @@ def test_cancelling_an_autopay_checkout_after_a_prepaid_plan_cancels_it_at_razor
     expired.save()
     subscription_id = (
         auth_client()
-        .post(CHECKOUT, {"plan_id": "pro", "interval": "monthly"}, format="json")
+        .post(CHECKOUT, {"plan_id": "sell", "interval": "monthly"}, format="json")
         .json()["subscription_id"]
     )
 
@@ -414,7 +414,11 @@ def test_verify_paid_order_activates_a_prepaid_plan(auth_client, workspace, prof
 
     assert response.status_code == 200, response.content
     body = response.json()
-    assert (body["status"], body["plan"]["id"], body["interval"]) == ("active", "growth", "monthly")
+    assert (body["status"], body["plan"]["id"], body["interval"]) == (
+        "active",
+        "complete",
+        "monthly",
+    )
     assert (body["provider"], body["payment_mode"], body["auto_renews"]) == (
         "razorpay",
         "one_time",
@@ -428,7 +432,7 @@ def test_verify_paid_order_activates_a_prepaid_plan(auth_client, workspace, prof
     assert approx(subscription.current_period_end, now + timedelta(days=30))
     invoice = Invoice.objects.get(workspace=workspace)
     assert (invoice.payment_id, invoice.payment_provider) == ("pay_once0001", "razorpay")
-    assert (invoice.status, invoice.total_paise) == ("paid", GROWTH_MONTHLY_TOTAL)
+    assert (invoice.status, invoice.total_paise) == ("paid", COMPLETE_MONTHLY_TOTAL)
     assert (invoice.period_start, invoice.period_end) == (
         subscription.current_period_start,
         subscription.current_period_end,
@@ -488,7 +492,7 @@ def test_verify_another_workspaces_order_fails(auth_client, workspace, profile, 
         workspace=other,
         provider="razorpay",
         order_id=entity["id"],
-        plan_id="growth",
+        plan_id="complete",
         interval="monthly",
         amount_paise=100,
     )
@@ -505,7 +509,7 @@ def test_verify_a_cashfree_order_id_as_razorpay_fails(auth_client, workspace, pr
         workspace=workspace,
         provider="cashfree",
         order_id="upc_cashfree1",
-        plan_id="growth",
+        plan_id="complete",
         interval="monthly",
         amount_paise=100,
     )
@@ -586,14 +590,14 @@ def test_paying_again_for_the_same_plan_extends_the_period(
 
 
 def test_changing_plan_starts_a_new_period(auth_client, workspace, profile, fake_razorpay):
-    make_razorpay_prepaid_active(workspace, plan="growth", interval="monthly", days_left=20)
-    order_id = paid_order(auth_client, fake_razorpay, plan_id="pro", interval="annual")
+    make_razorpay_prepaid_active(workspace, plan="complete", interval="monthly", days_left=20)
+    order_id = paid_order(auth_client, fake_razorpay, plan_id="sell", interval="annual")
 
     auth_client().post(VERIFY, verify_body(order_id), format="json")
 
     subscription = Subscription.objects.get(workspace=workspace)
     now = timezone.now()
-    assert (subscription.plan_id, subscription.interval) == ("pro", "annual")
+    assert (subscription.plan_id, subscription.interval) == ("sell", "annual")
     assert approx(subscription.current_period_start, now)
     assert approx(subscription.current_period_end, now + timedelta(days=365))
 
@@ -603,7 +607,7 @@ def test_paying_once_replaces_an_open_autopay_checkout(
 ):
     subscription_id = (
         auth_client()
-        .post(CHECKOUT, {"plan_id": "pro", "interval": "monthly"}, format="json")
+        .post(CHECKOUT, {"plan_id": "sell", "interval": "monthly"}, format="json")
         .json()["subscription_id"]
     )
     order_id = paid_order(auth_client, fake_razorpay)
@@ -628,7 +632,7 @@ def test_order_paid_webhook_fulfils_the_order(auth_client, client, workspace, pr
 
     response = post_webhook(
         client,
-        order_paid_event(order_id, GROWTH_MONTHLY_TOTAL, created_at=ts(paid_at)),
+        order_paid_event(order_id, COMPLETE_MONTHLY_TOTAL, created_at=ts(paid_at)),
         event_id="evt_order1",
     )
 
@@ -648,7 +652,7 @@ def test_order_paid_webhook_fulfils_the_order(auth_client, client, workspace, pr
 
 def test_order_paid_retries_and_repeats_fulfil_once(auth_client, client, workspace, profile):
     order_id = pay_once(auth_client)["order_id"]
-    payload = order_paid_event(order_id, GROWTH_MONTHLY_TOTAL)
+    payload = order_paid_event(order_id, COMPLETE_MONTHLY_TOTAL)
 
     first = post_webhook(client, payload, event_id="evt_order1")
     retry = post_webhook(client, payload, event_id="evt_order1")
@@ -668,7 +672,7 @@ def test_order_paid_retries_and_repeats_fulfil_once(auth_client, client, workspa
 def test_verify_and_webhook_fulfil_once(auth_client, client, workspace, profile, fake_razorpay):
     order_id = paid_order(auth_client, fake_razorpay, payment_id="pay_order0001")
 
-    post_webhook(client, order_paid_event(order_id, GROWTH_MONTHLY_TOTAL))
+    post_webhook(client, order_paid_event(order_id, COMPLETE_MONTHLY_TOTAL))
     response = auth_client().post(VERIFY, verify_body(order_id, "pay_order0001"), format="json")
 
     assert response.status_code == 200, response.content

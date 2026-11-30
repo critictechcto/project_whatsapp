@@ -2,7 +2,7 @@ import pytest
 from django.core.cache import cache
 
 from apps.billing.cashfree import FakeCashfreeClient, override_cashfree_client
-from apps.billing.plans import ensure_default_plans
+from apps.billing.plans import DEFAULT_PLANS, LEGACY_PLAN_SLUGS, ensure_default_plans
 from apps.billing.razorpay import FakeRazorpayClient, override_razorpay_client
 
 from .helpers import seed_razorpay_plans
@@ -25,7 +25,18 @@ def fake_cashfree():
 
 
 @pytest.fixture(autouse=True)
-def _default_plans(request):
+def _razorpay_plan_ids(settings):
+    """Test Razorpay plan ids (``plan_test_<slug>_<interval>``) for the current plans and the
+    retired ones (existing legacy subscriptions still map through them)."""
+    slugs = (*(spec["slug"] for spec in DEFAULT_PLANS), *LEGACY_PLAN_SLUGS)
+    settings.RAZORPAY_PLAN_IDS = {
+        slug: {"monthly": f"plan_test_{slug}_monthly", "annual": f"plan_test_{slug}_annual"}
+        for slug in slugs
+    }
+
+
+@pytest.fixture(autouse=True)
+def _default_plans(request, _razorpay_plan_ids):
     """Transactional tests elsewhere flush the migration-seeded plans; restore them. Their
     Razorpay plans are saved as already fetched; tests about fetching delete the copies."""
     marker = request.node.get_closest_marker("django_db")
