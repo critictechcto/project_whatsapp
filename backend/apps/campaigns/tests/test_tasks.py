@@ -13,6 +13,8 @@ from apps.message_templates.models import MessageTemplate
 from apps.whatsapp.models import PhoneNumber
 from common.exceptions import FeatureNotAvailable
 
+from .conftest import only_campaigns, set_plan
+
 pytestmark = pytest.mark.django_db
 
 
@@ -217,7 +219,7 @@ def test_scheduled_campaign_pauses_when_the_plan_lost_scheduling(
 ):
     campaign, _ = launched(1, scheduled_at=timezone.now() + timedelta(hours=1))
     # Scheduled on the trial; at send time the plan no longer includes scheduling.
-    monkeypatch.setattr(entitlements, "has_feature", lambda workspace, feature: False)
+    monkeypatch.setattr(entitlements, "has_feature", only_campaigns)
     Campaign.objects.filter(pk=campaign.pk).update(
         scheduled_at=timezone.now() - timedelta(minutes=1)
     )
@@ -238,10 +240,33 @@ def test_scheduled_campaign_pauses_when_the_plan_lost_scheduling(
     assert len(fake_graph.calls_to("send_message")) == 1
 
 
+def test_scheduled_campaign_pauses_when_the_plan_lost_campaigns(
+    launched, workspace, commit, fake_graph
+):
+    campaign, _ = launched(1, scheduled_at=timezone.now() + timedelta(hours=1))
+    set_plan(workspace, "sell")  # downgraded to a plan without campaigns
+    Campaign.objects.filter(pk=campaign.pk).update(
+        scheduled_at=timezone.now() - timedelta(minutes=1)
+    )
+    with commit():
+        assert tasks.start_due.apply().get() == 0
+
+    campaign.refresh_from_db()
+    assert campaign.status == Campaign.Status.PAUSED
+    assert campaign.started_at is None
+    assert campaign.last_error == services.CAMPAIGNS_START_BLOCKED
+    assert fake_graph.calls_to("send_message") == []
+
+    with pytest.raises(FeatureNotAvailable):
+        services.resume(campaign)
+    campaign.refresh_from_db()
+    assert campaign.status == Campaign.Status.PAUSED
+
+
 def test_resume_into_a_future_schedule_needs_the_plan_feature(launched, monkeypatch):
     campaign, _ = launched(1, scheduled_at=timezone.now() + timedelta(hours=1))
     services.pause(campaign)
-    monkeypatch.setattr(entitlements, "has_feature", lambda workspace, feature: False)
+    monkeypatch.setattr(entitlements, "has_feature", only_campaigns)
 
     with pytest.raises(FeatureNotAvailable):
         services.resume(campaign)

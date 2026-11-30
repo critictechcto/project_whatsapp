@@ -1,5 +1,9 @@
 import pytest
 
+from apps.billing import entitlements
+from apps.billing import services as billing_services
+from apps.billing.models import Subscription
+from apps.billing.plans import ensure_default_plans
 from apps.campaigns import services
 from apps.campaigns.factories import CampaignFactory
 from apps.campaigns.models import CampaignRecipient
@@ -25,6 +29,19 @@ MAPPING = {
 
 def tag_audience(*tags, match="any") -> dict:
     return {"tag_ids": [str(tag.pk) for tag in tags], "match": match, "contact_ids": []}
+
+
+def only_campaigns(workspace, feature: str) -> bool:
+    """``entitlements.has_feature`` stand-in: campaigns allowed, scheduling (and the rest) not."""
+    return feature == entitlements.CAMPAIGNS
+
+
+def set_plan(workspace, slug: str) -> None:
+    """Put the workspace's subscription on plan ``slug`` (the fixture starts on the trial)."""
+    ensure_default_plans()  # a transactional test elsewhere may have flushed the seeded rows
+    subscription = billing_services.get_subscription(workspace)
+    Subscription.objects.filter(pk=subscription.pk).update(plan_id=slug)
+    entitlements.clear_cache(workspace)
 
 
 @pytest.fixture

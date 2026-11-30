@@ -1,7 +1,7 @@
 """Campaign API (docs/contracts/wave-2.md)."""
 
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import status as http_status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -20,6 +20,15 @@ from .serializers import (
     CampaignWriteSerializer,
     LaunchCampaignSerializer,
 )
+
+CAMPAIGNS_FEATURE_NOTE = (
+    " Needs the plan's `campaigns` feature (409 `feature_not_available`, "
+    '`details: {"feature": "campaigns"}`).'
+)
+
+
+def _conflict(description: str) -> dict:
+    return {409: OpenApiResponse(description=description)}
 
 
 def _status_filter(request, allowed) -> str | None:
@@ -73,10 +82,14 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
     @extend_schema(
         operation_id="campaigns_create",
         request=CampaignWriteSerializer,
-        responses={201: CampaignSerializer},
-        description="Create a draft campaign.",
+        responses={
+            201: CampaignSerializer,
+            **_conflict("`feature_not_available`: the plan lacks `campaigns`"),
+        },
+        description="Create a draft campaign." + CAMPAIGNS_FEATURE_NOTE,
     )
     def create(self, request):
+        services.require_campaigns(self.workspace)
         data = self.validated(CampaignWriteSerializer)
         campaign = services.create_campaign(self.workspace, data, actor=request.user)
         return self.respond(campaign, http_status.HTTP_201_CREATED)
@@ -127,8 +140,20 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
     @extend_schema(
         operation_id="campaigns_launch_create",
         request=LaunchCampaignSerializer,
-        responses=CampaignSerializer,
-        description="Schedule or start sending. The template must be approved by Meta.",
+        responses={
+            200: CampaignSerializer,
+            **_conflict(
+                "`feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns` "
+                "for a future send), `invalid_campaign_transition`, `template_not_approved`, "
+                "`whatsapp_not_connected`"
+            ),
+        },
+        description=(
+            "Schedule or start sending. The template must be approved by Meta."
+            + CAMPAIGNS_FEATURE_NOTE
+            + " Scheduling also needs `scheduled_campaigns` "
+            '(`details: {"feature": "scheduled_campaigns"}`).'
+        ),
     )
     @action(detail=True, methods=["post"])
     def launch(self, request, pk=None):
@@ -146,7 +171,20 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
         return self.respond(services.pause(self.get_object()))
 
     @extend_schema(
-        operation_id="campaigns_resume_create", request=None, responses=CampaignSerializer
+        operation_id="campaigns_resume_create",
+        request=None,
+        responses={
+            200: CampaignSerializer,
+            **_conflict(
+                "`feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns` "
+                "to resume into a future schedule), `invalid_campaign_transition`, "
+                "`template_not_approved`, `whatsapp_not_connected`"
+            ),
+        },
+        description=(
+            "Continue a paused campaign: it sends now, or goes back to `scheduled` when it never "
+            "started and its send time is still ahead." + CAMPAIGNS_FEATURE_NOTE
+        ),
     )
     @action(detail=True, methods=["post"])
     def resume(self, request, pk=None):
