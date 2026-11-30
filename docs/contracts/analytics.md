@@ -5,9 +5,10 @@ The backend `apps.analytics` agent implements this document; the dashboard `feat
 ## Access and plans
 
 - Every endpoint is `GET`, readable by any member (viewer and up).
-- New plan feature **`analytics`** (`apps.billing.entitlements.ANALYTICS`), included in **Growth and Pro**, not Starter (matches "Delivery, read & reply analytics" in `frontend/src/config/site.ts`). A billing migration adds it to existing `growth` and `pro` plan rows. Without it every endpoint returns 409 `feature_not_available` with `details: {"feature": "analytics"}`.
-- The `commerce` report additionally requires the `commerce` feature (409 `feature_not_available`, `details.feature = "commerce"`).
-- Trial workspaces are on Growth, so they see analytics.
+- Plan feature **`analytics`** (`apps.billing.entitlements.ANALYTICS`) is on **every current plan** (Sell, Engage, Complete; legacy Growth and Pro, not legacy Starter). Without it every endpoint except `meta-spend/` returns 409 `feature_not_available` with `details: {"feature": "analytics"}`.
+- The `commerce` report additionally requires the `commerce` feature (409 `feature_not_available`, `details.feature = "commerce"`), and the `campaigns` report (and its export) the `campaigns` feature (`details.feature = "campaigns"`). The `overview/` campaign figures stay but are 0 without campaigns.
+- `meta-spend/` needs no plan feature: every member of any workspace may read it (it helps them avoid surprise Meta bills).
+- Trial workspaces are on Complete, so they see every report.
 
 ## Date range (every endpoint)
 
@@ -103,6 +104,25 @@ A message counts on the day of its `created_at` (in the workspace time zone). St
 | `top_products` | `AnalyticsProductRow[]` `{product_id: uuid \| null, name: string, quantity: int, revenue_paise: int}[]` — top 10 by revenue from paid orders' items |
 
 Name the payment-method field enum `AnalyticsPaymentMethodEnum` (`online`, `cod`, blank allowed) in `schema_enums.py`. Use the existing enum component for order status from the orders app schema (do not register a duplicate).
+
+### `GET meta-spend/?month=YYYY-MM` → `AnalyticsMetaSpend` (added 2026-11-30)
+
+An estimate of what Meta will bill the workspace's own WABA for one calendar month, so sellers aren't surprised: UpChatz never bills these charges. Does **not** take `from`/`to`. `month` defaults to the current month in the workspace time zone; it may not be in the future or more than 12 months back (400 `invalid`). Month boundaries are in the workspace time zone.
+
+Counting (outbound `inbox.Message` rows created in the month, grouped by WhatsApp number and `pricing_category` as stored from Meta's status webhooks):
+- `messages` = outbound messages with that category; `billable` = those Meta marked `billable=true`; `unknown` = those with `billable` still null.
+- `estimated_paise` = `billable` × the category's rate in `WHATSAPP_RATE_CARD_INR` (INR → paise, rounded half up per category row). Meta's own `billable` flag already reflects free messages, so the free tier is never subtracted twice.
+- For `service`, `free_used` = min(`messages`, `WHATSAPP_FREE_SERVICE_PER_NUMBER`) per number, for display.
+- Categories are lower-case: `marketing`, `utility`, `authentication`, `service`, plus any other value Meta sends (shown as-is).
+
+| Component | Fields |
+|---|---|
+| `AnalyticsMetaSpend` | `month` (string `YYYY-MM`), `time_zone`, `rates_as_of` (date), `free_service_per_number` (int), `rates` (`{category: decimal string}`), `numbers` (`AnalyticsMetaSpendNumber[]`, every connected number of the workspace, also with zero usage), `total_estimated_paise` (int), `payment_issue` (`AnalyticsPaymentIssue`) |
+| `AnalyticsMetaSpendNumber` | `phone_number_id` (uuid), `display_phone_number` (string), `categories` (`AnalyticsMetaSpendCategory[]`), `service_free_used` (int), `estimated_paise` (int) |
+| `AnalyticsMetaSpendCategory` | `category` (string), `messages`, `billable`, `unknown` (int), `estimated_paise` (int) |
+| `AnalyticsPaymentIssue` | `failed_last_7_days` (int: outbound messages that failed with Meta error `131042`, "Business eligibility payment issue", in the last 7 days), `last_failed_at` (datetime or null) |
+
+The dashboard shows a banner when `payment_issue.failed_last_7_days > 0`: Meta is refusing to deliver until a valid payment method is added in WhatsApp Manager. Cache 60 s like the other reports.
 
 ### `GET export/?report=messages|templates|campaigns|team|commerce` → `text/csv`
 

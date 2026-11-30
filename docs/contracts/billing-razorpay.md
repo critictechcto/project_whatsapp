@@ -77,7 +77,7 @@ Razorpay is the only source of plan prices. UpChatz stores no price of its own: 
   This applies to both payment modes. Pay once charges `compute_gst(price)`, the same amount as the Razorpay plan.
 - **New public endpoint `GET /api/v1/billing/public-plans/`** (operation id `billing_public_plans_list`):
   - No authentication and no workspace header. `AllowAny`, throttled per IP with scope `public_plans` (60/min).
-  - Returns `{"gst_rate_percent": int, "plans": Plan[]}` for active plans in `sort_order`.
+  - Returns `{"gst_rate_percent": int, "plans": Plan[], "meta_rates": MetaRates}` for active plans in `sort_order`. `MetaRates` (added 2026-11-30, for the landing cost calculator) is `{"marketing", "utility", "authentication", "service"}` as decimal strings in INR per message before GST, from `WHATSAPP_RATE_CARD_INR`, plus `free_service_per_number` (int, `WHATSAPP_FREE_SERVICE_PER_NUMBER`) and `as_of` (date, `WHATSAPP_RATES_AS_OF`).
   - Headers: `Access-Control-Allow-Origin: *` (never with credentials) and `Cache-Control: public, max-age=300`.
 
 ### Website and dashboard
@@ -85,8 +85,25 @@ Razorpay is the only source of plan prices. UpChatz stores no price of its own: 
 - **`config/site.ts`** keeps the marketing copy per plan (blurb, limits text, feature list, recommended) but no prices. `ANNUAL_MONTHS_CHARGED` is removed.
 - **Landing pricing:** after hydration, the section fetches `public-plans` from `VITE_PRICING_API_URL`. When that is unset in live mode it uses `VITE_API_URL`; in mock mode without it there is no fetch and the placeholder shows.
   - Until prices arrive, or if the fetch fails, each card shows a placeholder instead of a number, with a note that prices are shown after sign-up.
-  - The annual toggle's "N months free" is computed from the fetched prices and left out when they're unknown.
+  - The annual toggle's "Save N%" is computed from the fetched prices (the largest saving across plans, rounded down) and left out when they're unknown.
   - The server and the first client render are identical (no fetch during render).
 - **CSP:** `scripts/csp.mjs` adds the pricing origin to `connect-src`. The Pages workflow sets `VITE_PRICING_API_URL=https://app.upchatz.com`.
 - **Terms page:** no longer lists prices. It points to the pricing page and the dashboard.
-- **Dashboard Plans page:** an interval without a price shows "Not available" and can't be checked out. "N months free" is computed per plan from its two prices.
+- **Dashboard Plans page:** an interval without a price shows "Not available" and can't be checked out. "Save N%" is computed per plan from its two prices.
+
+## Plan catalogue: Sell / Engage / Complete (decided 2026-11-30)
+
+Research and reasons: `docs/product/pricing-research.md`. Prices live in Razorpay plans (before GST); the owner creates them and sets their ids in Django admin.
+
+| Slug | Name | Monthly | Annual (20% off) | `whatsapp_numbers` | `members` | `contacts` | Features |
+|---|---|---|---|---|---|---|---|
+| `sell` | Sell | ₹1,499 | ₹14,390 | 1 | 3 | unlimited (`null`) | `commerce`, `analytics` |
+| `engage` | Engage | ₹999 | ₹9,590 | 1 | 3 | unlimited | `campaigns`, `scheduled_campaigns`, `keyword_automations`, `analytics` |
+| `complete` | Complete | ₹1,999 | ₹19,190 | 2 | 5 | unlimited | `commerce`, `campaigns`, `scheduled_campaigns`, `keyword_automations`, `analytics` |
+
+- Sort order: Sell 10, Engage 20, Complete 30. `TRIAL_PLAN_SLUG = "complete"` (14 days).
+- The inbox, templates, contacts, CSV import, consent, welcome/away rules and number health are on every plan (not gated).
+- Legacy plans `starter`, `growth` and `pro` stay in the table with `is_active=False` (billing migration 0008): they leave `public-plans` and checkout, while existing subscriptions and trials keep them until the business changes plan.
+- Bigger teams: "Talk to sales"; limits are raised per workspace by the owner in admin. No add-ons yet.
+- Dashboard Plans page: when no plan is chosen yet, it preselects from the workspace goals — only `sell` → Sell; `marketing` and/or `support` without `sell` → Engage; `sell` plus another goal → Complete; no goals → Complete.
+- `api_access` is on no plan until the developer API is built.
