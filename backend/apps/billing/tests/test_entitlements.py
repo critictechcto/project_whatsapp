@@ -74,7 +74,7 @@ def test_a_complete_trial_includes_every_built_feature(workspace):
 @pytest.mark.parametrize(
     ("plan", "features"),
     [
-        ("seller", [COMMERCE, ANALYTICS]),
+        ("seller", [COMMERCE, ANALYTICS, "chatbot_flows"]),
         ("marketer", [CAMPAIGNS, "scheduled_campaigns", "keyword_automations", ANALYTICS]),
         (
             "complete",
@@ -123,8 +123,12 @@ def test_entitled_statuses_get_the_plan(workspace, status):
     set_status(workspace, status, plan="seller")
     ContactFactory.create_batch(2, workspace=workspace)
 
-    # Seller includes the store and analytics.
-    assert [f for f in FEATURES if entitlements.has_feature(workspace, f)] == [COMMERCE, ANALYTICS]
+    # Seller includes the store, analytics and chatbot flows.
+    assert [f for f in FEATURES if entitlements.has_feature(workspace, f)] == [
+        COMMERCE,
+        ANALYTICS,
+        "chatbot_flows",
+    ]
     assert entitlements.remaining_quota(workspace, WHATSAPP_NUMBERS) == 1
     assert entitlements.remaining_quota(workspace, MEMBERS) == 2  # the owner uses one of three
     assert entitlements.remaining_quota(workspace, CONTACTS) is None

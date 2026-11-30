@@ -131,7 +131,7 @@ def test_plans_list_prices_limits_and_features(auth_client):
         "monthly_price_paise": 149900,
         "annual_price_paise": 1499000,
         "limits": {"whatsapp_numbers": 1, "members": 3, "contacts": None},
-        "features": ["commerce", "analytics"],
+        "features": ["commerce", "analytics", "chatbot_flows"],
     }
     assert plans["marketer"] == {
         "id": "marketer",

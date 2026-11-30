@@ -25,7 +25,7 @@ export const mockPlans: Plan[] = [
     monthly_price_paise: 149_900,
     annual_price_paise: 1_439_000,
     limits: { whatsapp_numbers: 1, members: 3, contacts: null },
-    features: ['commerce', 'analytics'],
+    features: ['commerce', 'analytics', 'chatbot_flows'],
   },
   {
     id: 'complete',

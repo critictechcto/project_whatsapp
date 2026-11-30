@@ -17,8 +17,7 @@ TRIAL_DAYS = 14
 COMMERCE_FEATURE = "commerce"
 ANALYTICS_FEATURE = "analytics"
 CAMPAIGNS_FEATURE = "campaigns"
-# Chatbot flows: on Complete (and legacy Growth/Pro) until the final plans are decided; migration
-# 0010 adds it.
+# Chatbot flows: on Seller and Complete (and legacy Growth/Pro); migrations 0010 and 0011 add it.
 CHATBOT_FLOWS_FEATURE = "chatbot_flows"
 _MARKETING_FEATURES = [CAMPAIGNS_FEATURE, "scheduled_campaigns", "keyword_automations"]
 LEGACY_PLAN_SLUGS = ("starter", "growth", "pro")
@@ -35,7 +34,7 @@ DEFAULT_PLANS: tuple[dict, ...] = (
         "slug": "seller",
         "name": "Seller",
         "limits": {"whatsapp_numbers": 1, "members": 3, "contacts": None},
-        "features": [COMMERCE_FEATURE, ANALYTICS_FEATURE],
+        "features": [COMMERCE_FEATURE, ANALYTICS_FEATURE, CHATBOT_FLOWS_FEATURE],
         "sort_order": 20,
     },
     {
