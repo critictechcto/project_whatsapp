@@ -120,7 +120,7 @@ def trial_plan() -> Plan:
 
 
 def get_subscription(workspace, *, for_update: bool = False) -> Subscription:
-    """The workspace's subscription, created on first use as a 14-day Growth trial (no card)."""
+    """The workspace's subscription, created on first use as a 14-day Complete trial (no card)."""
     queryset = Subscription.objects.select_related("plan")
     if for_update:
         queryset = queryset.select_for_update(of=("self",))

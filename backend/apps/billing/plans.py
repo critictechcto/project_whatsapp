@@ -1,46 +1,44 @@
 """The default plan catalogue (names, limits, features). Prices come from Razorpay plans
 (``apps.billing.prices``); the marketing copy in ``frontend/src/config/site.ts`` must match.
 
-The data migration ``0002_seed_plans`` seeds the same values; :func:`ensure_default_plans`
-re-creates missing rows (for example after a transactional test flushed the table) without
-overwriting plans an admin has edited.
+The data migration ``0008_sell_engage_complete_plans`` seeds the same values;
+:func:`ensure_default_plans` re-creates missing rows (for example after a transactional test
+flushed the table) without overwriting plans an admin has edited.
 """
 
-TRIAL_PLAN_SLUG = "growth"
+TRIAL_PLAN_SLUG = "complete"
 TRIAL_DAYS = 14
 
-# Every plan includes the WhatsApp store (migration 0003 adds it to existing rows). Analytics is
-# on Growth and Pro only (migration 0004 adds it to existing rows).
+# Plans split by what the business does (docs/contracts/billing-razorpay.md, "Plan catalogue"):
+# Sell = the WhatsApp store, Engage = campaigns and automations, Complete = both. The inbox,
+# templates, contacts and welcome/away rules are on every plan. Contacts are unlimited (None).
+# Migration 0008 seeds the same values and retires the legacy starter/growth/pro rows.
 COMMERCE_FEATURE = "commerce"
 ANALYTICS_FEATURE = "analytics"
-_ALL_FEATURES = [
-    "scheduled_campaigns",
-    "keyword_automations",
-    "api_access",
-    COMMERCE_FEATURE,
-    ANALYTICS_FEATURE,
-]
+CAMPAIGNS_FEATURE = "campaigns"
+_MARKETING_FEATURES = [CAMPAIGNS_FEATURE, "scheduled_campaigns", "keyword_automations"]
+LEGACY_PLAN_SLUGS = ("starter", "growth", "pro")
 
 DEFAULT_PLANS: tuple[dict, ...] = (
     {
-        "slug": "starter",
-        "name": "Starter",
-        "limits": {"whatsapp_numbers": 1, "members": 2, "contacts": 5_000},
-        "features": [COMMERCE_FEATURE],
+        "slug": "sell",
+        "name": "Sell",
+        "limits": {"whatsapp_numbers": 1, "members": 3, "contacts": None},
+        "features": [COMMERCE_FEATURE, ANALYTICS_FEATURE],
         "sort_order": 10,
     },
     {
-        "slug": "growth",
-        "name": "Growth",
-        "limits": {"whatsapp_numbers": 2, "members": 5, "contacts": 25_000},
-        "features": _ALL_FEATURES,
+        "slug": "engage",
+        "name": "Engage",
+        "limits": {"whatsapp_numbers": 1, "members": 3, "contacts": None},
+        "features": [*_MARKETING_FEATURES, ANALYTICS_FEATURE],
         "sort_order": 20,
     },
     {
-        "slug": "pro",
-        "name": "Pro",
-        "limits": {"whatsapp_numbers": 5, "members": 15, "contacts": 1_00_000},
-        "features": _ALL_FEATURES,
+        "slug": "complete",
+        "name": "Complete",
+        "limits": {"whatsapp_numbers": 2, "members": 5, "contacts": None},
+        "features": [COMMERCE_FEATURE, *_MARKETING_FEATURES, ANALYTICS_FEATURE],
         "sort_order": 30,
     },
 )

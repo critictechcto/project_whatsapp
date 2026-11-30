@@ -30,12 +30,13 @@ CONTACTS = "contacts"
 METRICS = (WHATSAPP_NUMBERS, MEMBERS, CONTACTS)
 
 # Features a plan may include (Plan.features values).
+CAMPAIGNS = "campaigns"  # creating, launching and resuming campaigns; Engage and Complete
 SCHEDULED_CAMPAIGNS = "scheduled_campaigns"
 KEYWORD_AUTOMATIONS = "keyword_automations"
 API_ACCESS = "api_access"
-COMMERCE = "commerce"  # the WhatsApp store (catalog, carts, orders); on every plan
-ANALYTICS = "analytics"  # reports under /api/v1/analytics/; Growth and Pro
-FEATURES = (SCHEDULED_CAMPAIGNS, KEYWORD_AUTOMATIONS, API_ACCESS, COMMERCE, ANALYTICS)
+COMMERCE = "commerce"  # the WhatsApp store (catalog, carts, orders); Sell and Complete
+ANALYTICS = "analytics"  # reports under /api/v1/analytics/; every current plan
+FEATURES = (CAMPAIGNS, SCHEDULED_CAMPAIGNS, KEYWORD_AUTOMATIONS, API_ACCESS, COMMERCE, ANALYTICS)
 
 ENTITLED_STATUSES = frozenset({"trialing", "active", "pending"})
 RESTRICTED_STATUSES = frozenset({"halted", "cancelled", "expired"})
