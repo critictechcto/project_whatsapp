@@ -1,6 +1,6 @@
 # Feature inventory for pricing
 
-Every feature UpChatz has today, so each one can be placed on a plan. Status as of 2026-10-22, checked against the code.
+Every feature UpChatz has today and the plan it is on. Status as of 2026-10-22, checked against the code; the **Plan** column was filled on 2026-11-30 from the plan catalogue in `docs/contracts/billing-razorpay.md` ("Plan catalogue: Sell / Engage / Complete").
 
 This is the source list for deciding tiers. For how features work, see [features.md](features.md). For the API, see `docs/contracts/`.
 
@@ -17,29 +17,31 @@ This is the source list for deciding tiers. For how features work, see [features
 - a quota (`check_quota`);
 - or *none*, meaning every plan gets it.
 
-**Plan (to decide)** is left blank on purpose; we fill it in when we set the tiers.
+**Plan** is the plan (or plans) that include the feature: Sell, Engage, Complete, or *All plans*. Where *Gate today* doesn't match it yet, the code still has to catch up.
 
 ---
 
 ## 1. Plans today
 
-From `backend/apps/billing/plans.py` and `entitlements.py`. Prices come only from Razorpay plans (`docs/contracts/billing-razorpay.md`).
+From `backend/apps/billing/plans.py` and `entitlements.py` (decided 2026-11-30, `docs/contracts/billing-razorpay.md`). Prices come only from Razorpay plans.
 
-| | Starter | Growth | Pro |
+| | Sell | Engage | Complete |
 |---|---|---|---|
-| WhatsApp numbers (`whatsapp_numbers`) | 1 | 2 | 5 |
-| Team members incl. pending invites (`members`) | 2 | 5 | 15 |
-| Contacts (`contacts`) | 5,000 | 25,000 | 1,00,000 |
-| `commerce` | yes | yes | yes |
+| WhatsApp numbers (`whatsapp_numbers`) | 1 | 1 | 2 |
+| Team members incl. pending invites (`members`) | 3 | 3 | 5 |
+| Contacts (`contacts`) | unlimited | unlimited | unlimited |
+| `commerce` | yes | – | yes |
+| `campaigns` | – | yes | yes |
 | `scheduled_campaigns` | – | yes | yes |
 | `keyword_automations` | – | yes | yes |
-| `analytics` | – | yes | yes |
-| `api_access` | – | yes | yes (checked nowhere and hidden on the Plans page, see section 4) |
+| `analytics` | yes | yes | yes |
+| `api_access` | – | – | – (on no plan until the developer API is built) |
 
-- **Trial:** 14 days on Growth (`TRIAL_PLAN_SLUG`, `TRIAL_DAYS`).
-- **Same features:** Growth and Pro have the same feature keys; they differ only in limits.
+- **Trial:** 14 days on Complete (`TRIAL_PLAN_SLUG`, `TRIAL_DAYS`).
+- **Every plan:** the inbox, templates, contacts, CSV import, consent, welcome/away rules and number health are not gated.
+- **Legacy plans:** Starter, Growth and Pro stay in the table, inactive (billing migration 0008). They are hidden from the plans list and checkout; existing subscriptions keep them until the business changes plan.
 - **When a subscription is halted, cancelled or expired:** every feature is off, and each limit is frozen at current usage. Nothing is deleted, but nothing new can be added.
-- **Only these exist:** three quota metrics and five feature keys. Anything else is not metered (see section 5).
+- **Only these exist:** three quota metrics and six feature keys. Anything else is not metered (see section 5).
 
 ---
 
@@ -47,138 +49,138 @@ From `backend/apps/billing/plans.py` and `entitlements.py`. Prices come only fro
 
 ### 2.1 Account, workspace and team
 
-| Feature | What it does | Status | Gate today | Plan (to decide) |
+| Feature | What it does | Status | Gate today | Plan |
 |---|---|---|---|---|
-| Sign-up and login | Email and password; access token in memory, refresh token in an HttpOnly cookie | Built | none | |
-| Email verification | Link by email; dashboard banner until verified, nothing blocked | Built | none | |
-| Password change and reset | Reset by email signs out every session | Built | none | |
-| Workspaces | Several businesses per login; name, time zone, business goals | Built | none | |
-| Fixed roles | Owner, admin, agent, viewer (`common/roles.py`) | Built | none | |
-| Team invitations | Invite by email with a role, resend, revoke, change role | Built | `members` | |
-| Onboarding | Goal picker, guided tour, setup checklist ordered by goal | Built | none | |
+| Sign-up and login | Email and password; access token in memory, refresh token in an HttpOnly cookie | Built | none | All plans |
+| Email verification | Link by email; dashboard banner until verified, nothing blocked | Built | none | All plans |
+| Password change and reset | Reset by email signs out every session | Built | none | All plans |
+| Workspaces | Several businesses per login; name, time zone, business goals | Built | none | All plans |
+| Fixed roles | Owner, admin, agent, viewer (`common/roles.py`) | Built | none | All plans |
+| Team invitations | Invite by email with a role, resend, revoke, change role | Built | `members` | All plans (3 members on Sell and Engage, 5 on Complete) |
+| Onboarding | Goal picker, guided tour, setup checklist ordered by goal | Built | none | All plans |
 
 ### 2.2 WhatsApp connection
 
-| Feature | What it does | Status | Gate today | Plan (to decide) |
+| Feature | What it does | Status | Gate today | Plan |
 |---|---|---|---|---|
-| Embedded Signup | Connect a number in a few clicks the official way | Built | `whatsapp_numbers` | |
-| Coexistence | Keep using the WhatsApp Business app on the same number | Built | `whatsapp_numbers` | |
-| Several numbers / accounts | More than one WABA and number per workspace, default number | Built | `whatsapp_numbers` | |
-| Number health | Quality rating, messaging-limit tier, display-name status, nightly refresh | Built | none | |
-| Safety auto-pause | Campaigns pause on quality drop, template change or account restriction | Built | none | |
+| Embedded Signup | Connect a number in a few clicks the official way | Built | `whatsapp_numbers` | All plans (1 number on Sell and Engage, 2 on Complete) |
+| Coexistence | Keep using the WhatsApp Business app on the same number | Built | `whatsapp_numbers` | All plans |
+| Several numbers / accounts | More than one WABA and number per workspace, default number | Built | `whatsapp_numbers` | Complete (2 numbers); Sell and Engage have 1 |
+| Number health | Quality rating, messaging-limit tier, display-name status, nightly refresh | Built | none | All plans |
+| Safety auto-pause | Campaigns pause on quality drop, template change or account restriction | Built | none | Engage, Complete (it pauses campaigns) |
 
 ### 2.3 Message templates
 
-| Feature | What it does | Status | Gate today | Plan (to decide) |
+| Feature | What it does | Status | Gate today | Plan |
 |---|---|---|---|---|
-| Template builder | Marketing, utility, authentication; text/image/video/document/location header; quick reply, URL, phone, copy-code, OTP buttons; live preview | Built | none | |
-| Submit, sync, duplicate | Submit to Meta, hourly sync, rejection reasons, duplicate, delete on Meta | Built | none | |
-| Template quality | Meta's quality score and status shown | Built | none | |
+| Template builder | Marketing, utility, authentication; text/image/video/document/location header; quick reply, URL, phone, copy-code, OTP buttons; live preview | Built | none | All plans |
+| Submit, sync, duplicate | Submit to Meta, hourly sync, rejection reasons, duplicate, delete on Meta | Built | none | All plans |
+| Template quality | Meta's quality score and status shown | Built | none | All plans |
 
 ### 2.4 Contacts and consent
 
-| Feature | What it does | Status | Gate today | Plan (to decide) |
+| Feature | What it does | Status | Gate today | Plan |
 |---|---|---|---|---|
-| Contacts | Add, edit, search, delete, custom attributes; a customer who writes in is always saved and counts towards the limit | Built | `contacts` (manual create and import only) | |
-| Tags | Coloured tags, bulk add/remove | Built | none | |
-| CSV import | Column mapping, dedupe by phone, tag on import, opt-in with source, failed-rows download | Built | `contacts` (rows over limit skipped) | |
-| Opt-in / opt-out | Record consent with evidence, full consent history | Built | none | |
-| Consent keywords | Per-workspace opt-in and opt-out words; STOP, UNSUBSCRIBE, STOP PROMOTIONS and STOP ALL always apply | Built | none | |
-| Opt-in button | Automation action that asks for opt-in with Yes/No buttons | Built | none | |
+| Contacts | Add, edit, search, delete, custom attributes; a customer who writes in is always saved and counts towards the limit | Built | `contacts` (manual create and import only) | All plans (unlimited contacts) |
+| Tags | Coloured tags, bulk add/remove | Built | none | All plans |
+| CSV import | Column mapping, dedupe by phone, tag on import, opt-in with source, failed-rows download | Built | `contacts` (rows over limit skipped) | All plans |
+| Opt-in / opt-out | Record consent with evidence, full consent history | Built | none | All plans |
+| Consent keywords | Per-workspace opt-in and opt-out words; STOP, UNSUBSCRIBE, STOP PROMOTIONS and STOP ALL always apply | Built | none | All plans |
+| Opt-in button | Automation action that asks for opt-in with Yes/No buttons | Built | none | Engage, Complete |
 
 ### 2.5 Team inbox
 
-| Feature | What it does | Status | Gate today | Plan (to decide) |
+| Feature | What it does | Status | Gate today | Plan |
 |---|---|---|---|---|
-| Shared inbox | Open, Mine, Unassigned, Closed views; filter by number, unread, search | Built | none | |
-| Assignment | Assign to me or a teammate | Built | none | |
-| Internal notes | Notes on a conversation, not sent to the customer | Built | none | |
-| Media | Send and receive images, video, audio, documents; receive location, contacts, reactions, stickers | Built | none | |
-| 24-hour window | Free text inside the window, template outside it | Built | none | |
-| Start a conversation | New conversation from a contact | Built | none | |
-| Read receipts and live updates | Blue ticks to the customer; realtime socket in the dashboard | Built | none | |
+| Shared inbox | Open, Mine, Unassigned, Closed views; filter by number, unread, search | Built | none | All plans |
+| Assignment | Assign to me or a teammate | Built | none | All plans |
+| Internal notes | Notes on a conversation, not sent to the customer | Built | none | All plans |
+| Media | Send and receive images, video, audio, documents; receive location, contacts, reactions, stickers | Built | none | All plans |
+| 24-hour window | Free text inside the window, template outside it | Built | none | All plans |
+| Start a conversation | New conversation from a contact | Built | none | All plans |
+| Read receipts and live updates | Blue ticks to the customer; realtime socket in the dashboard | Built | none | All plans |
 
 ### 2.6 Campaigns
 
-| Feature | What it does | Status | Gate today | Plan (to decide) |
+| Feature | What it does | Status | Gate today | Plan |
 |---|---|---|---|---|
-| Broadcast | One approved template to tags (any/all) or picked contacts, from one chosen number | Built | none | |
-| Personalisation | Variables from contact field, attribute or fixed text, with fallback; media header | Built | none | |
-| Consent rules | Opted-out skipped; marketing needs opt-in; per-user marketing limit handled | Built | none | |
-| Cost estimate | Estimated Meta charge in INR before sending | Built | none | |
-| Send now | Launch immediately | Built | none | |
-| Schedule | One date and time | Built | `scheduled_campaigns` (checked when scheduling and again when due) | |
-| Pause, resume, cancel | Control a running campaign | Built | none | |
-| Report | Delivery funnel (sent, delivered, read, replied, failed), recipients table, live progress | Built | none | |
-| Pacing | Batched sends within Meta's throughput | Built | none | |
+| Broadcast | One approved template to tags (any/all) or picked contacts, from one chosen number | Built | none | Engage, Complete |
+| Personalisation | Variables from contact field, attribute or fixed text, with fallback; media header | Built | none | Engage, Complete |
+| Consent rules | Opted-out skipped; marketing needs opt-in; per-user marketing limit handled | Built | none | Engage, Complete |
+| Cost estimate | Estimated Meta charge in INR before sending | Built | none | Engage, Complete |
+| Send now | Launch immediately | Built | none | Engage, Complete |
+| Schedule | One date and time | Built | `scheduled_campaigns` (checked when scheduling and again when due) | Engage, Complete |
+| Pause, resume, cancel | Control a running campaign | Built | none | Engage, Complete |
+| Report | Delivery funnel (sent, delivered, read, replied, failed), recipients table, live progress | Built | none | Engage, Complete |
+| Pacing | Batched sends within Meta's throughput | Built | none | Engage, Complete |
 
 ### 2.7 Automations
 
-| Feature | What it does | Status | Gate today | Plan (to decide) |
+| Feature | What it does | Status | Gate today | Plan |
 |---|---|---|---|---|
-| Welcome / first message rule | Trigger on first inbound message or new contact | Built | none | |
-| Away message | Trigger outside business hours; weekly business-hours editor | Built | none | |
-| Keyword rules | Exact or contains match | Built | `keyword_automations` (on activate and at run time) | |
-| Actions | Up to 5 per rule: send text, send template, add tags, assign, close, send shop menu, send catalog, send collection, ask to opt in | Built | none (commerce actions skip without a store) | |
-| Rule options | Priority, stop processing, cooldown, limit to one number; max 10 automated sends per conversation per hour | Built | none | |
-| Run log | History of every run with outcome | Built | none | |
+| Welcome / first message rule | Trigger on first inbound message or new contact | Built | none | All plans |
+| Away message | Trigger outside business hours; weekly business-hours editor | Built | none | All plans |
+| Keyword rules | Exact or contains match | Built | `keyword_automations` (on activate and at run time) | Engage, Complete |
+| Actions | Up to 5 per rule: send text, send template, add tags, assign, close, send shop menu, send catalog, send collection, ask to opt in | Built | none (commerce actions skip without a store) | All plans; shop, catalog and collection actions need Sell or Complete; ask to opt in needs Engage or Complete |
+| Rule options | Priority, stop processing, cooldown, limit to one number; max 10 automated sends per conversation per hour | Built | none | All plans |
+| Run log | History of every run with outcome | Built | none | All plans |
 
 ### 2.8 Analytics
 
-| Feature | What it does | Status | Gate today | Plan (to decide) |
+| Feature | What it does | Status | Gate today | Plan |
 |---|---|---|---|---|
-| Overview | KPI cards compared with the previous period | Built | `analytics` | |
-| Reports | Messages, templates, campaigns, team (per member) | Built | `analytics` | |
-| Commerce report | Orders, revenue, top products | Built | `analytics` + `commerce` | |
-| CSV export | Each report as CSV | Built | `analytics` | |
-| Date range | Up to 92 days | Built | `analytics` | |
+| Overview | KPI cards compared with the previous period | Built | `analytics` | All plans |
+| Reports | Messages, templates, campaigns, team (per member) | Built | `analytics` | All plans |
+| Commerce report | Orders, revenue, top products | Built | `analytics` + `commerce` | Sell, Complete |
+| CSV export | Each report as CSV | Built | `analytics` | All plans |
+| Date range | Up to 92 days | Built | `analytics` | All plans |
 
 ### 2.9 Sell on WhatsApp
 
-| Feature | What it does | Status | Gate today | Plan (to decide) |
+| Feature | What it does | Status | Gate today | Plan |
 |---|---|---|---|---|
-| Catalog: products | Price, sale price, SKU, images, stock, max per order, availability | Built | `commerce` (writes) | |
-| Catalog: services | Duration, bookings, advance or full payment | Built | `commerce` (writes) | |
-| Collections | Group and order products | Built | `commerce` (writes) | |
-| Catalog CSV import | Upsert by SKU, up to 5,000 rows | Built | `commerce` (writes) | |
-| Meta native catalog | Connect or create a Meta catalog, sync products, cart and catalog switches per number (needs Meta App Review) | Built | `commerce` (writes) | |
-| Shop bot | Menu → collections → product cards → cart in chat, "My orders", talk to a human | Built | `commerce` | |
-| Native WhatsApp cart | Accepts carts from Meta catalog | Built | `commerce` | |
-| Store settings | Store on/off, shop mode, welcome menu, store link | Built | `commerce` (to turn on) | |
-| Delivery checkout | Saved/WhatsApp/typed address, 6-digit pincode, serviceable-pincode list, min order, shipping fee, free shipping above | Built | `commerce` | |
-| Cash on delivery | On/off, COD fee, COD order cap, mark collected | Built | `commerce` | |
-| Online payments | Seller's own Razorpay or Cashfree; payment links; confirmed by return page and polling, optional webhook | Built | `commerce` | |
-| Orders | List, filters, timeline, notes; confirm, packed, shipped (courier/AWB), delivered, cancel, refund mark | Built | `commerce` | |
-| Buyer notifications | Order and booking updates, session message or template outside the window; starter templates; one payment reminder per unpaid link, with a default template outside the window | Built | `commerce` | |
-| Bookings | Day and time window, reminders (hours before + evening before), confirm/reschedule/cancel buttons, no-show, completed | Built | `commerce` | |
-| Booking payments | Advance or full online payment, pay at shop, balance paid later | Built | `commerce` | |
-| Offer codes | Percent (with cap) or amount, on all/products/services/items, min order, dates, total and per-customer limits | Built | `commerce` (writes) | |
-| Counter redemption | Redeem a code by phone at the shop | Built | `commerce`, `contacts` | |
-| Ad attribution | Click-to-WhatsApp ad source saved on offer claims | Built (data only, no report) | `commerce` | |
-| Seller alerts | New order/booking, needs attention, cancelled, to up to 3 personal numbers from UpChatz's number; accept, pack, ship, cancel buttons; ORDERS and HELP commands | Built (needs the platform alerts number set up) | none | |
-| Stock reservation | Held at checkout, released on cancel or expiry | Built | `commerce` | |
+| Catalog: products | Price, sale price, SKU, images, stock, max per order, availability | Built | `commerce` (writes) | Sell, Complete |
+| Catalog: services | Duration, bookings, advance or full payment | Built | `commerce` (writes) | Sell, Complete |
+| Collections | Group and order products | Built | `commerce` (writes) | Sell, Complete |
+| Catalog CSV import | Upsert by SKU, up to 5,000 rows | Built | `commerce` (writes) | Sell, Complete |
+| Meta native catalog | Connect or create a Meta catalog, sync products, cart and catalog switches per number (needs Meta App Review) | Built | `commerce` (writes) | Sell, Complete |
+| Shop bot | Menu → collections → product cards → cart in chat, "My orders", talk to a human | Built | `commerce` | Sell, Complete |
+| Native WhatsApp cart | Accepts carts from Meta catalog | Built | `commerce` | Sell, Complete |
+| Store settings | Store on/off, shop mode, welcome menu, store link | Built | `commerce` (to turn on) | Sell, Complete |
+| Delivery checkout | Saved/WhatsApp/typed address, 6-digit pincode, serviceable-pincode list, min order, shipping fee, free shipping above | Built | `commerce` | Sell, Complete |
+| Cash on delivery | On/off, COD fee, COD order cap, mark collected | Built | `commerce` | Sell, Complete |
+| Online payments | Seller's own Razorpay or Cashfree; payment links; confirmed by return page and polling, optional webhook | Built | `commerce` | Sell, Complete |
+| Orders | List, filters, timeline, notes; confirm, packed, shipped (courier/AWB), delivered, cancel, refund mark | Built | `commerce` | Sell, Complete |
+| Buyer notifications | Order and booking updates, session message or template outside the window; starter templates; one payment reminder per unpaid link, with a default template outside the window | Built | `commerce` | Sell, Complete |
+| Bookings | Day and time window, reminders (hours before + evening before), confirm/reschedule/cancel buttons, no-show, completed | Built | `commerce` | Sell, Complete |
+| Booking payments | Advance or full online payment, pay at shop, balance paid later | Built | `commerce` | Sell, Complete |
+| Offer codes | Percent (with cap) or amount, on all/products/services/items, min order, dates, total and per-customer limits | Built | `commerce` (writes) | Sell, Complete |
+| Counter redemption | Redeem a code by phone at the shop | Built | `commerce`, `contacts` | Sell, Complete |
+| Ad attribution | Click-to-WhatsApp ad source saved on offer claims | Built (data only, no report) | `commerce` | Sell, Complete |
+| Seller alerts | New order/booking, needs attention, cancelled, to up to 3 personal numbers from UpChatz's number; accept, pack, ship, cancel buttons; ORDERS and HELP commands | Built (needs the platform alerts number set up) | none | Sell, Complete |
+| Stock reservation | Held at checkout, released on cancel or expiry | Built | `commerce` | Sell, Complete |
 
 ### 2.10 UpChatz's own billing
 
-| Feature | What it does | Status | Gate today | Plan (to decide) |
+| Feature | What it does | Status | Gate today | Plan |
 |---|---|---|---|---|
-| Plans and checkout | Monthly or annual; auto-pay subscription or pay once (Razorpay) | Built | n/a | |
-| Usage meters | Numbers, members, contacts against the plan | Built | n/a | |
-| GST invoices | Invoice numbering per financial year, PDF download, billing profile with GSTIN | Built | n/a | |
-| Renewal reminders | Email before a prepaid period ends | Built | n/a | |
+| Plans and checkout | Monthly or annual; auto-pay subscription or pay once (Razorpay) | Built | n/a | All plans |
+| Usage meters | Numbers, members, contacts against the plan | Built | n/a | All plans |
+| GST invoices | Invoice numbering per financial year, PDF download, billing profile with GSTIN | Built | n/a | All plans |
+| Renewal reminders | Email before a prepaid period ends | Built | n/a | All plans |
 
 ### 2.11 Support and services (not software)
 
 What the plan cards promise today (`frontend/src/config/site.ts`).
 
-| Promise | Where | Plan (to decide) |
+| Promise | Where | Plan |
 |---|---|---|
-| Email support | Starter | |
-| Chat and email support | Growth | |
-| Onboarding call and verification help | Pro | |
-| Priority phone support | Pro | |
-| Custom limits, dedicated onboarding, SLA, invoicing on purchase order, Meta verification help | Enterprise strip on the pricing section | |
-| Setup help included | Final call to action on the landing page | |
+| Email support | Starter | Not set by the new catalogue (was the Starter card) |
+| Chat and email support | Growth | Not set by the new catalogue (was the Growth card) |
+| Onboarding call and verification help | Pro | Not set by the new catalogue (was the Pro card) |
+| Priority phone support | Pro | Not set by the new catalogue (was the Pro card) |
+| Custom limits, dedicated onboarding, SLA, invoicing on purchase order, Meta verification help | Enterprise strip on the pricing section | Talk to sales (limits raised per workspace in admin) |
+| Setup help included | Final call to action on the landing page | All plans |
 
 ---
 
@@ -209,7 +211,7 @@ These are claims on the site or the plan cards with no matching feature.
 | Meta charges per campaign and per month | `Features.tsx` (Analytics) | Estimate before sending only |
 | Number migration from another provider | `GettingConnected.tsx` | Guidance only, no screen |
 
-**Also:** Sell on WhatsApp, the biggest built area, is on every plan (`commerce`), but no plan card mentions it.
+**Also:** until 2026-11-30 Sell on WhatsApp was on every plan (`commerce`) and no plan card mentioned it; it is now the Sell plan and part of Complete.
 
 ---
 
