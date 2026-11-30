@@ -141,9 +141,9 @@ Viewers read; admins write. Lists use cursor pagination on `created_at`, newest 
 | `POST flows/{id}/validate/` | | 200 `FlowValidation {valid, issues: FlowIssue[]}` |
 | `POST flows/{id}/publish/` | | 200 `Flow` (new version, status `active`). 400 `flow_invalid` with `details.issues: FlowIssue[]`. 409 `feature_not_available` |
 | `POST flows/{id}/pause/` | | 200 `Flow` |
-| `POST flows/{id}/activate/` | | 200 `Flow` (needs a published version; 409 `feature_not_available`) |
+| `POST flows/{id}/activate/` | | 200 `Flow` (409 `flow_not_published` without a published version; 409 `feature_not_available`) |
 | `GET flows/{id}/versions/` | | `FlowVersion[]` |
-| `POST flows/{id}/restore/` | `{version_id}` | 200 `Flow` (copies that version's graph into the draft) |
+| `POST flows/{id}/restore/` | `{version_id}` | 200 `Flow` (copies that version's graph into the draft; 400 when the version belongs to another flow) |
 | `POST flows/{id}/test/` | `{contact_id}` | 202 `{session_id}`. Starts the published version in the contact's latest conversation (source `test`); 409 `flow_not_active` if not active, 409 `no_conversation` if the contact has none |
 | `GET flow-sessions/` (`?flow=&status=&contact=`) | | `FlowSession[]` |
 | `GET flow-sessions/{id}/` | | `FlowSessionDetail` (adds `steps`) |
@@ -158,9 +158,9 @@ Viewers read; admins write. Lists use cursor pagination on `created_at`, newest 
   - `FlowNode`: `{id, type (FlowNodeTypeEnum), position {x, y}, config (object)}`.
   - `FlowEdge`: `{id, source, source_handle, target}`.
 - **`FlowIssue`:** `{severity: error|warning, code, message, node_id (or null), field (or null)}`.
-- **`FlowVersion`:** `{id, number, published_at, published_by: {id, name} or null}`.
+- **`FlowVersion`:** `{id, number, published_at, published_by: {id, full_name, email} or null}`.
 - **`FlowSession`:**
-  - `{id, flow: {id, name}, version_number, contact: {id, name, phone}, conversation_id, status, source, current_node_id, variables, wait_until, expires_at, ended_at, created_at, updated_at}`.
+  - `{id, flow: {id, name}, version_number, contact: {id, name, phone_e164}, conversation_id, status, source, current_node_id, variables, wait_until, expires_at, ended_at, created_at, updated_at}`.
   - `FlowSessionDetail` adds `steps: FlowStep[]` (oldest first).
 - **`FlowStep`:** `{id, node_id, node_type, status, detail, message_id, created_at}`.
 

@@ -47,7 +47,8 @@ class AutomationRunFactory(factory.django.DjangoModelFactory):
 
 
 def simple_graph(text: str = "Hi! How can we help?") -> dict:
-    """A published-ready graph: a keyword ``hi`` start and one text message."""
+    """A keyword ``hi`` start and one text message. Its ``next`` handle is open, so it fails the
+    publish checks (fine for runtime tests, where an open handle ends the session)."""
     return {
         "nodes": [
             {
