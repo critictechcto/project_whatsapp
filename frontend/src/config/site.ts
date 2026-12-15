@@ -4,6 +4,8 @@
 const BASE_URL = import.meta.env.BASE_URL
 /** URL segment of the standalone pricing calculator page: what people search for, so keep it stable. */
 export const PRICING_CALCULATOR_SLUG = 'whatsapp-api-pricing-calculator'
+/** URL segment of the WhatsApp Business API setup checklist page, prerendered like the calculator. */
+export const SETUP_CHECKLIST_SLUG = 'whatsapp-api-setup-checklist'
 /** Where the dashboard lives when it is not this site (`VITE_APP_URL`, e.g. https://app.upchatz.com). */
 const APP_BASE = import.meta.env.VITE_APP_URL ? `${import.meta.env.VITE_APP_URL.replace(/\/+$/, '')}/` : BASE_URL
 
@@ -66,6 +68,7 @@ export const site = {
     privacy: `${BASE_URL}privacy/`,
     // Prerendered SEO page (scripts/prerender.mjs writes `<slug>/index.html`).
     pricingCalculator: `${BASE_URL}${PRICING_CALCULATOR_SLUG}/`,
+    setupChecklist: `${BASE_URL}${SETUP_CHECKLIST_SLUG}/`,
     terms: `${BASE_URL}terms/`,
     contact: `${BASE_URL}contact/`,
   },
@@ -110,6 +113,12 @@ function currentPathname() {
 /** The standalone WhatsApp API pricing calculator page, prerendered like the landing page. */
 export function isPricingCalculatorPath(pathname: string = currentPathname()) {
   const page = `${BASE_URL}${PRICING_CALCULATOR_SLUG}`
+  return pathname === page || pathname === `${page}/` || pathname === `${page}/index.html`
+}
+
+/** The WhatsApp Business API setup checklist page, prerendered like the landing page. */
+export function isSetupChecklistPath(pathname: string = currentPathname()) {
+  const page = `${BASE_URL}${SETUP_CHECKLIST_SLUG}`
   return pathname === page || pathname === `${page}/` || pathname === `${page}/index.html`
 }
 

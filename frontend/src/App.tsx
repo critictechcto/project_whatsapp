@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react'
-import { isLandingPath, isPricingCalculatorPath } from './config/site'
+import { isLandingPath, isPricingCalculatorPath, isSetupChecklistPath } from './config/site'
 import { LandingPage } from './features/landing/LandingPage'
 import { sitePageFor } from './features/site-pages/paths'
 
@@ -20,6 +20,9 @@ const DashboardApp = lazy(async () => {
 
 // The WhatsApp API pricing calculator: prerendered and hydrated like the landing page, own chunk.
 const PricingCalculatorPage = lazy(() => import('./features/pricing-calculator/PricingCalculatorPage'))
+
+// The WhatsApp Business API setup checklist: prerendered and hydrated too, own chunk.
+const SetupChecklistPage = lazy(() => import('./features/setup-checklist/SetupChecklistPage'))
 
 // Privacy, terms, contact and 404 pages: their own chunk, so the landing bundle carries none of their text.
 const SitePage = lazy(() => import('./features/site-pages/SitePage'))
@@ -74,6 +77,13 @@ export default function App({ path }: { path?: string }) {
       return (
         <Suspense fallback={null}>
           <PricingCalculatorPage />
+        </Suspense>
+      )
+    }
+    if (isSetupChecklistPath(pathname)) {
+      return (
+        <Suspense fallback={null}>
+          <SetupChecklistPage />
         </Suspense>
       )
     }

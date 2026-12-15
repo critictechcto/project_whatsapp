@@ -32,6 +32,7 @@ function footerColumns(): { title: string; links: FooterLink[] }[] {
       links: [
         { label: 'WhatsApp API pricing calculator', href: site.links.pricingCalculator },
         { label: 'WhatsApp rules', href: sectionHref('rules') },
+        { label: 'Setup checklist', href: site.links.setupChecklist },
         { label: 'Setup requirements', href: sectionHref('requirements') },
         { label: 'Developer API (soon)', href: sectionHref('developers') },
         { label: 'FAQ', href: sectionHref('faq') },

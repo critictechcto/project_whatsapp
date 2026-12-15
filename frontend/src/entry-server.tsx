@@ -6,9 +6,10 @@ import {
   pricingCalculatorMeta,
   pricingCalculatorPath,
 } from './features/pricing-calculator/content'
+import { setupChecklistJsonLd, setupChecklistMeta, setupChecklistPath } from './features/setup-checklist/content'
 
 /*
- * Build-time prerender of the landing page and the pricing calculator page (scripts/prerender.mjs).
+ * Build-time prerender of the landing page, the pricing calculator and the setup checklist page (scripts/prerender.mjs).
  * Renders the same tree that main.tsx hydrates, so anything read during render must not depend on the
  * browser: reduced motion, pointer type and viewport size switch in effects or through
  * `usePrefersReducedMotion`.
@@ -31,5 +32,12 @@ export const extraPages = [
     title: pricingCalculatorMeta.title,
     description: pricingCalculatorMeta.description,
     jsonLd: pricingCalculatorJsonLd,
+  },
+  {
+    path: setupChecklistPath,
+    pathname: `${import.meta.env.BASE_URL}${setupChecklistPath}`,
+    title: setupChecklistMeta.title,
+    description: setupChecklistMeta.description,
+    jsonLd: setupChecklistJsonLd,
   },
 ]
