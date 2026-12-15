@@ -70,7 +70,7 @@ describe('WhatsApp API pricing calculator page', () => {
       offers: { price: '0', priceCurrency: 'INR' },
     })
     expect(faq.mainEntity).toHaveLength(pricingCalculatorFaq.length)
-    expect(extraPages.map((page) => page.pathname)).toEqual([pathname])
+    expect(extraPages.map((page) => page.pathname)).toContain(pathname)
     // Meta copy stays hedged and makes no endorsement claim.
     const text = JSON.stringify([app, faq])
     expect(text).toContain('Meta’s current')

@@ -66,6 +66,7 @@ jobs:
 
       # The pricing calculator is prerendered into its own folder (scripts/prerender.mjs), so it returns 200.
       - run: test -f dist/whatsapp-api-pricing-calculator/index.html
+      - run: test -f dist/whatsapp-api-setup-checklist/index.html
 
       - uses: actions/configure-pages@v6
 
