@@ -56,6 +56,8 @@ CANCELLED_ALERT_ACTORS = frozenset({"buyer", "system"})
 # in ``confirmed``. ``awaiting_time`` is the booking-only checkout step.
 BOOKING_REQUESTED = "requested"
 BOOKING_CHECKOUT_STATUSES = frozenset({"awaiting_time"})
+# Closed orders come back only when the buyer pays after the checkout closed: new to the seller.
+REVIVED_FROM_STATUSES = frozenset({"expired", "cancelled"})
 
 
 def ensure_platform_available() -> None:
@@ -314,7 +316,12 @@ def alert_event_for(event: OrderStatusChanged) -> str | None:
     new, old = event.new_status, event.old_status
     if new == old:
         return None
-    from_checkout = old == "" or old in Order.CHECKOUT_STATUSES or old in BOOKING_CHECKOUT_STATUSES
+    from_checkout = (
+        old == ""
+        or old in Order.CHECKOUT_STATUSES
+        or old in BOOKING_CHECKOUT_STATUSES
+        or old in REVIVED_FROM_STATUSES
+    )
     if new == Order.Status.CONFIRMED and from_checkout:
         return NEW_ORDER
     if new == BOOKING_REQUESTED and from_checkout:

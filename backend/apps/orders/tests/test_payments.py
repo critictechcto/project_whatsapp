@@ -7,9 +7,10 @@ from celery.exceptions import Retry
 from django.utils import timezone
 
 from apps.catalog.factories import ProductFactory
+from apps.inbox.factories import ConversationFactory
 from apps.message_templates.factories import MessageTemplateFactory
 from apps.message_templates.models import MessageTemplate
-from apps.orders import checkout, notifications
+from apps.orders import checkout, lifecycle, notifications
 from apps.orders.factories import OrderEventFactory
 from apps.orders.models import Order, StoreSettings
 from apps.orders.tasks import (
@@ -314,6 +315,128 @@ def test_expiry_runs_on_beat_every_five_minutes():
     entry = BEAT_SCHEDULE["orders.expire_checkouts"]
     assert entry["task"] == "orders.expire_checkouts"
     assert entry["schedule"]._orig_minute == "*/5"
+
+
+def overdue(conversation, product, **fields) -> Order:
+    return pending_order(
+        conversation,
+        product,
+        quantity=2,
+        expires_at=timezone.now() - timedelta(minutes=1),
+        **fields,
+    )
+
+
+def test_a_failed_expiry_message_does_not_keep_the_stock(conversation, tracked, monkeypatch):
+    order = overdue(conversation, tracked)
+
+    def send_to_buyer(*args, **kwargs):
+        raise RuntimeError("no conversation")
+
+    monkeypatch.setattr(checkout.buyer, "send_to_buyer", send_to_buyer)
+
+    assert checkout.expire_checkouts() == 1
+
+    order = refresh(order)
+    assert (order.status, order.stock_reserved) == (Order.Status.EXPIRED, False)
+    assert stock(tracked) == 7
+
+
+def test_one_broken_checkout_does_not_stop_the_others(
+    conversation, workspace, tracked, number, monkeypatch
+):
+    broken = overdue(conversation, tracked)
+    Order.objects.filter(pk=broken.pk).update(expires_at=timezone.now() - timedelta(hours=1))
+    other = ConversationFactory(workspace=workspace, phone_number=number, window_open=True)
+    fine = overdue(other, tracked)
+    release_stock = lifecycle.release_stock
+
+    def crash_for_broken(order, **kwargs):
+        if order.pk == broken.pk:
+            raise RuntimeError("broken")
+        return release_stock(order, **kwargs)
+
+    monkeypatch.setattr(lifecycle, "release_stock", crash_for_broken)
+
+    assert checkout.expire_checkouts() == 1
+    assert refresh(broken).status == Order.Status.PENDING_PAYMENT
+    assert refresh(fine).status == Order.Status.EXPIRED
+
+
+def test_a_crashing_cancel_keeps_the_order_for_the_next_run(conversation, tracked, monkeypatch):
+    order = overdue(conversation, tracked)
+    PaymentLinkFactory(order=order)
+
+    def cancel_payment_link(payment_link):
+        raise RuntimeError("unexpected response")
+
+    monkeypatch.setattr(payment_services, "cancel_payment_link", cancel_payment_link)
+
+    assert checkout.expire_checkouts() == 0
+    assert refresh(order).status == Order.Status.PENDING_PAYMENT
+
+
+def test_a_late_payment_for_a_cash_order_drops_the_cash_fee(conversation, tracked):
+    price = tracked.price_paise
+    order = pending_order(
+        conversation,
+        tracked,
+        status=Order.Status.CONFIRMED,
+        payment_method=Order.PaymentMethod.COD,
+        payment_status=Order.PaymentStatus.COD_PENDING,
+        cod_fee_paise=4000,
+        total_paise=price + 4000,
+    )
+    link = PaymentLinkFactory(order=order, status="paid", amount_paise=price)
+
+    events.emit(events.payment_link_paid, paid_event(link))
+
+    order = refresh(order)
+    assert (order.status, order.payment_status) == (Order.Status.CONFIRMED, "paid")
+    assert (order.cod_fee_paise, order.total_paise, order.amount_paid_paise) == (0, price, price)
+    assert order.balance_due_paise == 0
+    assert "don't collect cash" in order.events.filter(type="note").latest("created_at").detail
+
+
+def test_a_late_payment_after_cash_was_collected_asks_for_a_refund(conversation, tracked):
+    order = pending_order(
+        conversation,
+        tracked,
+        status=Order.Status.DELIVERED,
+        payment_method=Order.PaymentMethod.COD,
+        payment_status=Order.PaymentStatus.COD_COLLECTED,
+    )
+    link = PaymentLinkFactory(order=order, status="paid")
+
+    events.emit(events.payment_link_paid, paid_event(link))
+
+    order = refresh(order)
+    assert (order.status, order.payment_status) == (Order.Status.DELIVERED, "cod_collected")
+    assert order.amount_paid_paise == 0
+    received = order.events.get(type="payment_received")
+    assert "already paid" in received.detail and "Refund" in received.detail
+
+
+def test_a_broker_outage_while_choosing_to_pay_online_does_not_escape(
+    conversation, tracked, online, monkeypatch, django_capture_on_commit_callbacks
+):
+    """The order keeps its deadline, so its stock comes back even with no link."""
+    order = pending_order(
+        conversation, tracked, status=Order.Status.AWAITING_PAYMENT_METHOD, stock_reserved=False
+    )
+
+    def unreachable(*args):
+        raise ConnectionError("broker down")
+
+    monkeypatch.setattr(send_payment_link, "delay", unreachable)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        press(conversation, build_reply_id("chk", "pay", order.pk, "online"))
+
+    assert refresh(order).status == Order.Status.PENDING_PAYMENT
+    assert stock(tracked) == 4
+    assert checkout.expire_checkouts(now=timezone.now() + timedelta(hours=1)) == 1
+    assert stock(tracked) == 5
 
 
 # --- Payment reminder ---------------------------------------------------------------------------

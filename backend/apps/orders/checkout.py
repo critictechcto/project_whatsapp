@@ -1198,9 +1198,9 @@ def _choose_online(
     lifecycle.set_status(order, Status.PENDING_PAYMENT, actor=BUYER, system=True, message=message)
     from .tasks import send_payment_link
 
-    transaction.on_commit(
-        partial(send_payment_link.delay, str(order.pk), order.checkout_attempt), robust=True
-    )
+    order_id, attempt = str(order.pk), order.checkout_attempt
+    # Not a partial: Django can't log a failed robust hook without a __qualname__ and would raise.
+    transaction.on_commit(lambda: send_payment_link.delay(order_id, attempt), robust=True)
 
 
 def _choose_cod(message: Message, order: Order, store_settings) -> None:
@@ -1822,7 +1822,11 @@ def on_payment_link_paid(event) -> None:
             "provider_payment_id": event.provider_payment_id,
             "amount_paise": event.amount_paise,
         }
-        if order.payment_status in (Order.PaymentStatus.PAID, Order.PaymentStatus.REFUNDED_MANUAL):
+        if order.payment_status in (
+            Order.PaymentStatus.PAID,
+            Order.PaymentStatus.COD_COLLECTED,  # a link paid after it closed, then cash as well
+            Order.PaymentStatus.REFUNDED_MANUAL,
+        ):
             lifecycle.record_event(
                 order,
                 OrderEvent.Type.PAYMENT_RECEIVED,
@@ -1842,6 +1846,11 @@ def on_payment_link_paid(event) -> None:
             metadata=metadata,
         )
         was_cod = order.payment_status == Order.PaymentStatus.COD_PENDING
+        if was_cod and order.cod_fee_paise:
+            # Paid online after all: nothing is collected on delivery, so no fee for it either
+            # (it would leave a "balance" on a fully paid order).
+            order.cod_fee_paise = 0
+            order.total_paise = order_total(order)
         order.amount_paid_paise += max(int(event.amount_paise or 0), 0)
         full = order.amount_paid_paise >= order.total_paise
         order.payment_status = (
@@ -1961,32 +1970,45 @@ def expire_checkouts(*, now=None, batch_size: int = 200) -> int:
     )
     expired = 0
     for order_id in due:
-        order = Order.objects.filter(pk=order_id).first()
-        if order is None or not _links_closed(order):
-            continue
-        with transaction.atomic():
-            order = lifecycle.lock_order(order_id)
-            if (
-                order is None
-                or order.status not in transitions.CHECKOUT_STATUSES
-                or order.expires_at is None
-                or order.expires_at >= now
-            ):
-                continue
-            lifecycle.release_stock(order, actor=SYSTEM, detail="The checkout expired.")
-            lifecycle.set_status(
-                order, Status.EXPIRED, actor=SYSTEM, system=True, detail="The checkout expired."
-            )
-            buyer.send_to_buyer(
-                order,
-                sending.TextContent(
-                    f'Your checkout for {noun(order)} {order.number} has expired. Send "hi" '
-                    "whenever you'd like to shop again."
-                ),
-                idempotency_key=buyer.key(order.pk, "expired"),
-            )
-        expired += 1
+        try:
+            expired += _expire_checkout(order_id, now)
+        except Exception:
+            # One broken order must not keep the others' stock; it is tried again next time.
+            logger.exception("Checkout %s could not be expired", order_id)
     return expired
+
+
+def _expire_checkout(order_id, now) -> bool:
+    order = Order.objects.filter(pk=order_id).first()
+    if order is None or not _links_closed(order):
+        return False
+    with transaction.atomic():
+        order = lifecycle.lock_order(order_id)
+        if (
+            order is None
+            or order.status not in transitions.CHECKOUT_STATUSES
+            or order.expires_at is None
+            or order.expires_at >= now
+        ):
+            return False
+        lifecycle.release_stock(order, actor=SYSTEM, detail="The checkout expired.")
+        lifecycle.set_status(
+            order, Status.EXPIRED, actor=SYSTEM, system=True, detail="The checkout expired."
+        )
+        try:
+            with transaction.atomic():
+                buyer.send_to_buyer(
+                    order,
+                    sending.TextContent(
+                        f'Your checkout for {noun(order)} {order.number} has expired. Send "hi" '
+                        "whenever you'd like to shop again."
+                    ),
+                    idempotency_key=buyer.key(order.pk, "expired"),
+                )
+        except Exception:
+            # Telling the buyer must not keep the stock held.
+            logger.exception("Expiry message for order %s not sent", order_id)
+    return True
 
 
 # A reminder isn't worth sending when the link is about to expire.
@@ -2060,7 +2082,8 @@ def _remindable(order: Order, link, now, minutes: int) -> bool:
 
 def _links_closed(order: Order) -> bool:
     """Cancel open links before expiring. False keeps the order for the next run: a link that
-    turned out paid (its event confirms the order) or a gateway error worth retrying."""
+    turned out paid (its event confirms the order), or an error worth retrying. That can't go on
+    for ever: ``payments.poll_open_links`` closes every open link in the end."""
     for link in lifecycle.open_payment_links(order):
         try:
             result = payment_services.cancel_payment_link(link)
@@ -2072,6 +2095,9 @@ def _links_closed(order: Order) -> bool:
         except (PaymentAccountMissing, PaymentAccountInvalid) as exc:  # can't cancel it ourselves
             logger.warning("Payment link %s not cancelled before expiry: %s", link.pk, exc)
             continue
+        except Exception:
+            logger.exception("Cancelling payment link %s before expiry crashed", link.pk)
+            return False
         if result is not None and result.status == "paid":
             return False
     return True
