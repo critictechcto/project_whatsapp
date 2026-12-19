@@ -1824,19 +1824,17 @@ export interface paths {
         };
         /**
          * @description The workspace's own payment gateway account (Razorpay or Cashfree). Secrets are never
-         *     returned.
+         *     returned. Only an owner may change where buyers' money goes; admins may read the account and
+         *     verify it.
          */
         get: operations["payments_account_retrieve"];
         put?: never;
         post?: never;
-        /**
-         * @description The workspace's own payment gateway account (Razorpay or Cashfree). Secrets are never
-         *     returned.
-         */
+        /** @description Owner only. Every owner is emailed. */
         delete: operations["payments_account_destroy"];
         options?: never;
         head?: never;
-        /** @description Changing the provider clears keys and secrets; changing a key, secret or mode resets status to unverified. Razorpay key ids set the mode (400 on mode when a given mode disagrees); Cashfree needs a mode (400 on mode); webhook_secret is Razorpay only. */
+        /** @description Owner only. Every owner is emailed when a setting really changes (the names of the changed fields, never a value). Changing the provider clears keys and secrets; changing a key, secret or mode resets status to unverified. Razorpay key ids set the mode (400 on mode when a given mode disagrees); Cashfree needs a mode (400 on mode); webhook_secret is Razorpay only. */
         patch: operations["payments_account_partial_update"];
         trace?: never;
     };
@@ -1849,7 +1847,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Issue a new optional webhook URL; update it in the gateway afterwards. 409 payment_account_missing when no account is saved. */
+        /** @description Owner only. Issue a new optional webhook URL; update it in the gateway afterwards. 409 payment_account_missing when no account is saved. */
         post: operations["payments_account_rotate_webhook_create"];
         delete?: never;
         options?: never;
@@ -3440,6 +3438,7 @@ export interface components {
         CounterRedeemRequest: {
             code: string;
             phone: string;
+            /** Format: int64 */
             bill_paise?: number | null;
         };
         EmailVerifyRequest: {
@@ -5634,6 +5633,7 @@ export interface components {
          */
         RecipientStatusEnum: "pending" | "skipped" | "queued" | "sent" | "delivered" | "read" | "failed";
         RedeemClaimRequest: {
+            /** Format: int64 */
             bill_paise?: number | null;
         };
         RegisterRequest: {
