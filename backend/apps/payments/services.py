@@ -6,6 +6,8 @@ amount and currency, and emits ``PaymentLinkPaid`` / ``PaymentLinkExpired`` /
 ``PaymentLinkCancelled`` exactly once on commit. Gateway calls never run while a row lock is
 held.
 
+Every change to the account's provider, mode, keys or secrets is emailed to the workspace owners.
+
 Secrets are never logged; ``last_error`` values are scrubbed of the account's secrets.
 """
 
@@ -13,7 +15,7 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -21,6 +23,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import serializers
 
+from apps.tenants.models import Membership
 from common.events import (
     PaymentLinkCancelled,
     PaymentLinkExpired,
@@ -30,6 +33,7 @@ from common.events import (
     payment_link_expired,
     payment_link_paid,
 )
+from common.roles import Role
 
 from .exceptions import PaymentAccountInvalid, PaymentAccountMissing, PaymentProviderError
 from .models import CURRENCY, PaymentAccount, PaymentLink, PaymentWebhookEvent
@@ -53,6 +57,7 @@ __all__ = [
     "apply_link_state",
     "cancel_payment_link",
     "create_payment_link",
+    "delete_account",
     "get_account",
     "handle_merchant_webhook",
     "online_payments_ready",
@@ -84,6 +89,9 @@ TERMINAL_STATUSES = frozenset(
     }
 )
 
+# What a change email names. Values are never included, except the provider and mode.
+ACCOUNT_FIELDS = ("provider", "mode", "key_id", "key_secret", "webhook_secret")
+
 
 # --- Accounts --------------------------------------------------------------------------------
 
@@ -114,13 +122,50 @@ def _scrub(message: str, account: PaymentAccount) -> str:
     return message[:500]
 
 
-def update_account(workspace, data: dict) -> PaymentAccount:
-    """Apply a validated ``PaymentAccountRequest`` (contract rules; 400 on field errors)."""
+def _account_values(account: PaymentAccount) -> dict[str, str]:
+    return {name: getattr(account, name) for name in ACCOUNT_FIELDS}
+
+
+def _email_owners_on_commit(
+    workspace, *, action: str, fields: list[str], provider: str, mode: str, actor
+) -> None:
+    """Queue one email per owner about a change to the payment account. The change is saved even
+    when the broker is down (``robust``)."""
+    from .tasks import send_account_changed_email
+
+    change = {
+        "workspace_id": str(workspace.pk),
+        "actor_id": str(actor.pk) if actor is not None else None,
+        "action": action,
+        "fields": fields,
+        "provider": provider,
+        "mode": mode,
+        "changed_at": timezone.now().isoformat(),
+        "change_id": uuid4().hex,
+    }
+    owner_ids = Membership.objects.filter(workspace=workspace, role=Role.OWNER).values_list(
+        "user_id", flat=True
+    )
+    for owner_id in owner_ids:
+        # A named function, not a partial: Django logs a failed robust hook by its __qualname__,
+        # which a partial lacks, so the failure would escape after all.
+        def queue_email(owner_id=str(owner_id)):
+            send_account_changed_email.delay(owner_id=owner_id, **change)
+
+        transaction.on_commit(queue_email, robust=True)
+
+
+def update_account(workspace, data: dict, *, actor=None) -> PaymentAccount:
+    """Apply a validated ``PaymentAccountRequest`` (contract rules; 400 on field errors).
+
+    Callers check that ``actor`` is an owner. A real change is emailed to every owner.
+    """
     with transaction.atomic():
         account = PaymentAccount.objects.select_for_update().filter(
             workspace=workspace
         ).first() or PaymentAccount(workspace=workspace)
-        before = (account.provider, account.key_id, account.key_secret, account.mode)
+        created = account._state.adding
+        before = _account_values(account)
         errors: dict[str, list[str]] = {}
 
         provider = data.get("provider", account.provider)
@@ -163,7 +208,10 @@ def update_account(workspace, data: dict) -> PaymentAccount:
         if errors:
             raise serializers.ValidationError(errors)
 
-        if (account.provider, account.key_id, account.key_secret, account.mode) != before:
+        after = _account_values(account)
+        changed = [name for name in ACCOUNT_FIELDS if after[name] != before[name]]
+        # The webhook secret plays no part in verification.
+        if set(changed) - {"webhook_secret"}:
             has_keys = bool(account.key_id and account.key_secret)
             account.status = (
                 PaymentAccount.Status.UNVERIFIED
@@ -173,7 +221,38 @@ def update_account(workspace, data: dict) -> PaymentAccount:
             account.verified_at = None
             account.last_error = ""
         account.save()
+        if changed:
+            _email_owners_on_commit(
+                workspace,
+                action="created" if created else "updated",
+                fields=changed,
+                provider=account.provider,
+                mode=account.mode,
+                actor=actor,
+            )
     return account
+
+
+def delete_account(workspace, *, actor=None) -> bool:
+    """Disconnect the gateway; False when there was no account. Owners are emailed when it held
+    any settings."""
+    with transaction.atomic():
+        account = PaymentAccount.objects.select_for_update().filter(workspace=workspace).first()
+        if account is None:
+            return False
+        values = _account_values(account)
+        account.delete()
+        removed = [name for name in ACCOUNT_FIELDS if name != "provider" and values[name]]
+        if removed:
+            _email_owners_on_commit(
+                workspace,
+                action="deleted",
+                fields=removed,
+                provider=values["provider"],
+                mode=values["mode"],
+                actor=actor,
+            )
+    return True
 
 
 def verify_account(account: PaymentAccount) -> PaymentAccount:

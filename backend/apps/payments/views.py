@@ -36,14 +36,15 @@ PENDING_REFRESH_SECONDS = 15
 
 class PaymentAccountViewSet(WorkspaceScopedGenericViewSet):
     """The workspace's own payment gateway account (Razorpay or Cashfree). Secrets are never
-    returned."""
+    returned. Only an owner may change where buyers' money goes; admins may read the account and
+    verify it."""
 
     queryset = PaymentAccount.objects.all()
     serializer_class = PaymentAccountSerializer
     filter_backends: list = []
     read_role = Role.ADMIN
-    write_role = Role.ADMIN
-    action_roles = {"destroy": Role.OWNER}
+    write_role = Role.OWNER
+    action_roles = {"verify": Role.ADMIN}
 
     @extend_schema(operation_id="payments_account_retrieve", responses=PaymentAccountSerializer)
     def retrieve(self, request):
@@ -55,21 +56,28 @@ class PaymentAccountViewSet(WorkspaceScopedGenericViewSet):
         request=PaymentAccountSerializer,
         responses=PaymentAccountSerializer,
         description=(
-            "Changing the provider clears keys and secrets; changing a key, secret or mode "
-            "resets status to unverified. Razorpay key ids set the mode (400 on mode when a "
-            "given mode disagrees); Cashfree needs a mode (400 on mode); webhook_secret is "
-            "Razorpay only."
+            "Owner only. Every owner is emailed when a setting really changes (the names of the "
+            "changed fields, never a value). Changing the provider clears keys and secrets; "
+            "changing a key, secret or mode resets status to unverified. Razorpay key ids set "
+            "the mode (400 on mode when a given mode disagrees); Cashfree needs a mode (400 on "
+            "mode); webhook_secret is Razorpay only."
         ),
     )
     def partial_update(self, request):
         serializer = PaymentAccountSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        account = services.update_account(self.workspace, serializer.validated_data)
+        account = services.update_account(
+            self.workspace, serializer.validated_data, actor=request.user
+        )
         return Response(PaymentAccountSerializer(account).data)
 
-    @extend_schema(operation_id="payments_account_destroy", responses={204: None})
+    @extend_schema(
+        operation_id="payments_account_destroy",
+        responses={204: None},
+        description="Owner only. Every owner is emailed.",
+    )
     def destroy(self, request):
-        PaymentAccount.objects.filter(workspace=self.workspace).delete()
+        services.delete_account(self.workspace, actor=request.user)
         return Response(status=204)
 
     @extend_schema(
@@ -103,7 +111,7 @@ class PaymentAccountViewSet(WorkspaceScopedGenericViewSet):
         request=None,
         responses=PaymentAccountSerializer,
         description=(
-            "Issue a new optional webhook URL; update it in the gateway afterwards. "
+            "Owner only. Issue a new optional webhook URL; update it in the gateway afterwards. "
             "409 payment_account_missing when no account is saved."
         ),
     )

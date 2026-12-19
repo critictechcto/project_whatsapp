@@ -73,10 +73,10 @@ def test_account_is_admin_only(auth_client, workspace):
 @pytest.mark.parametrize(
     ("method", "path", "role", "below"),
     [
-        ("patch", "", Role.ADMIN, Role.AGENT),
+        ("patch", "", Role.OWNER, Role.ADMIN),
         ("delete", "", Role.OWNER, Role.ADMIN),
         ("post", "verify/", Role.ADMIN, Role.AGENT),
-        ("post", "rotate-webhook/", Role.ADMIN, Role.AGENT),
+        ("post", "rotate-webhook/", Role.OWNER, Role.ADMIN),
     ],
 )
 def test_account_writes_are_role_gated(auth_client, workspace, method, path, role, below):

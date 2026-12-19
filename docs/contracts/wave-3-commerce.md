@@ -223,7 +223,7 @@ Cancelling or expiring releases reserved stock (`restock`). Every change writes 
   6. `store_enabled`
 - `StarterTemplatesResult`: `created: str[]`, `existing: str[]` (template names).
 
-UI gate: the Store area (nav and routes) is admin-only because it's for editing. Any member may read `settings/` and `checklist/`, and the home screen's store checklist card uses that read access for viewers.
+UI gate: the Store area (nav and routes) is admin-only because it's for editing. The Payments page is read-only for admins: only the owner can change the gateway. Any member may read `settings/` and `checklist/`, and the home screen's store checklist card uses that read access for viewers.
 
 WhatsApp message charges: under Meta's current pricing, Meta bills the seller's own WhatsApp Business Account. UpChatz is a Tech Provider and doesn't resell message credits in wave 3. Most shop messages are replies inside the buyer's 24-hour window; the paid ones are mainly templates outside it. The Store setup screen shows a note linking to WhatsApp Manager to add a payment method. It isn't a checklist item because the API can't confirm it.
 
@@ -288,12 +288,14 @@ Errors are `PaymentProviderError(message, provider, status_code, retryable)` in 
 ### Endpoints
 | Method + path | Role | Notes |
 |---|---|---|
-| GET / PATCH / DELETE `account/` | admin / admin / owner | secrets are never returned; DELETE with no account → 204 |
+| GET / PATCH / DELETE `account/` | admin / owner / owner | secrets are never returned; DELETE with no account → 204. Only an owner may change where buyers' money goes; a real change is emailed to every owner (below) |
 | POST `account/verify/` | admin | one authenticated read call on the gateway → `PaymentAccount` (409 `payment_account_missing` / `payment_account_invalid`; 503 `upstream_unavailable` when the gateway can't be reached) |
-| POST `account/rotate-webhook/` | admin | new webhook token → `PaymentAccount` (only matters if the seller set up the optional webhook); 409 `payment_account_missing` with no account |
+| POST `account/rotate-webhook/` | owner | new webhook token → `PaymentAccount` (only matters if the seller set up the optional webhook); 409 `payment_account_missing` with no account |
 | GET `links/` | viewer | filter `order`, `status` |
 | GET `/pay/return/{payment_link_id}/` | public | Where the gateway sends the buyer after paying. It never trusts query parameters: it refreshes the link from the gateway, then renders a small HTML page ("Payment received for order SS-1001, you can go back to WhatsApp", "We're confirming your payment" or "This payment link is no longer active") with a `wa.me` button for the store number. 404 for an unknown link; throttled per IP. Not in the OpenAPI schema. |
 | POST `/webhooks/payments/merchants/{token}/` | public | Optional. 404 for an unknown token; the provider verifies the signature (400 when invalid); idempotent per workspace on the event id (`PaymentWebhookEvent`); always 200 after a valid signature. Not in the OpenAPI schema. |
+
+**Account change emails.** When a create, PATCH, provider switch or DELETE really changes `provider`, `mode`, `key_id`, `key_secret` or `webhook_secret`, every active owner of the workspace gets an email (`payments.send_account_changed_email`, template `payment_account_changed`): who changed it, when, the names of the changed fields (never a value), the provider and mode, and what to do if it wasn't expected. It is queued on commit, so the request succeeds even when the broker or the mail server is down. A PATCH that changes nothing sends nothing. Django admin can't add an account or change its workspace, provider or keys.
 
 **Confirmation.** The return page, polling and the webhook all end in the same `LinkState` handling:
 - `payments.poll_open_links` (beat every minute) refreshes `created` links whose `next_poll_at` has passed. Polls run 2, 4, 6, 10, 15, 20, 25 and 30 minutes after creation, then once more at `expires_at` + 2 minutes. That final poll cancels a still-open link on the gateway, then marks it `expired`. If the final poll keeps failing, the link expires locally after 6 retries 5 minutes apart.
