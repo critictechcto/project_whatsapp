@@ -28,7 +28,7 @@ export function ScheduleMockup() {
         ))}
       </dl>
       <div className="border-t border-line bg-paper/60 px-4 py-3">
-        <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted">Upcoming campaigns</p>
+        <p className="font-mono text-[10px] md:pointer-coarse:text-[12px] uppercase tracking-[0.12em] text-muted">Upcoming campaigns</p>
         <ul className="mt-2 space-y-1.5">
           {upcoming.map(([date, name, status]) => (
             <li key={date} className="flex items-center gap-3 text-[12px]">
@@ -97,7 +97,7 @@ export function ContactsMockup() {
       <div className="overflow-x-auto">
         <table className="w-full min-w-[520px] text-left text-[12px]">
           <thead>
-            <tr className="border-b border-line-2 font-mono text-[10px] uppercase tracking-[0.12em] text-muted">
+            <tr className="border-b border-line-2 font-mono text-[10px] md:pointer-coarse:text-[12px] uppercase tracking-[0.12em] text-muted">
               <th className="px-4 py-2 font-normal">Name</th>
               <th className="px-2 py-2 font-normal">Tag</th>
               <th className="px-2 py-2 font-normal">Opt-in source</th>
@@ -109,7 +109,7 @@ export function ContactsMockup() {
               <tr key={c.name} className="border-b border-line-2 last:border-b-0">
                 <td className="px-4 py-2.5">
                   <p className="font-medium">{c.name}</p>
-                  <p className="font-mono text-[10.5px] text-muted">{c.phone}</p>
+                  <p className="font-mono text-[10.5px] md:pointer-coarse:text-[12px] text-muted">{c.phone}</p>
                 </td>
                 <td className="px-2 py-2.5 text-muted">{c.tag}</td>
                 <td className="px-2 py-2.5 text-muted">{c.source}</td>
@@ -155,7 +155,7 @@ export function AnalyticsMockup() {
         ))}
       </div>
       <div className="border-t border-line bg-paper/60 px-4 py-3">
-        <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted">Why 377 messages failed</p>
+        <p className="font-mono text-[10px] md:pointer-coarse:text-[12px] uppercase tracking-[0.12em] text-muted">Why 377 messages failed</p>
         <ul className="mt-2 space-y-1.5 text-[12px]">
           {failures.map(([reason, count]) => (
             <li key={reason} className="flex justify-between gap-3">
@@ -183,13 +183,13 @@ export function TeamMockup() {
   return (
     <Window title="Settings · Numbers & team">
       <div className="px-4 py-3">
-        <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted">WhatsApp numbers</p>
+        <p className="font-mono text-[10px] md:pointer-coarse:text-[12px] uppercase tracking-[0.12em] text-muted">WhatsApp numbers</p>
         <ul className="mt-2 space-y-2">
           {numbers.map((n) => (
             <li key={n.number} className="flex items-center justify-between gap-3 rounded-md border border-line-2 px-3 py-2">
               <div className="min-w-0">
                 <p className="font-mono text-[12px]">{n.number}</p>
-                <p className="text-[11px] text-muted">{n.label}</p>
+                <p className="text-[11px] md:pointer-coarse:text-[12px] text-muted">{n.label}</p>
               </div>
               <Badge tone={n.tone}>Quality: {n.quality}</Badge>
             </li>
@@ -197,11 +197,11 @@ export function TeamMockup() {
         </ul>
       </div>
       <div className="border-t border-line-2 px-4 py-3">
-        <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted">Team</p>
+        <p className="font-mono text-[10px] md:pointer-coarse:text-[12px] uppercase tracking-[0.12em] text-muted">Team</p>
         <ul className="mt-2 divide-y divide-line-2">
           {members.map((m) => (
             <li key={m.name} className="flex items-center gap-3 py-2 text-[12px]">
-              <span className="grid size-7 shrink-0 place-items-center rounded-full bg-paper-2 text-[10.5px] font-semibold">
+              <span className="grid size-7 shrink-0 place-items-center rounded-full bg-paper-2 text-[10.5px] md:pointer-coarse:text-[12px] font-semibold">
                 {m.name
                   .split(' ')
                   .map((part) => part[0])

@@ -15,7 +15,7 @@ export function EmbeddedSignupMockup() {
     <Window
       title="Meta Embedded Signup · secure popup"
       right={
-        <span className="flex items-center gap-1 font-mono text-[10px] text-muted">
+        <span className="flex items-center gap-1 font-mono text-[10px] md:pointer-coarse:text-[12px] text-muted">
           <Lock className="size-3" />
           HTTPS
         </span>
@@ -34,7 +34,7 @@ export function EmbeddedSignupMockup() {
             )}
             <span
               className={cn(
-                'grid size-6 shrink-0 place-items-center rounded-full border text-[11px] font-medium',
+                'grid size-6 shrink-0 place-items-center rounded-full border text-[11px] md:pointer-coarse:text-[12px] font-medium',
                 step.state === 'done' && 'border-accent bg-accent text-white',
                 step.state === 'active' && 'border-ink bg-card text-ink',
                 step.state === 'todo' && 'border-line bg-card text-muted',
@@ -44,7 +44,7 @@ export function EmbeddedSignupMockup() {
             </span>
             <div className="min-w-0 flex-1">
               <p className={cn('text-[13px] font-medium', step.state === 'todo' && 'text-muted')}>{step.label}</p>
-              <p className="mt-0.5 truncate text-[11.5px] text-muted">{step.detail}</p>
+              <p className="mt-0.5 truncate text-[11.5px] md:pointer-coarse:text-[12px] text-muted">{step.detail}</p>
               {step.state === 'active' && (
                 <div className="mt-2.5 flex gap-1.5">
                   {['4', '8', '2', '', '', ''].map((digit, d) => (

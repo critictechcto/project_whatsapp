@@ -43,7 +43,7 @@ function footerColumns(): { title: string; links: FooterLink[] }[] {
 }
 
 const identityLink =
-  'underline decoration-line underline-offset-[3px] hover:text-accent-2 hover:decoration-accent-2 max-md:inline-flex max-md:min-h-11 max-md:items-center'
+  'underline decoration-line underline-offset-[3px] hover:text-accent-2 hover:decoration-accent-2 touch:inline-flex touch:min-h-11 touch:items-center'
 
 /** Who operates the site, from `site.legal`; phone and GSTIN appear only once they are set. */
 function CompanyIdentity() {
@@ -87,14 +87,14 @@ export function Footer() {
           <nav aria-label="Footer" className="grid grid-cols-2 gap-8 sm:grid-cols-3 md:col-span-7">
             {footerColumns().map((column) => (
               <div key={column.title}>
-                <h2 className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted max-md:text-[12px]">
+                <h2 className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted touch:text-[12px]">
                   {column.title}
                 </h2>
-                {/* On phones each link is a full 44 px row, so there is no extra spacing between them. */}
-                <ul className="mt-4 space-y-2.5 text-[14.5px] max-md:mt-2 max-md:space-y-0">
+                {/* On touch each link is a full 44 px row, so there is no extra spacing between them. */}
+                <ul className="mt-4 space-y-2.5 text-[14.5px] touch:mt-2 touch:space-y-0">
                   {column.links.map((link) => (
                     <li key={link.label}>
-                      <a href={link.href} className="hover:text-accent-2 max-md:flex max-md:min-h-11 max-md:items-center">
+                      <a href={link.href} className="hover:text-accent-2 touch:flex touch:min-h-11 touch:items-center md:pointer-coarse:py-1.5">
                         {link.label}
                       </a>
                     </li>

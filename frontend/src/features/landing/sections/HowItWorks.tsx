@@ -69,7 +69,7 @@ export function HowItWorks() {
                   <span className="font-display text-[1.9rem] font-medium leading-none tracking-[-0.04em] text-accent-2 md:text-[2.2rem]">
                     {String(i + 1).padStart(2, '0')}
                   </span>
-                  <span className="font-mono text-[12px] text-muted md:text-[11px]">{step.time}</span>
+                  <span className="font-mono text-[11px] text-muted touch:text-[12px]">{step.time}</span>
                 </div>
                 <h3 className="mt-4 text-[17px] font-semibold tracking-[-0.01em] md:mt-6">{step.title}</h3>
                 <p className="mt-2 text-[14.5px] leading-relaxed text-muted">{step.body}</p>
@@ -120,7 +120,7 @@ export function HowItWorks() {
                 {site.name} never sees your password — and give our app permission to send messages for your WhatsApp
                 Business Account. You can remove that permission at any time from Meta Business settings.
               </p>
-              <p className="mt-6 font-mono text-[12px] uppercase tracking-[0.14em] text-muted md:text-[11px]">
+              <p className="mt-6 font-mono text-[11px] uppercase tracking-[0.14em] text-muted touch:text-[12px]">
                 What {site.name} receives
               </p>
               <ul className="mt-3 space-y-2.5 text-[15px]">

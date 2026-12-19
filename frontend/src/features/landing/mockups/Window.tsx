@@ -20,7 +20,7 @@ export function Window({ title, right, className, children }: WindowProps) {
           <span className="size-2.5 rounded-full bg-line" />
           <span className="size-2.5 rounded-full bg-line" />
         </div>
-        <p className="truncate font-mono text-[11px] text-muted">{title}</p>
+        <p className="truncate font-mono text-[11px] md:pointer-coarse:text-[12px] text-muted">{title}</p>
         {right && <div className="ml-auto shrink-0">{right}</div>}
       </div>
       {children}

@@ -38,7 +38,7 @@ function useNear(ref: RefObject<HTMLElement | null>) {
   return near
 }
 
-const label = 'font-mono text-[12px] md:text-[11px] uppercase tracking-[0.14em] text-muted'
+const label = 'font-mono text-[11px] touch:text-[12px] uppercase tracking-[0.14em] text-muted'
 const title = 'font-display text-[1.3rem] font-semibold leading-[1.15] tracking-[-0.02em] lg:text-[1.4rem]'
 
 function ChapterBody({ index }: { index: number }) {
@@ -92,7 +92,7 @@ function PinnedStory() {
                     <span
                       aria-hidden="true"
                       className={cn(
-                        'mt-0.5 grid size-[23px] place-items-center rounded-full border font-mono text-[10px] transition-colors duration-500',
+                        'mt-0.5 grid size-[23px] place-items-center rounded-full border font-mono text-[10px] transition-colors md:pointer-coarse:text-[12px] duration-500',
                         current ? 'border-accent bg-accent text-white' : 'bg-paper',
                         state === 'done' && 'border-accent text-accent-2',
                         state === 'upcoming' && 'border-line text-muted',

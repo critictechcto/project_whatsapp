@@ -73,7 +73,7 @@ export function SellOnWhatsApp() {
 
         <div className="mt-10 grid grid-cols-1 items-center gap-6 md:mt-14 md:gap-12 lg:grid-cols-12 lg:gap-10">
           <Reveal className="min-w-0 lg:col-span-5">
-            <p className="mb-3 font-mono text-[12px] uppercase tracking-[0.12em] text-muted md:text-[11px]">
+            <p className="mb-3 font-mono text-[11px] uppercase tracking-[0.12em] text-muted touch:text-[12px]">
               <span className="md:hidden">Select a step</span>
               <span className="max-md:hidden">Select a step to show it on the phones</span>
             </p>
