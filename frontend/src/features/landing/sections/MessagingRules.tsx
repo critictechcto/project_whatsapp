@@ -64,7 +64,7 @@ function ServiceWindowTimeline() {
         <div className="flex flex-col justify-between gap-6 text-[13.5px] sm:flex-row sm:gap-4">
           <div className="sm:w-[20%]">
             <p className="font-medium">Customer messages you</p>
-            <p className="font-mono text-[12px] text-muted sm:text-[11.5px]">Hour 0</p>
+            <p className="font-mono text-[11.5px] text-muted touch:text-[12px]">Hour 0</p>
           </div>
           <div className="sm:w-[40%]">
             <p className="font-medium text-accent-2">Window open — reply with anything</p>
@@ -121,7 +121,7 @@ function RuleHeading({
         </button>
       </h3>
       <div className="max-md:hidden">
-        <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-accent-2">Rule {number}</p>
+        <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-accent-2 touch:text-[12px]">Rule {number}</p>
         <h3 className="mt-2 text-[20px] font-semibold tracking-[-0.01em]">{title}</h3>
       </div>
     </>
@@ -199,7 +199,7 @@ export function MessagingRules() {
                     <h4 className="font-display text-[1.3rem] font-semibold leading-none tracking-[-0.02em]">
                       {category.name}
                     </h4>
-                    <span className="font-mono text-[12px] uppercase tracking-[0.1em] text-muted md:text-[10.5px]">
+                    <span className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-muted touch:text-[12px]">
                       {category.kind}
                     </span>
                   </div>

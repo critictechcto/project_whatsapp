@@ -18,7 +18,8 @@ const variants: Record<Variant, string> = {
 }
 
 const sizes: Record<Size, string> = {
-  sm: 'h-9 px-3.5 text-sm',
+  // On touch an invisible layer extends the 36 px button to a 46 px target without changing its look.
+  sm: "relative h-9 px-3.5 text-sm touch:before:absolute touch:before:inset-x-0 touch:before:-inset-y-[5px] touch:before:content-['']",
   md: 'h-11 px-5 text-[15px]',
   lg: 'h-12 px-6 text-[15px]',
 }

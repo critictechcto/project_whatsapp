@@ -145,7 +145,7 @@ export function GettingConnected() {
               <caption className="sr-only">Unverified versus verified business on WhatsApp</caption>
               <thead>
                 <tr className="border-b border-ink">
-                  <th scope="col" className="w-[34%] py-3 pr-4 font-mono text-[11px] font-normal uppercase tracking-[0.12em] text-muted">
+                  <th scope="col" className="w-[34%] py-3 pr-4 font-mono text-[11px] font-normal touch:text-[12px] uppercase tracking-[0.12em] text-muted">
                     Capability
                   </th>
                   <th scope="col" className="py-3 pr-4 font-semibold">

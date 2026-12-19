@@ -95,7 +95,7 @@ export function HeroScene() {
                 <p className="font-mono text-[11px] leading-tight">order_shipped</p>
                 <p className="text-[10px] leading-tight text-muted">Utility template</p>
               </div>
-              <Badge tone="green" className="ml-1">
+              <Badge tone="green" className="ml-1 md:pointer-coarse:ml-0 md:pointer-coarse:px-1">
                 Approved
               </Badge>
             </div>

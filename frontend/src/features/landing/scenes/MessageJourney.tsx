@@ -395,7 +395,7 @@ export function MessageJourney() {
             className="w-[84%] shrink-0 snap-start rounded-xl border border-line bg-card p-4 md:grid md:w-auto md:grid-cols-[1.75rem_minmax(0,1fr)] md:gap-x-4 md:rounded-none md:border-0 md:bg-transparent md:p-0 lg:block lg:px-[7%]"
           >
             <div aria-hidden="true" className="relative hidden flex-col items-center md:flex lg:hidden">
-              <span className="grid size-7 shrink-0 place-items-center rounded-full border border-line bg-card font-mono text-[10.5px]">
+              <span className="grid size-7 shrink-0 place-items-center rounded-full border border-line bg-card font-mono text-[10.5px] touch:text-[12px]">
                 {i + 1}
               </span>
               {i < stations.length - 1 && (
@@ -410,7 +410,7 @@ export function MessageJourney() {
             </div>
             <div className={cn('min-w-0', i < stations.length - 1 && 'md:pb-9 lg:pb-0')}>
               <h4 className="text-[16px] font-semibold tracking-[-0.01em] md:pt-0.5 lg:pt-0">
-                <span className="mr-2 font-mono text-[12px] font-normal text-muted md:hidden lg:inline lg:text-[11px]">
+                <span className="mr-2 font-mono text-[11px] font-normal text-muted touch:text-[12px] md:hidden lg:inline">
                   {String(i + 1).padStart(2, '0')}
                 </span>
                 {station.title}

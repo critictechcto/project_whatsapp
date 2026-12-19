@@ -150,7 +150,7 @@ export function Pricing() {
                 aria-pressed={billing === option}
                 onClick={() => setBilling(option)}
                 className={cn(
-                  'relative rounded-md px-4 py-2 text-[14px] font-medium transition-colors duration-300 max-md:min-h-11 max-md:px-3 max-md:leading-tight',
+                  'relative rounded-md px-4 py-2 text-[14px] font-medium transition-colors duration-300 touch:min-h-11 max-md:px-3 max-md:leading-tight',
                   billing === option ? 'text-paper' : 'text-muted hover:text-ink',
                 )}
               >
@@ -199,7 +199,7 @@ export function Pricing() {
                     )}
                   >
                     {plan.recommended && (
-                      <span className="absolute -top-3 left-7 rounded bg-ink px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] text-paper max-md:left-6 max-md:text-[12px] max-md:leading-none">
+                      <span className="absolute -top-3 left-7 rounded bg-ink px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] text-paper max-md:left-6 touch:text-[12px] touch:leading-none">
                         Recommended
                       </span>
                     )}

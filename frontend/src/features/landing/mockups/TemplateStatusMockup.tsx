@@ -24,7 +24,7 @@ const statusBadge = {
 export function TemplateStatusMockup() {
   return (
     <Window title="Templates · 5 total">
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 border-b border-line-2 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-muted sm:grid-cols-[minmax(0,1.4fr)_1fr_0.8fr_auto]">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 border-b border-line-2 px-4 py-2 font-mono text-[10px] md:pointer-coarse:text-[12px] uppercase tracking-[0.12em] text-muted sm:grid-cols-[minmax(0,1.4fr)_1fr_0.8fr_auto]">
         <span>Name</span>
         <span className="hidden sm:block">Category</span>
         <span className="hidden sm:block">Language</span>
@@ -38,7 +38,7 @@ export function TemplateStatusMockup() {
           >
             <div className="min-w-0">
               <p className="truncate font-mono text-[12px]">{t.name}</p>
-              {'reason' in t && <p className="mt-0.5 text-[11px] text-signal">{t.reason}</p>}
+              {'reason' in t && <p className="mt-0.5 text-[11px] md:pointer-coarse:text-[12px] text-signal">{t.reason}</p>}
             </div>
             <span className="hidden text-[12px] text-muted sm:block">{t.category}</span>
             <span className="hidden text-[12px] text-muted sm:block">{t.language}</span>

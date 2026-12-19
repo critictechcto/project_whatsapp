@@ -71,7 +71,7 @@ export function Navbar() {
         <a
           href={onLanding ? '#top' : import.meta.env.BASE_URL}
           aria-label={`${site.name} home`}
-          className="max-lg:flex max-lg:py-2"
+          className="max-lg:flex max-lg:py-2 touch:flex touch:py-2"
         >
           <Logo />
         </a>
@@ -87,6 +87,8 @@ export function Navbar() {
                     aria-current={current ? (isPageLink(item) ? 'page' : 'true') : undefined}
                     className={cn(
                       'relative text-[14px] transition-colors hover:text-ink',
+                      // On touch an invisible layer makes each link a 44 px target; gaps of 28 px keep them apart.
+                      "touch:before:absolute touch:before:-inset-x-2.5 touch:before:-inset-y-3.5 touch:before:content-['']",
                       current
                         ? 'text-ink after:absolute after:inset-x-0 after:-bottom-1.5 after:h-px after:bg-accent'
                         : 'text-muted',
