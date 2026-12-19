@@ -42,4 +42,5 @@ class PaymentWebhookEventAdmin(admin.ModelAdmin):
     list_display = ("event_id", "workspace", "event_type", "processed_at", "created_at")
     list_filter = ("event_type",)
     search_fields = ("event_id",)
+    raw_id_fields = ("workspace",)
     readonly_fields = ("id", "created_at", "updated_at")
