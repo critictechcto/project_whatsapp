@@ -31,7 +31,7 @@ import {
 const providers: PaymentProvider[] = ['razorpay', 'cashfree']
 
 export function PaymentsPage() {
-  const { workspaceId } = useWorkspace()
+  const { workspaceId, can } = useWorkspace()
   const account = usePaymentAccount(workspaceId)
 
   return (
@@ -51,10 +51,72 @@ export function PaymentsPage() {
         >
           {errorMessage(account.error)}
         </Notice>
-      ) : (
+      ) : can('owner') ? (
         <PaymentsEditor account={account.data} />
+      ) : (
+        <PaymentsReadOnly account={account.data} />
       )}
     </StoreFrame>
+  )
+}
+
+/** What admins see: the gateway decides where buyers' money goes, so only the owner can change it. */
+function PaymentsReadOnly({ account }: { account: PaymentAccount }) {
+  const info = providerInfo[account.provider ?? 'razorpay']
+  const status = account.status ?? 'not_configured'
+  const statusInfo = accountStatusInfo[status]
+  const connected = hasSavedKeys(account)
+  const rows = [
+    { label: 'Gateway', value: info.name },
+    { label: 'Mode', value: account.mode ? modeLabels[account.mode] : 'Not set' },
+    { label: info.keyLabel, value: account.key_id || 'Not set', mono: Boolean(account.key_id) },
+    { label: info.secretLabel, value: account.has_key_secret ? 'Saved' : 'Not set' },
+    { label: 'Webhook (optional)', value: account.has_webhook_secret ? 'Secret saved' : 'No secret saved' },
+  ]
+  // Cashfree signs webhooks with the secret key, so it has no webhook secret to report.
+  const shownRows = account.provider === 'cashfree' ? rows.slice(0, 4) : rows
+
+  return (
+    <div className="flex flex-col gap-6">
+      <Notice title="View only">
+        Only the workspace owner can change the payment gateway, because it decides which account buyers pay into.
+      </Notice>
+
+      <SectionCard
+        id="payment-gateway"
+        title="Payment gateway"
+        actions={<StatusBadge tone={statusInfo.tone}>{statusInfo.label}</StatusBadge>}
+      >
+        {connected ? (
+          <div className="flex flex-col gap-4">
+            <dl aria-label="Payment gateway" className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+              {shownRows.map((row) => (
+                <div key={row.label} className="min-w-0">
+                  <dt className="text-[13px] text-muted">{row.label}</dt>
+                  <dd className={row.mono ? 'mt-0.5 break-all font-mono text-[13px] text-ink' : 'mt-0.5 text-ink'}>{row.value}</dd>
+                </div>
+              ))}
+            </dl>
+            {status === 'verified' && account.verified_at && (
+              <p className="text-[13px] text-muted">
+                Verified <time dateTime={account.verified_at} title={formatDateTime(account.verified_at)}>{formatRelative(account.verified_at)}</time>.
+              </p>
+            )}
+            {status === 'unverified' && <p className="text-[13px] text-muted">The owner needs to verify these keys before buyers can pay online.</p>}
+            {status === 'invalid' && (
+              <Notice tone="danger" title={`${info.name} didn't accept these keys`}>
+                {account.last_error || 'Ask the owner to check the keys.'}
+              </Notice>
+            )}
+          </div>
+        ) : (
+          <p className="text-sm text-muted">
+            No gateway is connected. Until the owner connects Razorpay or Cashfree, buyers can only pay cash on delivery, if it's turned on in
+            store settings.
+          </p>
+        )}
+      </SectionCard>
+    </div>
   )
 }
 
@@ -75,7 +137,7 @@ function useAccountCache() {
 }
 
 function PaymentsEditor({ account }: { account: PaymentAccount }) {
-  const { workspaceId, can } = useWorkspace()
+  const { workspaceId } = useWorkspace()
   const { toast } = useToast()
   const cache = useAccountCache()
   const [provider, setProvider] = useState<PaymentProvider>(account.provider ?? 'razorpay')
@@ -302,15 +364,11 @@ function PaymentsEditor({ account }: { account: PaymentAccount }) {
           title="Disconnect gateway"
           description="Removes your keys from UpChatz. Payment links already sent keep working on your gateway."
           actions={
-            can('owner') ? (
-              <Button variant="danger" size="sm" onClick={() => setConfirmDisconnect(true)}>
-                Disconnect {info.name}
-              </Button>
-            ) : undefined
+            <Button variant="danger" size="sm" onClick={() => setConfirmDisconnect(true)}>
+              Disconnect {info.name}
+            </Button>
           }
-        >
-          {!can('owner') && <p className="text-[13px] text-muted">Only the workspace owner can disconnect the gateway.</p>}
-        </SectionCard>
+        />
       )}
 
       <ConfirmDialog

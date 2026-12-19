@@ -6,7 +6,7 @@ Django + DRF API for UpChatz, managed with **uv** (Python 3.12). PostgreSQL, Red
 
 - `config/` — the Django project package.
   - `settings/`: `base.py`, `dev.py` (the default), `test.py` and `prod.py`.
-  - `urls.py` mounts every app once. It also serves `/healthz/`, `/readyz/`, `/api/schema/` and `/api/docs/`.
+  - `urls.py` mounts every app once. It also serves `/healthz/` and `/readyz/`, plus `/api/schema/`, `/api/docs/` and the Django admin, which production hides (`API_DOCS_ENABLED`, `DJANGO_ADMIN_PATH`).
   - `celery.py` merges beat entries from each app's `schedules.py`.
   - `routing.py` collects WebSocket routes from each app's `routing.py`.
   - `asgi.py` / `wsgi.py` are the server entry points.
@@ -74,7 +74,7 @@ With `DEBUG` on, `uv run python manage.py seed_demo` creates (or refreshes) the 
 Billing uses Razorpay, and Razorpay plans are the only source of plan prices. UpChatz reads each plan's amount from Razorpay (`apps/billing/prices.py`); it stores no prices of its own. The amount of a Razorpay plan is what the customer pays, including GST when `BILLING_GST_ENABLED` is on.
 
 1. In the Razorpay dashboard (Subscriptions → Plans), create one plan per UpChatz plan and interval: period monthly for monthly, and yearly (or monthly × 12) for annual, in INR. A Razorpay plan can't be edited, so a price change means a new plan.
-2. In Django admin (`/admin/` → Billing → Plans), paste each plan's two ids and save. UpChatz fetches each plan and refuses an id that doesn't exist (for example a test id with live keys), has the wrong period or isn't in INR. The dashboard, Pay once, Auto-pay and the public website then use these prices.
+2. In Django admin (`/admin/`, or the path in `DJANGO_ADMIN_PATH` in production → Billing → Plans), paste each plan's two ids and save. UpChatz fetches each plan and refuses an id that doesn't exist (for example a test id with live keys), has the wrong period or isn't in INR. The dashboard, Pay once, Auto-pay and the public website then use these prices.
    `RAZORPAY_PLAN_IDS` in `.env` still works as a fallback for plans without ids in admin:
    ```
    RAZORPAY_PLAN_IDS={"seller": {"monthly": "plan_…", "annual": "plan_…"}, "marketer": {"monthly": "plan_…", "annual": "plan_…"}, "complete": {"monthly": "plan_…", "annual": "plan_…"}}

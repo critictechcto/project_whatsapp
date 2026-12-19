@@ -271,7 +271,7 @@ export const handlers: AreaMockHandlers = [
 
   http.patch('/api/v1/payments/account/', async ({ request, response }) => {
     await mockDelay()
-    const ctx = authorize(request, 'admin')
+    const ctx = authorize(request, 'owner')
     if (ctx instanceof Response) return response.untyped(ctx)
     const store = storeState(ctx.workspace.id)
     const current = store.account
@@ -370,7 +370,7 @@ export const handlers: AreaMockHandlers = [
 
   http.post('/api/v1/payments/account/rotate-webhook/', async ({ request, response }) => {
     await mockDelay()
-    const ctx = authorize(request, 'admin')
+    const ctx = authorize(request, 'owner')
     if (ctx instanceof Response) return response.untyped(ctx)
     const account = storeState(ctx.workspace.id).account
     if (!account.key_id) {

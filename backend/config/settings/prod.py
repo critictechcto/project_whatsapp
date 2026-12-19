@@ -7,6 +7,8 @@ steps can use ``config.settings.build`` (placeholders, no secrets) for ``collect
 
 from django.core.exceptions import ImproperlyConfigured
 
+from common.error_reporting import init_error_reporting
+
 from .base import *  # noqa: F403
 from .base import RESEND_API_KEY, SENTRY_DSN, env
 
@@ -48,6 +50,11 @@ SECURE_HSTS_SECONDS = env.int("DJANGO_SECURE_HSTS_SECONDS", default=60 * 60 * 24
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 
+# Unset or admin/ leaves the admin out, with a warning (common/admin_path.py).
+ADMIN_PATH = env("DJANGO_ADMIN_PATH", default="").strip()
+ADMIN_PATH_PRIVATE = True
+API_DOCS_ENABLED = env.bool("API_DOCS_ENABLED", default=False)
+
 STORAGES = {
     **STORAGES,  # noqa: F405 - media storage stays env-driven (MEDIA_STORAGE)
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
@@ -79,15 +86,9 @@ EMAIL_BACKEND = env(
     ),
 )
 
-if SENTRY_DSN:
-    import sentry_sdk
-    from sentry_sdk.integrations.celery import CeleryIntegration
-    from sentry_sdk.integrations.django import DjangoIntegration
-
-    sentry_sdk.init(
-        dsn=SENTRY_DSN,
-        integrations=[DjangoIntegration(), CeleryIntegration()],
-        send_default_pii=False,
-        traces_sample_rate=env.float("SENTRY_TRACES_SAMPLE_RATE", default=0.0),
-        environment=env("SENTRY_ENVIRONMENT", default="production"),
-    )
+# Off without a DSN; an invalid one only logs a warning. What is sent: common/error_reporting.py.
+init_error_reporting(
+    SENTRY_DSN,
+    environment=env("SENTRY_ENVIRONMENT", default="production"),
+    traces_sample_rate=env("SENTRY_TRACES_SAMPLE_RATE", default="0"),
+)

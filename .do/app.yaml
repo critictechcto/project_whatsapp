@@ -17,6 +17,7 @@ domains:
     type: PRIMARY
     minimum_tls_version: "1.2"
 
+# App-wide alerts. `api`, `worker` and `scheduler` each have CPU, memory and restart alerts too.
 alerts:
   - rule: DEPLOYMENT_FAILED
   - rule: DOMAIN_FAILED
@@ -69,6 +70,19 @@ services:
       period_seconds: 10
       timeout_seconds: 5
       failure_threshold: 6
+    alerts:
+      - rule: CPU_UTILIZATION # percent
+        operator: GREATER_THAN
+        value: 80
+        window: TEN_MINUTES
+      - rule: MEM_UTILIZATION # percent
+        operator: GREATER_THAN
+        value: 85
+        window: TEN_MINUTES
+      - rule: RESTART_COUNT
+        operator: GREATER_THAN
+        value: 2
+        window: THIRTY_MINUTES
 
 workers:
   # Sends messages, runs campaigns, downloads media, syncs templates.
@@ -82,6 +96,19 @@ workers:
     run_command: celery -A config worker -l info --concurrency 2
     instance_size_slug: apps-s-1vcpu-1gb
     instance_count: 1
+    alerts:
+      - rule: CPU_UTILIZATION # percent
+        operator: GREATER_THAN
+        value: 80
+        window: TEN_MINUTES
+      - rule: MEM_UTILIZATION # percent
+        operator: GREATER_THAN
+        value: 85
+        window: TEN_MINUTES
+      - rule: RESTART_COUNT
+        operator: GREATER_THAN
+        value: 2
+        window: THIRTY_MINUTES
 
   # Celery beat (django_celery_beat DatabaseScheduler). Must run EXACTLY ONE instance: each beat
   # process fires every periodic task on its own, so a second instance would duplicate scheduled
@@ -96,6 +123,19 @@ workers:
     run_command: celery -A config beat -l info
     instance_size_slug: apps-s-1vcpu-0.5gb
     instance_count: 1
+    alerts:
+      - rule: CPU_UTILIZATION # percent
+        operator: GREATER_THAN
+        value: 80
+        window: TEN_MINUTES
+      - rule: MEM_UTILIZATION # percent
+        operator: GREATER_THAN
+        value: 85
+        window: TEN_MINUTES
+      - rule: RESTART_COUNT
+        operator: GREATER_THAN
+        value: 2
+        window: THIRTY_MINUTES
 
 jobs:
   # Runs before every deployment; a failed migration stops the rollout and keeps the old version.
@@ -188,6 +228,12 @@ envs:
   - key: DJANGO_ALLOWED_HOSTS
     value: app.upchatz.com
     scope: RUN_AND_BUILD_TIME
+  # Private path of the Django admin, admin/<long random part>/. Empty leaves the admin out. Keep
+  # the admin/ prefix: the ingress sends /admin to the api.
+  - key: DJANGO_ADMIN_PATH
+    value: ""
+    type: SECRET
+    scope: RUN_TIME
   - key: DJANGO_CSRF_TRUSTED_ORIGINS
     value: https://app.upchatz.com
     scope: RUN_AND_BUILD_TIME
@@ -375,7 +421,9 @@ envs:
     scope: RUN_TIME
 
   # --- Observability --------------------------------------------------------------------------
-  # Empty disables Sentry; an invalid DSN stops the process at start.
+  # The DSN of any error tracker that accepts the Sentry SDK. Empty turns error reporting off; an
+  # invalid DSN only logs a warning. Reports carry no customer data: see
+  # docs/deployment/app-platform.md.
   - key: SENTRY_DSN
     value: ""
     type: SECRET
@@ -383,6 +431,12 @@ envs:
   - key: SENTRY_ENVIRONMENT
     value: production
     scope: RUN_AND_BUILD_TIME
+  # https:// heartbeat URL of an uptime monitor, pinged every 5 minutes by scheduler + worker.
+  # Empty turns it off.
+  - key: HEARTBEAT_URL
+    value: ""
+    type: SECRET
+    scope: RUN_TIME
   - key: LOG_LEVEL
     value: INFO
     scope: RUN_AND_BUILD_TIME

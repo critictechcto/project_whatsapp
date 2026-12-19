@@ -1,0 +1,23 @@
+{% extends "emails/base.html" %}
+{% block title %}Payment gateway settings of {{ workspace }}{% endblock %}
+{% block preheader %}Check that this change to your payment gateway was expected.{% endblock %}
+{% block content %}
+<h1 style="margin:0 0 16px 0;font-size:22px;line-height:30px;color:#16181d;">Payment gateway {% if action == "created" %}connected{% elif action == "deleted" %}disconnected{% else %}settings changed{% endif %}</h1>
+<p style="margin:0 0 16px 0;">The payment gateway settings of <strong>{{ workspace }}</strong> on {{ brand }} were {% if action == "created" %}set up{% elif action == "deleted" %}removed{% else %}changed{% endif %}. These settings decide which account your buyers pay into.</p>
+<p style="margin:0 0 16px 0;">
+{% if actor_email %}Changed by: <strong>{% if actor_name %}{{ actor_name }} ({{ actor_email }}){% else %}{{ actor_email }}{% endif %}</strong><br>
+{% endif %}When: {{ changed_at }}<br>
+Gateway: {{ provider }}<br>
+Mode: {{ mode }}<br>
+{% if action == "deleted" %}Removed{% else %}Changed{% endif %}: {{ fields|join:", " }}</p>
+<p style="margin:0 0 16px 0;">If you expected this, there is nothing to do.</p>
+<p style="margin:0 0 8px 0;"><strong>If you didn't expect this:</strong></p>
+<ol style="margin:0;padding:0 0 0 20px;">
+<li style="margin:0 0 8px 0;">Open the payment settings and check that the keys belong to your own gateway account. Replace or disconnect them if not.</li>
+<li style="margin:0 0 8px 0;">Ask the person named above to change their {{ brand }} password, and check who is an owner on the Team page.</li>
+<li style="margin:0;">Create new API keys in your payment gateway, and delete the old ones.</li>
+</ol>
+{% include "emails/_button.html" with url=link label="Open payment settings" %}
+<p style="margin:0;color:#5f636b;">Reply to this email if you need help.</p>
+{% endblock %}
+{% block reason %}{{ email }} is an owner of a {{ brand }} workspace{% endblock %}

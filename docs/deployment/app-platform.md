@@ -71,14 +71,22 @@ uv run python -c "from django.core.management.utils import get_random_secret_key
 uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 # META_WEBHOOK_VERIFY_TOKEN
 uv run python -c "import secrets; print(secrets.token_urlsafe(32))"
+# DJANGO_ADMIN_PATH
+uv run python -c "import secrets; print('admin/' + secrets.token_hex(16) + '/')"
 ```
 
 Store `TOKEN_ENCRYPTION_KEYS` in your password manager too. If you lose it, every stored Meta token becomes unreadable.
+
+If the app already runs, add a variable that is new in `.do/app.yaml` by hand on the same page. App Platform does not re-read the file on push.
 
 The other variables:
 
 | Variables | Where the values come from |
 |---|---|
+| `DJANGO_ADMIN_PATH` | Generated above. Tick **Encrypt**. Until it is set there is no Django admin, see "The Django admin" below |
+| `HEARTBEAT_URL` | Optional. The secret `https://` heartbeat URL of an uptime monitor. Tick **Encrypt**. See "Monitoring" below |
+| `API_DOCS_ENABLED` | Optional, normally left out. `true` serves `/api/docs/` and `/api/schema/`, which are off in production |
+| `SENTRY_TRACES_SAMPLE_RATE` | Optional, normally left out. Share of requests and tasks to trace, from `0` to `1`. Anything else counts as `0` and logs a warning |
 | `AWS_STORAGE_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The Spaces bucket and key from step 1 |
 | `PUBLIC_MEDIA_BASE_URL` | The bucket's CDN URL, for example `https://upchatz-media.blr1.cdn.digitaloceanspaces.com` |
 | `META_APP_ID`, `META_APP_SECRET` | Meta App Dashboard → App settings → Basic |
@@ -91,9 +99,39 @@ The other variables:
 | `TEST_CASHFREE_API_APP_ID`, `TEST_CASHFREE_API_SECRET`, `CASHFREE_API_APP_ID`, `CASHFREE_API_SECRET` | Optional. Cashfree is dormant; these matter only if `BILLING_PROVIDER` is set back to `cashfree` |
 | `BILLING_SELLER_*` | UpChatz's legal name, GSTIN, state code and address, as printed on invoices |
 | `RESEND_API_KEY` | Resend → API Keys, **Sending access** limited to `upchatz.com` (verify the domain first: DKIM `resend._domainkey` plus the `send` MX/TXT records, and a `_dmarc` TXT, in DigitalOcean DNS). `DEFAULT_FROM_EMAIL` and `EMAIL_REPLY_TO` are set in the spec. Without a key the API falls back to SMTP with `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` |
-| `SENTRY_DSN` | Optional; leave it empty to turn Sentry off |
+| `SENTRY_DSN` | Optional. The DSN of any error tracker that accepts the Sentry SDK (Better Stack, Sentry). Empty turns error reporting off. An invalid DSN also leaves it off and logs a warning at start: `SENTRY_DSN is set but error reporting could not start` |
 
-**Updating the spec later:** App Platform does not read `.do/app.yaml` on push. It keeps its own copy. To change the spec:
+**What error reports contain:** `backend/common/error_reporting.py` rebuilds every report before it leaves.
+
+- Sent: exception type, stack trace with file, line and source lines, HTTP method and URL path, route, task name, workspace id, error codes, SQLSTATE and constraint names, and breadcrumbs reduced to what happened (`INSERT contacts_contact`, `POST https://graph.facebook.com/v24.0/[id]/messages`).
+- Never sent: request bodies, query strings, cookies, `Authorization`, local variables, task arguments, and tokens in URL paths. Exception messages and log values are replaced with a placeholder unless the text is a fixed string in our code. To see the original message, open the runtime logs at the same time.
+
+### The Django admin
+
+Production serves the Django admin only on a private path:
+
+- With `DJANGO_ADMIN_PATH` unset, empty or `admin/`, there is no admin at all. The app still starts, and the `api` log says `The Django admin is off`. The same happens when the value isn't a plain path or overlaps another route.
+- Keep the form `admin/<random part>/`. The app's routing sends `/admin` to the `api` component; a path that starts with anything else (except `/api`, `/webhooks` or `/pay`) would open the dashboard instead.
+- The admin is then at `https://app.upchatz.com/admin/<random part>/`. Plain `/admin/` returns 404. Save the full address in your password manager, and don't share it. If it leaks, set a new value.
+- **Razorpay plan ids are set in the Django admin (step 5), so set `DJANGO_ADMIN_PATH` before you need to change prices.** Plans already saved keep working without the admin.
+
+The login locks an account for 15 minutes after 5 failed attempts. The lock ends by itself. A browser that has logged in before is counted separately, so failures from elsewhere don't lock you out there. If someone keeps your account locked while you are on a new browser, they know the private path: set a new one.
+
+### Monitoring
+
+**Heartbeat.** Every 5 minutes `scheduler` queues a small task and `worker` requests `HEARTBEAT_URL`. If either one stops, the pings stop and the monitor alerts you. With Better Stack: *Uptime → Heartbeats → Create heartbeat*, period 5 minutes, grace period 10 minutes, then copy its URL into `HEARTBEAT_URL`. Treat the URL as a secret. Any monitor that takes a plain GET to an `https://` URL works. If a ping fails, the `worker` log says `The heartbeat could not be sent` or `was not accepted`.
+
+**Alerts.** The spec has alerts for `api`, `worker` and `scheduler`. For an app that already runs, create them in the control panel: App → *Settings* → *Alert Policies* → *Edit* → *Create Alert Policy*, then choose the metric, the limit, the duration, your email address and the three components.
+
+| Metric | Above | Duration |
+|---|---|---|
+| CPU | 80% | 10 minutes |
+| Memory | 85% | 10 minutes |
+| Restart count | 2 | 30 minutes |
+
+### Updating the spec
+
+App Platform does not read `.do/app.yaml` on push. It keeps its own copy. To change the spec:
 
 ```bash
 doctl apps spec get <app-id> > live.yaml   # secrets come back as encrypted EV[...] values
@@ -132,7 +170,7 @@ Before DNS is live, the default `*.ondigitalocean.app` URL returns 400, because 
 - `BILLING_PROVIDER=razorpay` sends new checkouts to Razorpay. On the Plans page the owner chooses **Auto-pay** (a Razorpay subscription: UPI AutoPay or card mandate, charged each month or year) or **Pay once** (a Razorpay order for one month or year; nothing is charged automatically, and owners get a renewal email 7 days and 1 day before the plan ends).
 - Webhook (Razorpay Dashboard → Account & Settings → Webhooks): URL `https://app.upchatz.com/webhooks/razorpay/`, secret = `RAZORPAY_WEBHOOK_SECRET`, events `order.paid`, `payment.failed`, `subscription.authenticated`, `subscription.activated`, `subscription.charged`, `subscription.pending`, `subscription.halted`, `subscription.cancelled`, `subscription.completed`. The dashboard also verifies each payment with Razorpay itself, so a missed webhook doesn't lose a payment.
 - Payment capture (Account & Settings → Payment capture): **automatic**, so pay-once orders become paid without a manual capture.
-- Plans (Subscriptions → Plans): Razorpay plans are the only source of UpChatz prices. Create one plan per UpChatz plan and interval (monthly, and yearly for annual, in INR, GST-inclusive if GST is on), then paste the ids in Django admin (`https://app.upchatz.com/admin/` → Billing → Plans; create a staff user with `python manage.py createsuperuser` in the `api` console). The website, dashboard, Pay once and Auto-pay all use these prices, and a plan without an id can't be bought. A Razorpay plan can't be edited, so a price change means a new plan and pasting its id; existing auto-pay subscribers stay on their old plan. Some Razorpay accounts must ask Razorpay to enable Subscriptions first. UPI AutoPay has a per-debit cap set by NPCI, so large annual plans may need a card mandate.
+- Plans (Subscriptions → Plans): Razorpay plans are the only source of UpChatz prices. Create one plan per UpChatz plan and interval (monthly, and yearly for annual, in INR, GST-inclusive if GST is on), then paste the ids in Django admin (`https://app.upchatz.com/<DJANGO_ADMIN_PATH>` → Billing → Plans; it is off until `DJANGO_ADMIN_PATH` is set, see step 3; create a staff user with `python manage.py createsuperuser` in the `api` console). The website, dashboard, Pay once and Auto-pay all use these prices, and a plan without an id can't be bought. A Razorpay plan can't be edited, so a price change means a new plan and pasting its id; existing auto-pay subscribers stay on their old plan. Some Razorpay accounts must ask Razorpay to enable Subscriptions first. UPI AutoPay has a per-debit cap set by NPCI, so large annual plans may need a card mandate.
 - Test mode and live mode have separate keys, plans and webhooks: repeat these steps in live mode when going live.
 
 **Cashfree (dormant)**
@@ -150,6 +188,7 @@ Sellers' own payment webhooks are shown to them in the dashboard. Those URLs are
    ```bash
    python manage.py createsuperuser
    ```
+   Then log in at `https://app.upchatz.com/<DJANGO_ADMIN_PATH>` (step 3).
 6. **Sync the alerts templates** if `PLATFORM_WA_*` is set, in the same console:
    ```bash
    python manage.py sync_platform_templates
@@ -200,6 +239,8 @@ Backend CI only runs when `backend/**` changes. Add a `workflow_dispatch` trigge
 | Health check fails, logs show `DisallowedHost` | The request's host is not in `DJANGO_ALLOWED_HOSTS` |
 | WebSocket closes straight away | `WS_ALLOWED_ORIGINS` must be `https://app.upchatz.com` |
 | Worker cannot connect to the broker | Valkey needs `rediss://` with TLS options; check `REDIS_URL` and `CELERY_BROKER_URL` |
+| The Django admin returns 404 | `DJANGO_ADMIN_PATH` is unset or not usable: look for `The Django admin is off` in the `api` log |
+| The Django admin address opens the dashboard | `DJANGO_ADMIN_PATH` doesn't start with `admin/`, so the routing sends it to `dashboard` |
 | Scheduled campaigns fire twice | `scheduler` has more than 1 instance; set it back to 1 |
 
 ## Cost

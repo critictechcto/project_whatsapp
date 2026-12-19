@@ -1,0 +1,1 @@
+{% autoescape off %}Payment gateway {% if action == "created" %}connected{% elif action == "deleted" %}disconnected{% else %}settings changed{% endif %} for {{ workspace }}{% endautoescape %}

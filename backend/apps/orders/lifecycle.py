@@ -239,7 +239,10 @@ def cancel_payment_links(order_id) -> list:
 
 
 def cancel_payment_links_on_commit(order: Order) -> None:
-    transaction.on_commit(partial(cancel_payment_links, order.pk), robust=True)
+    order_id = order.pk
+    # Not a partial: Django can't log a failed robust hook without a __qualname__ and would raise,
+    # dropping the hooks after it.
+    transaction.on_commit(lambda: cancel_payment_links(order_id), robust=True)
 
 
 # --- Merchant actions ---------------------------------------------------------------------------

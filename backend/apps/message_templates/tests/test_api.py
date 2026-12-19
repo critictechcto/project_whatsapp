@@ -1,3 +1,5 @@
+import uuid
+
 import pytest
 from django.urls import reverse
 
@@ -262,3 +264,17 @@ def test_admin_deletes_template(auth_client, waba, fake_graph):
     assert response.status_code == 204
     assert not MessageTemplate.objects.filter(pk=template.pk).exists()
     assert fake_graph.calls_to("delete_template")[0].kwargs["template_id"] == meta["id"]
+
+
+def test_waba_filter_does_not_tell_foreign_ids_from_unknown_ones(auth_client, waba, other_waba):
+    template = MessageTemplateFactory(waba=waba)
+    MessageTemplateFactory(waba=other_waba)
+    client = auth_client(Role.VIEWER)
+    own = client.get(LIST, {"waba": waba.pk})
+    foreign = client.get(LIST, {"waba": other_waba.pk})
+    unknown = client.get(LIST, {"waba": uuid.uuid4()})
+
+    assert own.status_code == 200
+    assert result_ids(own) == {str(template.pk)}
+    assert foreign.status_code == unknown.status_code == 400
+    assert foreign.content == unknown.content
