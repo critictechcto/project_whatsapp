@@ -32,6 +32,8 @@ from urllib.parse import urlsplit
 
 from sentry_sdk.scrubber import EventScrubber
 
+from common.admin_path import path_segments
+
 logger = logging.getLogger(__name__)
 
 FILTERED = "[Filtered]"
@@ -190,14 +192,16 @@ def init_error_reporting(
     dsn: str,
     *,
     environment: str = "production",
-    traces_sample_rate: float = 0.0,
+    traces_sample_rate: float | str = 0.0,
     transport: Any = None,
 ) -> bool:
     """Start error reporting. Returns whether it is on.
 
     An empty DSN keeps it off silently. An invalid one logs a warning and keeps it off, because
-    broken error reporting must not stop the app. ``transport`` is for tests.
+    broken error reporting must not stop the app. A sample rate that isn't a number from 0 to 1
+    counts as 0, also with a warning. ``transport`` is for tests.
     """
+    sample_rate = _sample_rate(traces_sample_rate)
     dsn = (dsn or "").strip()
     if not dsn:
         return False
@@ -223,7 +227,7 @@ def init_error_reporting(
             before_send_transaction=_before_send_transaction,
             # Errors only (plus traces if a sample rate is set). Logs and metrics don't pass
             # before_send, so they are dropped as well as switched off.
-            traces_sample_rate=traces_sample_rate,
+            traces_sample_rate=sample_rate,
             trace_lifecycle="static",
             enable_logs=False,
             before_send_log=_drop,
@@ -245,6 +249,17 @@ def init_error_reporting(
         )
         return False
     return True
+
+
+def _sample_rate(value: float | str) -> float:
+    try:
+        rate = float(value)
+    except ValueError:
+        rate = -1.0
+    if 0 <= rate <= 1:
+        return rate
+    logger.warning("SENTRY_TRACES_SAMPLE_RATE is not a number from 0 to 1. Using 0.")
+    return 0.0
 
 
 def _drop(item, hint):
@@ -483,14 +498,34 @@ def _path_words() -> frozenset[str]:
         return _API_PATH_WORDS
 
 
+def _hidden_segments() -> frozenset[str]:
+    """The secret part of DJANGO_ADMIN_PATH. It is in the URLconf, but it is no word of ours."""
+    try:
+        from django.conf import settings
+
+        return frozenset(path_segments(settings.ADMIN_PATH)) - {"admin"}
+    except Exception:
+        return frozenset()
+
+
+def _is_heartbeat(host: str) -> bool:
+    try:
+        from django.conf import settings
+
+        return bool(settings.HEARTBEAT_URL) and host == urlsplit(settings.HEARTBEAT_URL).hostname
+    except Exception:
+        return False
+
+
 def _clean_path(path: str, *, is_route: bool = False) -> str:
     words = _path_words()
+    hidden = _hidden_segments()
     clean = []
     parent = ""
     for segment in path.split("/"):
         if not segment or (is_route and _ROUTE_PARAMETER.fullmatch(segment)):
             clean.append(segment)
-        elif parent in _SECRET_PARENTS:
+        elif parent in _SECRET_PARENTS or segment in hidden:
             clean.append("[masked]")
         elif segment in words or _API_VERSION.fullmatch(segment) or _UUID.fullmatch(segment):
             clean.append(segment)
@@ -511,6 +546,8 @@ def _clean_url(url: Any) -> str | None:
     path = _clean_path(parts.path)
     if not host:
         return path
+    if _is_heartbeat(host):  # HEARTBEAT_URL is a secret, whatever its path looks like
+        return "[heartbeat url]"
     scheme = parts.scheme if parts.scheme in {"http", "https", "ws", "wss"} else "unknown"
     return f"{scheme}://{host if _HOST.fullmatch(host) else '[host]'}{path}"
 

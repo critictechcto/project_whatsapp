@@ -12,14 +12,14 @@ app.autodiscover_tasks()
 
 
 def collect_beat_schedule(installed_apps) -> dict:
-    """Merge ``BEAT_SCHEDULE`` dicts from each local app's optional ``schedules.py``.
+    """Merge ``BEAT_SCHEDULE`` from the optional ``schedules.py`` of ``common`` and each local app.
 
     ``schedules.py`` must stay import-light (celery.schedules only, no models) because it is
     loaded while Celery configures itself. Entry names must be unique across apps.
     """
     schedule: dict = {}
     for app_name in installed_apps:
-        if not app_name.startswith("apps."):
+        if app_name != "common" and not app_name.startswith("apps."):
             continue
         module_name = f"{app_name}.schedules"
         if importlib.util.find_spec(module_name) is None:

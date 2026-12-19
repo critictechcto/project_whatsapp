@@ -38,7 +38,11 @@ _MANAGED = (
     "REDIS_SSL_CA_CERTS",
     "REDIS_SSL_CERT_REQS",
     "SENTRY_DSN",
+    "SENTRY_TRACES_SAMPLE_RATE",
     "AUTH_REFRESH_COOKIE_SECURE",
+    "DJANGO_ADMIN_PATH",
+    "API_DOCS_ENABLED",
+    "HEARTBEAT_URL",
 )
 
 _PROBE = r"""
@@ -234,6 +238,88 @@ def test_valid_sentry_dsn_turns_error_reporting_on():
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.split() == ["True", "False", "False"]
+
+
+def test_bad_sample_rate_does_not_stop_the_process():
+    result = _run(
+        _SENTRY_PROBE,
+        _env(SENTRY_DSN="https://fakekey@errors.example.invalid/1", SENTRY_TRACES_SAMPLE_RATE="x"),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split()[0] == "True"
+    assert "SENTRY_TRACES_SAMPLE_RATE is not a number" in result.stderr
+
+
+# Starts the ASGI app, then asks for pages that need no database.
+_ROUTES_PROBE = """
+import json
+import config.asgi
+from django.conf import settings
+from django.test import Client, override_settings
+
+client = Client(headers={"host": "api.upchatz.test"})
+plain = {"staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"}}
+out = {}
+with override_settings(STORAGES={**settings.STORAGES, **plain}):
+    for path in json.loads(PATHS):
+        response = client.get(path, secure=True)
+        body = response.content.decode()
+        out[path] = [response.status_code, response.headers.get("Location", ""), body]
+print(json.dumps([out, settings.HEARTBEAT_URL]))
+"""
+
+
+def _pages(*paths: str, **overrides: str) -> tuple[dict, str, str]:
+    """Responses by path, HEARTBEAT_URL, and what the process logged."""
+    code = _ROUTES_PROBE.replace("PATHS", repr(json.dumps(paths)))
+    result = _run(code, _env(**overrides))
+    assert result.returncode == 0, result.stderr
+    pages, heartbeat = json.loads(result.stdout.strip().splitlines()[-1])
+    return pages, heartbeat, result.stderr
+
+
+def test_boot_without_the_optional_variables_hides_admin_and_docs():
+    paths = ("/admin/", "/admin", "/admin/login/", "/api/docs/", "/api/docs", "/api/schema/")
+    pages, heartbeat, log = _pages(*paths, "/api/v1/auth/me/")
+
+    assert {path: pages[path][0] for path in paths} == dict.fromkeys(paths, 404)
+    assert pages["/api/v1/auth/me/"][0] == 401  # the app itself is up
+    assert heartbeat == ""
+    assert log.count("The Django admin is off: DJANGO_ADMIN_PATH must be set") == 1
+
+
+@pytest.mark.parametrize("value", ["admin/", "api/v1/planted", "admin/planted value"])
+def test_bad_admin_path_does_not_stop_the_process(value):
+    pages, _, log = _pages("/admin/", "/api/v1/auth/me/", DJANGO_ADMIN_PATH=value)
+
+    assert pages["/admin/"][0] == 404
+    assert pages["/api/v1/auth/me/"][0] == 401
+    assert "The Django admin is off" in log
+    assert "planted" not in log
+
+
+def test_private_admin_path_serves_the_login_and_nothing_reveals_it():
+    private = "/admin/x9Kq-planted_7/"
+    pages, _, log = _pages(
+        private, f"{private}login/", "/admin/", "/admin", "/admin/login/", DJANGO_ADMIN_PATH=private
+    )
+
+    assert pages[private][:2] == [302, f"{private}login/?next={private}"]
+    status, _, body = pages[f"{private}login/"]
+    assert status == 200
+    assert f'action="{private}login/"' in body
+    assert '"/static/admin/css/login.css"' in body  # an ingress prefix of the api component
+    for path in ("/admin/", "/admin", "/admin/login/"):
+        assert pages[path][0] == 404
+        assert "planted" not in "".join(pages[path][1:])
+    assert "The Django admin is off" not in log
+
+
+def test_docs_can_be_turned_on():
+    pages, _, _ = _pages("/api/docs/", API_DOCS_ENABLED="true")
+
+    assert pages["/api/docs/"][0] == 200
 
 
 def test_build_settings_need_no_environment():

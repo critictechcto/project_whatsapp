@@ -47,3 +47,15 @@ def test_login_throttle_is_per_email(api_client):
 
     response = _login(api_client, "ravi@example.com", DEFAULT_PASSWORD, "203.0.113.9")
     assert response.status_code == 200
+
+
+@pytest.mark.parametrize("spelling", ["a\u017fia@example.com", "as\u0131a@example.com"])
+def test_look_alike_letters_share_the_limit(api_client, spelling):
+    """Postgres finds the same user for a long s or a dotless i, so they get no fresh attempts."""
+    UserFactory(email="asia@example.com")
+
+    for attempt in range(3):
+        _login(api_client, "asia@example.com", "wrong-guess", f"203.0.113.{attempt}")
+
+    response = _login(api_client, spelling, DEFAULT_PASSWORD, "203.0.113.9")
+    assert response.status_code == 429

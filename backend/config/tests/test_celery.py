@@ -33,7 +33,7 @@ def test_ignores_apps_outside_the_apps_package(monkeypatch):
     install_module(monkeypatch, "thirdparty", package=True)
     install_module(monkeypatch, "thirdparty.schedules", BEAT_SCHEDULE={"thirdparty-job": PING})
 
-    assert collect_beat_schedule(["django.contrib.auth", "thirdparty", "common"]) == {}
+    assert collect_beat_schedule(["django.contrib.auth", "thirdparty"]) == {}
 
 
 def test_duplicate_entry_names_raise(monkeypatch):
@@ -61,6 +61,30 @@ def test_configured_app_has_beat_schedule_from_installed_apps():
 
     assert isinstance(schedule, dict)
     assert collect_beat_schedule(settings.INSTALLED_APPS).items() <= schedule.items()
+
+
+def test_heartbeat_reaches_the_worker_through_beat():
+    from config.celery import app
+
+    app.loader.import_default_modules()  # what a worker does at start: autodiscovery
+    entry = app.conf.beat_schedule["common.send_heartbeat"]
+
+    assert entry["schedule"] == 300
+    assert entry["task"] in app.tasks
+
+
+@pytest.mark.django_db
+def test_database_scheduler_keeps_every_expiry():
+    """It reads ``expire_seconds`` and silently drops Celery's own ``expires``."""
+    from django_celery_beat.schedulers import ModelEntry
+
+    from config.celery import app
+
+    for name, entry in app.conf.beat_schedule.items():
+        assert "expires" not in entry.get("options", {}), name
+    entry = app.conf.beat_schedule["common.send_heartbeat"]
+    stored = ModelEntry.from_entry("common.send_heartbeat", app=app, **entry)
+    assert stored.options["expires"] == 240
 
 
 def test_hook_merges_app_entries_under_explicit_config(monkeypatch):

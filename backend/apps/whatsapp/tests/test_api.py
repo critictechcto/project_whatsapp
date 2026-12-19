@@ -1,3 +1,5 @@
+import uuid
+
 import pytest
 from django.urls import reverse
 
@@ -337,3 +339,18 @@ def test_set_default_rejects_disconnected_account(auth_client, waba):
     response = auth_client().post(phone_url(phone, "set-default"))
 
     assert response.status_code == 409
+
+
+# --- Filters -------------------------------------------------------------------------------------
+
+
+def test_waba_filter_does_not_tell_foreign_ids_from_unknown_ones(auth_client, phone, foreign_phone):
+    client = auth_client(Role.VIEWER)
+    own = client.get(PHONES, {"waba": phone.waba_id})
+    foreign = client.get(PHONES, {"waba": foreign_phone.waba_id})
+    unknown = client.get(PHONES, {"waba": uuid.uuid4()})
+
+    assert own.status_code == 200
+    assert result_ids(own) == {str(phone.pk)}
+    assert foreign.status_code == unknown.status_code == 400
+    assert foreign.content == unknown.content
