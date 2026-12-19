@@ -12,7 +12,6 @@ attempts can't slip past the limit. If the cache is down, nobody can log in here
 
 import logging
 import secrets
-import unicodedata
 
 from django.conf import settings
 from django.contrib.admin import AdminSite
@@ -26,6 +25,8 @@ from django.utils.crypto import salted_hmac
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_variables
+
+from common.emails import email_key
 
 logger = logging.getLogger(__name__)
 
@@ -42,12 +43,8 @@ def _digest(value: str) -> str:
 
 
 def _account_id(username: str) -> str:
-    """One id for every spelling that finds the same user.
-
-    The lookup is ``email__iexact``, which Postgres compares in upper case. Lower case would give
-    look-alikes such as a dotless i, which also upper-cases to I, a counter of their own.
-    """
-    return _digest(unicodedata.normalize("NFKC", username).strip().upper())
+    """One id for every spelling that finds the same user."""
+    return _digest(email_key(username))
 
 
 class LoginGuard:

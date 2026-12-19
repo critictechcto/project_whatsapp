@@ -19,6 +19,8 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, Ou
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenViewBase
 
+from common.emails import email_key
+
 from .cookies import (
     AUTH_HEADER,
     REFRESH_COOKIE_NAME,
@@ -70,7 +72,7 @@ class LoginEmailThrottle(SimpleRateThrottle):
         email = data.get("email") if hasattr(data, "get") else None
         if not isinstance(email, str) or not email.strip():
             return None
-        ident = hashlib.sha256(email.strip().lower().encode()).hexdigest()
+        ident = hashlib.sha256(email_key(email).encode()).hexdigest()
         return self.cache_format % {"scope": self.scope, "ident": ident}
 
 
@@ -220,7 +222,7 @@ class UserEmailSendThrottle(UserRateThrottle):
 
 
 class SubmittedEmailSendThrottle(LoginEmailThrottle):
-    """``email_send`` keyed on the submitted email address (sha256 of it, lowercased)."""
+    """``email_send`` keyed on the submitted email address (a hash of it)."""
 
     scope = "email_send"
     default_rate = "5/hour"
