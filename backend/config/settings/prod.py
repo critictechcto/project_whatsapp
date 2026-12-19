@@ -50,6 +50,11 @@ SECURE_HSTS_SECONDS = env.int("DJANGO_SECURE_HSTS_SECONDS", default=60 * 60 * 24
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 
+# Unset or admin/ leaves the admin out, with a warning (common/admin_path.py).
+ADMIN_PATH = env("DJANGO_ADMIN_PATH", default="").strip()
+ADMIN_PATH_PRIVATE = True
+API_DOCS_ENABLED = env.bool("API_DOCS_ENABLED", default=False)
+
 STORAGES = {
     **STORAGES,  # noqa: F405 - media storage stays env-driven (MEDIA_STORAGE)
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
@@ -85,5 +90,5 @@ EMAIL_BACKEND = env(
 init_error_reporting(
     SENTRY_DSN,
     environment=env("SENTRY_ENVIRONMENT", default="production"),
-    traces_sample_rate=env.float("SENTRY_TRACES_SAMPLE_RATE", default=0.0),
+    traces_sample_rate=env("SENTRY_TRACES_SAMPLE_RATE", default="0"),
 )

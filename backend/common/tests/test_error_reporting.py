@@ -589,3 +589,64 @@ def test_invalid_dsn_warns_without_the_value(transport, caplog, dsn):
     assert "SENTRY_DSN" in caplog.text
     assert "plantedsecretkey" not in caplog.text
     assert "errors.example" not in caplog.text
+
+
+SECRET_UUID = "0190d1f2-aaaa-4bbb-8ccc-1234567890ab"
+
+
+@pytest.mark.parametrize("secret", ["plantedword", "x9Kq-planted_7", SECRET_UUID, "planted/orders"])
+def test_private_admin_path_is_masked(settings, monkeypatch, secret):
+    settings.ADMIN_PATH = f"admin/{secret}/"
+    # As if it were mounted: the URLconf then holds the secret as a word.
+    words = error_reporting._path_words() | set(secret.split("/"))
+    monkeypatch.setattr(error_reporting, "_path_words", lambda: words)
+    masked = "/".join("[masked]" for _ in secret.split("/"))
+
+    url = f"https://app.example/admin/{secret}/contacts/contact/"
+    assert (
+        error_reporting._clean_url(url) == f"https://app.example/admin/{masked}/contacts/contact/"
+    )
+    route = f"/admin/{secret}/contacts/contact/{{object_id}}/change/"
+    assert error_reporting._clean_name(route, "route") == (
+        f"/admin/{masked}/contacts/contact/{{object_id}}/change/"
+    )
+    assert error_reporting._clean_name(f"/admin/{secret}", "url") == f"/admin/{masked}"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://uptime.example.com/api/v1/heartbeat/plantedtoken",
+        f"https://hc.example.com/{SECRET_UUID}",  # a UUID is kept in other URLs
+        "https://plantedtoken.hc.example.com/orders",
+    ],
+)
+def test_heartbeat_url_is_never_reported(reporting, settings, url):
+    settings.HEARTBEAT_URL = url
+    sentry_sdk.add_breadcrumb(type="http", category="httplib", data={"url": url, "method": "GET"})
+    try:
+        raise RuntimeError(url)
+    except RuntimeError:
+        sentry_sdk.capture_exception()
+
+    text = "\n".join(reporting.envelopes)
+    assert "[heartbeat url]" in text
+    assert "planted" not in text
+    assert SECRET_UUID not in text
+    assert error_reporting._clean_description("http.client", f"GET {url}") == "GET [heartbeat url]"
+
+
+@pytest.mark.parametrize("value", ["", " ", "lots", "nan", "-0.1", "1.5", "0,1"])
+def test_bad_sample_rate_counts_as_zero(value, caplog):
+    assert error_reporting._sample_rate(value) == 0.0
+    assert "SENTRY_TRACES_SAMPLE_RATE is not a number from 0 to 1" in caplog.text
+
+
+def test_good_sample_rate_is_used(caplog):
+    assert [error_reporting._sample_rate(v) for v in ("0", "0.25", " 1 ", 0.5)] == [
+        0.0,
+        0.25,
+        1.0,
+        0.5,
+    ]
+    assert not caplog.records

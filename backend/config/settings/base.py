@@ -30,7 +30,7 @@ ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS", default=["localhost", "127.0.0.
 CSRF_TRUSTED_ORIGINS = env.list("DJANGO_CSRF_TRUSTED_ORIGINS", default=[])
 
 DJANGO_APPS = [
-    "django.contrib.admin",
+    "config.apps.AdminConfig",  # django.contrib.admin with a login that locks
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
@@ -117,6 +117,16 @@ API_DOCS_CSP = {
 }
 
 ROOT_URLCONF = "config.urls"
+
+# --- Routes that production hides (config/urls.py) ------------------------------------------
+
+# Where the Django admin is mounted. Production refuses the default and leaves the admin out
+# until a private path is set (common/admin_path.py).
+ADMIN_PATH = env("DJANGO_ADMIN_PATH", default="").strip() or "admin/"
+ADMIN_PATH_PRIVATE = False
+# /api/docs/ and /api/schema/. `manage.py spectacular` works either way.
+API_DOCS_ENABLED = True
+
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
@@ -501,6 +511,8 @@ EMAIL_VERIFICATION_MAX_AGE_DAYS = env.int("EMAIL_VERIFICATION_MAX_AGE_DAYS", def
 # --- Observability --------------------------------------------------------------------------
 
 SENTRY_DSN = env("SENTRY_DSN", default="")
+# Secret URL of an uptime monitor, pinged every 5 minutes (common.tasks.send_heartbeat).
+HEARTBEAT_URL = env("HEARTBEAT_URL", default="").strip()
 
 LOGGING = {
     "version": 1,
