@@ -375,7 +375,9 @@ envs:
     scope: RUN_TIME
 
   # --- Observability --------------------------------------------------------------------------
-  # Empty disables Sentry; an invalid DSN stops the process at start.
+  # The DSN of any error tracker that accepts the Sentry SDK. Empty turns error reporting off; an
+  # invalid DSN only logs a warning. Reports carry no customer data: see
+  # docs/deployment/app-platform.md.
   - key: SENTRY_DSN
     value: ""
     type: SECRET

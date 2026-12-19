@@ -91,7 +91,12 @@ The other variables:
 | `TEST_CASHFREE_API_APP_ID`, `TEST_CASHFREE_API_SECRET`, `CASHFREE_API_APP_ID`, `CASHFREE_API_SECRET` | Optional. Cashfree is dormant; these matter only if `BILLING_PROVIDER` is set back to `cashfree` |
 | `BILLING_SELLER_*` | UpChatz's legal name, GSTIN, state code and address, as printed on invoices |
 | `RESEND_API_KEY` | Resend → API Keys, **Sending access** limited to `upchatz.com` (verify the domain first: DKIM `resend._domainkey` plus the `send` MX/TXT records, and a `_dmarc` TXT, in DigitalOcean DNS). `DEFAULT_FROM_EMAIL` and `EMAIL_REPLY_TO` are set in the spec. Without a key the API falls back to SMTP with `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` |
-| `SENTRY_DSN` | Optional; leave it empty to turn Sentry off |
+| `SENTRY_DSN` | Optional. The DSN of any error tracker that accepts the Sentry SDK (Better Stack, Sentry). Empty turns error reporting off. An invalid DSN also leaves it off and logs a warning at start: `SENTRY_DSN is set but error reporting could not start` |
+
+**What error reports contain:** `backend/common/error_reporting.py` rebuilds every report before it leaves.
+
+- Sent: exception type, stack trace with file, line and source lines, HTTP method and URL path, route, task name, workspace id, error codes, SQLSTATE and constraint names, and breadcrumbs reduced to what happened (`INSERT contacts_contact`, `POST https://graph.facebook.com/v24.0/[id]/messages`).
+- Never sent: request bodies, query strings, cookies, `Authorization`, local variables, task arguments, and tokens in URL paths. Exception messages and log values are replaced with a placeholder unless the text is a fixed string in our code. To see the original message, open the runtime logs at the same time.
 
 **Updating the spec later:** App Platform does not read `.do/app.yaml` on push. It keeps its own copy. To change the spec:
 

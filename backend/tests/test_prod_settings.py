@@ -198,6 +198,44 @@ def test_missing_required_variable_refuses_to_start(name):
     assert name in result.stderr
 
 
+_SENTRY_PROBE = """
+import django
+django.setup()
+import sentry_sdk
+from django.conf import settings
+client = sentry_sdk.get_client()
+print(client.is_active(), client.options.get("include_local_variables"), settings.DEBUG)
+"""
+
+
+def test_error_reporting_is_off_and_silent_without_a_dsn():
+    result = _run(_SENTRY_PROBE, _env(SENTRY_DSN=""))
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split()[0] == "False"
+    assert "SENTRY_DSN" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "dsn", ["plantedsecretkey", "https://plantedsecretkey@errors.example.invalid/plantedproject"]
+)
+def test_invalid_sentry_dsn_does_not_stop_the_process(dsn):
+    result = _run(_SENTRY_PROBE, _env(SENTRY_DSN=dsn))
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split()[0] == "False"
+    assert "SENTRY_DSN is set but error reporting could not start (BadDsn)" in result.stderr
+    assert "planted" not in result.stdout + result.stderr
+
+
+def test_valid_sentry_dsn_turns_error_reporting_on():
+    # Nothing fails in the probe, so nothing is sent (and .invalid never resolves).
+    result = _run(_SENTRY_PROBE, _env(SENTRY_DSN="https://fakekey@errors.example.invalid/1"))
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["True", "False", "False"]
+
+
 def test_build_settings_need_no_environment():
     env = _env(DJANGO_SETTINGS_MODULE="config.settings.build", **dict.fromkeys(_REQUIRED, ""))
     result = _run(

@@ -7,6 +7,8 @@ steps can use ``config.settings.build`` (placeholders, no secrets) for ``collect
 
 from django.core.exceptions import ImproperlyConfigured
 
+from common.error_reporting import init_error_reporting
+
 from .base import *  # noqa: F403
 from .base import RESEND_API_KEY, SENTRY_DSN, env
 
@@ -79,15 +81,9 @@ EMAIL_BACKEND = env(
     ),
 )
 
-if SENTRY_DSN:
-    import sentry_sdk
-    from sentry_sdk.integrations.celery import CeleryIntegration
-    from sentry_sdk.integrations.django import DjangoIntegration
-
-    sentry_sdk.init(
-        dsn=SENTRY_DSN,
-        integrations=[DjangoIntegration(), CeleryIntegration()],
-        send_default_pii=False,
-        traces_sample_rate=env.float("SENTRY_TRACES_SAMPLE_RATE", default=0.0),
-        environment=env("SENTRY_ENVIRONMENT", default="production"),
-    )
+# Off without a DSN; an invalid one only logs a warning. What is sent: common/error_reporting.py.
+init_error_reporting(
+    SENTRY_DSN,
+    environment=env("SENTRY_ENVIRONMENT", default="production"),
+    traces_sample_rate=env.float("SENTRY_TRACES_SAMPLE_RATE", default=0.0),
+)
