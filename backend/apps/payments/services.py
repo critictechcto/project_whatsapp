@@ -6,6 +6,12 @@ amount and currency, and emits ``PaymentLinkPaid`` / ``PaymentLinkExpired`` /
 ``PaymentLinkCancelled`` exactly once on commit. Gateway calls never run while a row lock is
 held.
 
+``paid`` and ``failed`` are final. An ``expired`` or ``cancelled`` link can still become ``paid``
+(the buyer paid a link we closed here while the gateway had not), and nothing else. Links closed
+here without the gateway confirming it are checked again a few times (``RECHECK_OFFSETS``).
+
+Every change to the account's provider, mode, keys or secrets is emailed to the workspace owners.
+
 Secrets are never logged; ``last_error`` values are scrubbed of the account's secrets.
 """
 
@@ -13,7 +19,7 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -21,6 +27,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import serializers
 
+from apps.tenants.models import Membership
 from common.events import (
     PaymentLinkCancelled,
     PaymentLinkExpired,
@@ -30,6 +37,7 @@ from common.events import (
     payment_link_expired,
     payment_link_paid,
 )
+from common.roles import Role
 
 from .exceptions import PaymentAccountInvalid, PaymentAccountMissing, PaymentProviderError
 from .models import CURRENCY, PaymentAccount, PaymentLink, PaymentWebhookEvent
@@ -53,6 +61,7 @@ __all__ = [
     "apply_link_state",
     "cancel_payment_link",
     "create_payment_link",
+    "delete_account",
     "get_account",
     "handle_merchant_webhook",
     "online_payments_ready",
@@ -71,18 +80,26 @@ CASHFREE_KEY_ID_RE = re.compile(r"^\S+$")
 POLL_OFFSETS_MINUTES = (2, 4, 6, 10, 15, 20, 25, 30)
 FINAL_POLL_DELAY = timedelta(minutes=2)
 FINAL_POLL_RETRY = timedelta(minutes=5)
-# A final poll that keeps failing expires the link locally after this many retries.
+# A final poll that keeps failing (or never settles the link) expires it locally after this many
+# retries.
 MAX_FINAL_POLL_RETRIES = 6
+# A link closed here without the gateway confirming it is checked again this long after it
+# expires, in case the buyer paid it after all.
+RECHECK_OFFSETS = (
+    timedelta(minutes=10),
+    timedelta(hours=1),
+    timedelta(hours=6),
+    timedelta(hours=24),
+)
 POLL_BATCH_SIZE = 100
 
-TERMINAL_STATUSES = frozenset(
-    {
-        PaymentLink.Status.PAID,
-        PaymentLink.Status.EXPIRED,
-        PaymentLink.Status.CANCELLED,
-        PaymentLink.Status.FAILED,
-    }
-)
+# Closed for us, but a payment the gateway reports later still counts.
+CLOSED_STATUSES = frozenset({PaymentLink.Status.EXPIRED, PaymentLink.Status.CANCELLED})
+FINAL_STATUSES = frozenset({PaymentLink.Status.PAID, PaymentLink.Status.FAILED})
+TERMINAL_STATUSES = CLOSED_STATUSES | FINAL_STATUSES
+
+# What a change email names. Values are never included, except the provider and mode.
+ACCOUNT_FIELDS = ("provider", "mode", "key_id", "key_secret", "webhook_secret")
 
 
 # --- Accounts --------------------------------------------------------------------------------
@@ -114,13 +131,50 @@ def _scrub(message: str, account: PaymentAccount) -> str:
     return message[:500]
 
 
-def update_account(workspace, data: dict) -> PaymentAccount:
-    """Apply a validated ``PaymentAccountRequest`` (contract rules; 400 on field errors)."""
+def _account_values(account: PaymentAccount) -> dict[str, str]:
+    return {name: getattr(account, name) for name in ACCOUNT_FIELDS}
+
+
+def _email_owners_on_commit(
+    workspace, *, action: str, fields: list[str], provider: str, mode: str, actor
+) -> None:
+    """Queue one email per owner about a change to the payment account. The change is saved even
+    when the broker is down (``robust``)."""
+    from .tasks import send_account_changed_email
+
+    change = {
+        "workspace_id": str(workspace.pk),
+        "actor_id": str(actor.pk) if actor is not None else None,
+        "action": action,
+        "fields": fields,
+        "provider": provider,
+        "mode": mode,
+        "changed_at": timezone.now().isoformat(),
+        "change_id": uuid4().hex,
+    }
+    owner_ids = Membership.objects.filter(workspace=workspace, role=Role.OWNER).values_list(
+        "user_id", flat=True
+    )
+    for owner_id in owner_ids:
+        # A named function, not a partial: Django logs a failed robust hook by its __qualname__,
+        # which a partial lacks, so the failure would escape after all.
+        def queue_email(owner_id=str(owner_id)):
+            send_account_changed_email.delay(owner_id=owner_id, **change)
+
+        transaction.on_commit(queue_email, robust=True)
+
+
+def update_account(workspace, data: dict, *, actor=None) -> PaymentAccount:
+    """Apply a validated ``PaymentAccountRequest`` (contract rules; 400 on field errors).
+
+    Callers check that ``actor`` is an owner. A real change is emailed to every owner.
+    """
     with transaction.atomic():
         account = PaymentAccount.objects.select_for_update().filter(
             workspace=workspace
         ).first() or PaymentAccount(workspace=workspace)
-        before = (account.provider, account.key_id, account.key_secret, account.mode)
+        created = account._state.adding
+        before = _account_values(account)
         errors: dict[str, list[str]] = {}
 
         provider = data.get("provider", account.provider)
@@ -163,7 +217,10 @@ def update_account(workspace, data: dict) -> PaymentAccount:
         if errors:
             raise serializers.ValidationError(errors)
 
-        if (account.provider, account.key_id, account.key_secret, account.mode) != before:
+        after = _account_values(account)
+        changed = [name for name in ACCOUNT_FIELDS if after[name] != before[name]]
+        # The webhook secret plays no part in verification.
+        if set(changed) - {"webhook_secret"}:
             has_keys = bool(account.key_id and account.key_secret)
             account.status = (
                 PaymentAccount.Status.UNVERIFIED
@@ -173,7 +230,38 @@ def update_account(workspace, data: dict) -> PaymentAccount:
             account.verified_at = None
             account.last_error = ""
         account.save()
+        if changed:
+            _email_owners_on_commit(
+                workspace,
+                action="created" if created else "updated",
+                fields=changed,
+                provider=account.provider,
+                mode=account.mode,
+                actor=actor,
+            )
     return account
+
+
+def delete_account(workspace, *, actor=None) -> bool:
+    """Disconnect the gateway; False when there was no account. Owners are emailed when it held
+    any settings."""
+    with transaction.atomic():
+        account = PaymentAccount.objects.select_for_update().filter(workspace=workspace).first()
+        if account is None:
+            return False
+        values = _account_values(account)
+        account.delete()
+        removed = [name for name in ACCOUNT_FIELDS if name != "provider" and values[name]]
+        if removed:
+            _email_owners_on_commit(
+                workspace,
+                action="deleted",
+                fields=removed,
+                provider=values["provider"],
+                mode=values["mode"],
+                actor=actor,
+            )
+    return True
 
 
 def verify_account(account: PaymentAccount) -> PaymentAccount:
@@ -250,6 +338,12 @@ def is_final_poll(link: PaymentLink, poll_count: int, now: datetime) -> bool:
     if poll_count >= len(POLL_OFFSETS_MINUTES):
         return True
     return link.expires_at is not None and now >= link.expires_at + FINAL_POLL_DELAY
+
+
+def next_recheck_at(link: PaymentLink, now: datetime) -> datetime | None:
+    """The next check of a link closed without the gateway confirming it; None after the last."""
+    base = link.expires_at or link.created_at
+    return next((base + offset for offset in RECHECK_OFFSETS if base + offset > now), None)
 
 
 # --- Links -----------------------------------------------------------------------------------
@@ -360,10 +454,12 @@ def _apply_created(link: PaymentLink, state: LinkState, provider) -> PaymentLink
             cancel_on_gateway = True
     if cancel_on_gateway:
         try:
-            provider.cancel_link(state.provider_link_id)
+            state = provider.cancel_link(state.provider_link_id)
         except PaymentProviderError as exc:
+            # The buyer was never sent this link, so there is nothing to check again later.
             logger.warning("Could not cancel payment link %s on the gateway: %s", link.pk, exc)
-        return locked
+            return locked
+        return apply_link_state(locked, state)
     if locked.status == PaymentLink.Status.CREATED and state.status != CREATED:
         return apply_link_state(locked, state)  # e.g. an idempotent retry of a paid link
     return locked
@@ -385,13 +481,16 @@ def cancel_payment_link(payment_link: PaymentLink) -> PaymentLink:
 
 
 def refresh_payment_link(payment_link: PaymentLink) -> PaymentLink:
-    """Fetch the link from the gateway and apply its state (emitting payment events once)."""
+    """Fetch the link from the gateway and apply its state (emitting payment events once). A
+    closed link is fetched too: the buyer may have paid it after we closed it."""
     return _refresh(payment_link, final=False)
 
 
-def _refresh(payment_link: PaymentLink, *, final: bool) -> PaymentLink:
+def _refresh(payment_link: PaymentLink, *, final: bool, stop_closed: bool = False) -> PaymentLink:
+    """``final`` closes a link that is past its expiry; ``stop_closed`` cancels on the gateway a
+    link that is closed here but can still be paid there."""
     current = PaymentLink.objects.get(pk=payment_link.pk)
-    if current.status in TERMINAL_STATUSES or not current.provider_link_id:
+    if current.status in FINAL_STATUSES or not current.provider_link_id:
         return current
     account = PaymentAccount.objects.filter(workspace_id=current.workspace_id).first()
     if account is None or account.provider != current.provider or not account.key_secret:
@@ -401,6 +500,10 @@ def _refresh(payment_link: PaymentLink, *, final: bool) -> PaymentLink:
         return current
     provider = get_provider(account)
     state = provider.fetch_link(current.provider_link_id)
+    if current.status in CLOSED_STATUSES:
+        if stop_closed and state.status == CREATED:
+            state = provider.cancel_link(current.provider_link_id)
+        return apply_link_state(current, state)
     if final and state.status in (CREATED, PARTIALLY_PAID):
         # Past expiry: stop late payments on the gateway, then expire the link here.
         try:
@@ -415,7 +518,11 @@ def _refresh(payment_link: PaymentLink, *, final: bool) -> PaymentLink:
                 current.pk,
                 state.amount_paid_paise,
             )
-        return _close_locally(current, PaymentLink.Status.EXPIRED)
+        return _close_locally(
+            current,
+            PaymentLink.Status.EXPIRED,
+            confirmed=state.status in (CANCELLED, EXPIRED),
+        )
     return apply_link_state(current, state)
 
 
@@ -437,13 +544,30 @@ def _payment_problem(link: PaymentLink, state: LinkState) -> str:
 
 
 def apply_link_state(payment_link: PaymentLink, state: LinkState) -> PaymentLink:
-    """Apply a gateway ``LinkState`` under a row lock; emits events once, on commit."""
+    """Apply a gateway ``LinkState`` under a row lock; emits events once, on commit.
+
+    ``paid`` and ``failed`` are final. An ``expired`` or ``cancelled`` link only ever becomes
+    ``paid``; a gateway that also reports it closed ends its later checks.
+    """
     with transaction.atomic():
         link = PaymentLink.objects.select_for_update().get(pk=payment_link.pk)
-        if link.status in TERMINAL_STATUSES:
+        if link.status in FINAL_STATUSES:
             return link
         if link.provider_link_id and state.provider_link_id not in ("", link.provider_link_id):
             logger.warning("Ignoring gateway state for another link on %s", link.pk)
+            return link
+        old_status = link.status
+        if old_status in CLOSED_STATUSES and state.status != PAID:
+            if state.status in (EXPIRED, CANCELLED) and link.next_poll_at is not None:
+                link.next_poll_at = None
+                link.save(update_fields=["next_poll_at", "updated_at"])
+            elif state.status == PARTIALLY_PAID:
+                logger.warning(
+                    "Payment link %s is %s but partially paid (%s paise); refund it in the gateway",
+                    link.pk,
+                    link.status,
+                    state.amount_paid_paise,
+                )
             return link
         now = timezone.now()
         link.raw = dict(state.raw)
@@ -459,6 +583,7 @@ def apply_link_state(payment_link: PaymentLink, state: LinkState) -> PaymentLink
                 link.status = PaymentLink.Status.PAID
                 link.paid_at = state.paid_at or now
                 link.provider_payment_id = state.provider_payment_id[:100]
+                link.cancelled_at = None
                 link.next_poll_at = None
                 link.last_error = ""
         elif state.status == PARTIALLY_PAID:
@@ -480,19 +605,25 @@ def apply_link_state(payment_link: PaymentLink, state: LinkState) -> PaymentLink
             link.cancelled_at = now
             link.next_poll_at = None
         link.save()
-        if link.status in TERMINAL_STATUSES:
+        if link.status != old_status:
             _emit_on_commit(link, now)
     return link
 
 
-def _close_locally(payment_link: PaymentLink, status: str) -> PaymentLink:
+def _close_locally(
+    payment_link: PaymentLink, status: str, *, confirmed: bool = False
+) -> PaymentLink:
+    """Close an open link here. Unless the gateway ``confirmed`` that it can't be paid any more,
+    later checks are scheduled (:func:`next_recheck_at`)."""
     with transaction.atomic():
         link = PaymentLink.objects.select_for_update().get(pk=payment_link.pk)
         if link.status in TERMINAL_STATUSES:
             return link
         now = timezone.now()
         link.status = status
-        link.next_poll_at = None
+        link.next_poll_at = (
+            None if confirmed or not link.provider_link_id else next_recheck_at(link, now)
+        )
         if status == PaymentLink.Status.CANCELLED:
             link.cancelled_at = now
         link.save()
@@ -532,34 +663,49 @@ def _emit_on_commit(link: PaymentLink, occurred_at: datetime) -> None:
 
 
 def poll_due_links(*, now: datetime | None = None, batch_size: int = POLL_BATCH_SIZE) -> int:
-    """Refresh ``created`` links whose ``next_poll_at`` has passed; returns how many."""
+    """Refresh links whose ``next_poll_at`` has passed; returns how many.
+
+    Those are the ``created`` links, plus the closed ones the gateway hasn't confirmed closed.
+    An open link is always closed in the end: after ``MAX_FINAL_POLL_RETRIES`` retries of the
+    final poll it expires here, whatever went wrong (a gateway error, a crash, or a payment whose
+    amount doesn't match), so that its order can't hold stock for ever.
+    """
     now = now or timezone.now()
     claimed: list[tuple[PaymentLink, bool]] = []
     with transaction.atomic():
         due = (
             PaymentLink.objects.select_for_update(skip_locked=True)
-            .filter(status=PaymentLink.Status.CREATED, next_poll_at__lte=now)
+            .filter(
+                status__in=[PaymentLink.Status.CREATED, *sorted(CLOSED_STATUSES)],
+                next_poll_at__lte=now,
+            )
             .order_by("next_poll_at")[:batch_size]
         )
         for link in due:
-            final = is_final_poll(link, link.poll_count, now)
+            closed = link.status in CLOSED_STATUSES
+            final = not closed and is_final_poll(link, link.poll_count, now)
             link.poll_count += 1
-            link.next_poll_at = (
-                now + FINAL_POLL_RETRY if final else next_poll_at(link, link.poll_count)
-            )
+            if closed:
+                link.next_poll_at = next_recheck_at(link, now)
+            elif final:
+                link.next_poll_at = now + FINAL_POLL_RETRY
+            else:
+                link.next_poll_at = next_poll_at(link, link.poll_count)
             link.save(update_fields=["poll_count", "next_poll_at", "updated_at"])
             claimed.append((link, final))
 
     for link, final in claimed:
         try:
-            _refresh(link, final=final)
+            _refresh(link, final=final, stop_closed=True)
         except (PaymentProviderError, PaymentAccountMissing, PaymentAccountInvalid) as exc:
             logger.warning("Polling payment link %s failed: %s", link.pk, exc)
-            too_many = link.poll_count > len(POLL_OFFSETS_MINUTES) + MAX_FINAL_POLL_RETRIES
-            if final and too_many:
-                _close_locally(link, PaymentLink.Status.EXPIRED)
         except Exception:
             logger.exception("Polling payment link %s crashed", link.pk)
+        if final and link.poll_count > len(POLL_OFFSETS_MINUTES) + MAX_FINAL_POLL_RETRIES:
+            try:
+                _close_locally(link, PaymentLink.Status.EXPIRED)  # no-op when settled above
+            except Exception:
+                logger.exception("Payment link %s could not be expired", link.pk)
     return len(claimed)
 
 

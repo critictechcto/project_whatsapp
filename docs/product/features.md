@@ -460,6 +460,7 @@ sequenceDiagram
   - An optional webhook can make confirmation faster.
   - Keys are stored encrypted and never shown again.
 - **Why these choices:**
+  - **Owner only:** only the workspace owner can change the gateway or its keys; admins see them read-only, and every owner is emailed when they change.
   - **Seller's own gateway:** the money goes straight to the seller. UpChatz never holds buyer money, so no payment licences, settlements or refund liability.
   - **Razorpay and Cashfree:** the two gateways most Indian small sellers already have.
   - **No webhook step:** "paste two keys" is something any seller can do.

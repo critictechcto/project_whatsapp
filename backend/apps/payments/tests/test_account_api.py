@@ -22,7 +22,7 @@ def patch(client, data):
 
 
 def test_razorpay_keys_set_mode_and_reset_status(auth_client, workspace):
-    client = auth_client(Role.ADMIN)
+    client = auth_client(Role.OWNER)
 
     response = patch(client, {"key_id": "rzp_live_Abc123", "key_secret": SECRET})
 
@@ -49,7 +49,7 @@ def test_razorpay_keys_set_mode_and_reset_status(auth_client, workspace):
     ],
 )
 def test_razorpay_validation(auth_client, payload, field):
-    response = patch(auth_client(Role.ADMIN), payload)
+    response = patch(auth_client(Role.OWNER), payload)
 
     assert response.status_code == 400, response.content
     assert field in response.json()["error"]["details"]
@@ -58,7 +58,7 @@ def test_razorpay_validation(auth_client, payload, field):
 def test_razorpay_mode_must_match_a_saved_key(auth_client, workspace):
     PaymentAccountFactory(workspace=workspace, key_id="rzp_test_Abc123", mode="test")
 
-    response = patch(auth_client(Role.ADMIN), {"mode": "live"})
+    response = patch(auth_client(Role.OWNER), {"mode": "live"})
 
     assert response.status_code == 400
     assert "mode" in response.json()["error"]["details"]
@@ -67,7 +67,7 @@ def test_razorpay_mode_must_match_a_saved_key(auth_client, workspace):
 def test_changing_provider_clears_keys_and_secrets(auth_client, workspace):
     PaymentAccountFactory(workspace=workspace)
 
-    response = patch(auth_client(Role.ADMIN), {"provider": "cashfree"})
+    response = patch(auth_client(Role.OWNER), {"provider": "cashfree"})
 
     assert response.status_code == 200, response.content
     data = response.json()
@@ -82,7 +82,7 @@ def test_changing_provider_clears_keys_and_secrets(auth_client, workspace):
 
 
 def test_cashfree_requires_mode_and_has_no_webhook_secret(auth_client, workspace):
-    client = auth_client(Role.ADMIN)
+    client = auth_client(Role.OWNER)
     base = {"provider": "cashfree", "key_id": "TEST10123", "key_secret": SECRET}
 
     missing = patch(client, base)
@@ -102,7 +102,7 @@ def test_cashfree_requires_mode_and_has_no_webhook_secret(auth_client, workspace
 
 def test_key_changes_reset_verification_but_webhook_secret_does_not(auth_client, workspace):
     PaymentAccountFactory(workspace=workspace, key_id="rzp_test_Abc123")
-    client = auth_client(Role.ADMIN)
+    client = auth_client(Role.OWNER)
 
     webhook = patch(client, {"webhook_secret": "new-webhook-secret"})
     assert webhook.json()["status"] == "verified"
@@ -192,7 +192,7 @@ def test_delete_is_owner_only(auth_client, workspace):
 
 
 def test_rotate_webhook(auth_client, workspace):
-    client = auth_client(Role.ADMIN)
+    client = auth_client(Role.OWNER)
     assert client.post(ROTATE).json()["error"]["code"] == "payment_account_missing"
 
     account = PaymentAccountFactory(workspace=workspace)
@@ -218,7 +218,7 @@ def test_agents_are_denied(auth_client, method, url):
 
 def test_account_is_isolated_per_workspace(auth_client, workspace, other_workspace):
     theirs = PaymentAccountFactory(workspace=other_workspace, key_id="rzp_test_Theirs1")
-    client = auth_client(Role.ADMIN)
+    client = auth_client(Role.OWNER)
 
     assert client.get(ACCOUNT).json()["status"] == "not_configured"
     patch(client, {"key_id": "rzp_test_Mine1", "key_secret": SECRET})

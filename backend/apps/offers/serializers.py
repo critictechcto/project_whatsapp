@@ -17,6 +17,8 @@ MIN_AMOUNT_PAISE = 100
 MAX_CHOSEN_ITEMS = 100
 _CODE_RE = re.compile(CODE_PATTERN)
 
+MAX_BILL_PAISE = 2**53 - 1  # the largest whole number every JSON client reads exactly
+
 
 class OfferItemSerializer(serializers.ModelSerializer):
     """A catalog item an ``items`` offer applies to."""
@@ -196,13 +198,17 @@ class OfferClaimSerializer(serializers.ModelSerializer):
 
 
 class RedeemClaimSerializer(serializers.Serializer):
-    bill_paise = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    bill_paise = serializers.IntegerField(
+        min_value=0, max_value=MAX_BILL_PAISE, required=False, allow_null=True
+    )
 
 
 class CounterRedeemSerializer(serializers.Serializer):
     code = serializers.CharField(max_length=40)
     phone = serializers.CharField(max_length=32)
-    bill_paise = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    bill_paise = serializers.IntegerField(
+        min_value=0, max_value=MAX_BILL_PAISE, required=False, allow_null=True
+    )
 
 
 class OfferStatsDaySerializer(serializers.Serializer):

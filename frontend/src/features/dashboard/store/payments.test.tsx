@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
+import { api } from '../../../api/client'
 import { ids } from '../../../mocks/seed'
 import { findDialog, renderDashboard, signIn } from '../../../test/render'
 import { storeState } from './mockState'
@@ -101,6 +102,45 @@ describe('payments page', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Verify' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: 'Verify' }))
     expect(await screen.findByText('Connected')).toBeInTheDocument()
+  })
+
+  it('shows admins the account read-only', async () => {
+    signIn(ids.priya)
+    renderDashboard(paymentsPath)
+
+    expect(await screen.findByText(/^Only the workspace owner can change the payment gateway/, {}, lazy)).toBeInTheDocument()
+    const details = screen.getByLabelText('Payment gateway', { selector: 'dl' })
+    expect(details).toHaveTextContent('GatewayRazorpay')
+    expect(details).toHaveTextContent('ModeTest')
+    expect(details).toHaveTextContent('Key idrzp_test_Sh4rmaSw33ts01')
+    expect(screen.queryByLabelText(/^Key secret/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+    for (const name of ['Save keys', 'Verify', /^Disconnect/, /^Faster confirmation/]) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    }
+  })
+
+  it('tells admins when no gateway is connected', async () => {
+    Object.assign(storeState(ids.sharmaSweets).account, { key_id: '', key_secret: '', has_key_secret: false, mode: null, status: 'not_configured' })
+    signIn(ids.priya)
+    renderDashboard(paymentsPath)
+
+    expect(await screen.findByText(/^No gateway is connected\./, {}, lazy)).toBeInTheDocument()
+    expect(screen.getByText('Not connected')).toBeInTheDocument()
+  })
+
+  it('refuses gateway changes from admins in the mock API, as the backend does', async () => {
+    signIn(ids.priya)
+    const before = { ...storeState(ids.sharmaSweets).account }
+    const headers = { 'X-Workspace-ID': ids.sharmaSweets }
+
+    const patch = await api.PATCH('/api/v1/payments/account/', { body: { key_id: 'rzp_live_Rogue1' }, headers })
+    const rotate = await api.POST('/api/v1/payments/account/rotate-webhook/', { headers })
+    const remove = await api.DELETE('/api/v1/payments/account/', { headers })
+    const read = await api.GET('/api/v1/payments/account/', { headers })
+
+    expect([patch.response.status, rotate.response.status, remove.response.status, read.response.status]).toEqual([403, 403, 403, 200])
+    expect(storeState(ids.sharmaSweets).account).toEqual(before)
   })
 
   it('keeps the webhook section collapsed until opened, and rotates the URL', async () => {

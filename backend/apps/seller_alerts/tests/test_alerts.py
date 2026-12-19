@@ -64,6 +64,8 @@ def button_payloads(message: dict) -> list[str]:
         ("pending_payment", "confirmed", "system", "new_order"),
         ("awaiting_payment_method", "confirmed", "buyer", "new_order"),
         ("", "confirmed", "buyer", "new_order"),
+        ("expired", "confirmed", "system", "new_order"),
+        ("cancelled", "confirmed", "system", "new_order"),
         ("needs_attention", "confirmed", "dashboard", None),
         ("pending_payment", "needs_attention", "system", "needs_attention"),
         ("pending_payment", "cancelled", "system", None),

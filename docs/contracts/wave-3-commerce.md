@@ -153,7 +153,7 @@ Sync rules:
   - `conversation_id` (null)
   - `phone_number` (`ConversationPhoneNumber`)
   - `items: OrderItem[]`
-  - `subtotal_paise`, `shipping_paise`, `cod_fee_paise`, `total_paise`, `currency`
+  - `subtotal_paise`, `shipping_paise`, `cod_fee_paise`, `total_paise`, `currency` (amounts are 8-byte integers, as are `OrderItem.line_total_paise`, `PaymentLink.amount_paise` and the offer claim amounts: a price times a quantity can pass the 4-byte limit of ₹2,14,74,836.47. Prices and the store's own amounts stay 4-byte, and larger values are a 400)
   - `address`: `OrderAddress` | null
   - `courier_name`, `awb_number`, `tracking_url` (each "" when unset)
   - `payment_link`: `OrderPaymentLink` (`id`, `short_url`, `status`, `amount_paise`, `expires_at`, `paid_at`) | null
@@ -223,7 +223,7 @@ Cancelling or expiring releases reserved stock (`restock`). Every change writes 
   6. `store_enabled`
 - `StarterTemplatesResult`: `created: str[]`, `existing: str[]` (template names).
 
-UI gate: the Store area (nav and routes) is admin-only because it's for editing. Any member may read `settings/` and `checklist/`, and the home screen's store checklist card uses that read access for viewers.
+UI gate: the Store area (nav and routes) is admin-only because it's for editing. The Payments page is read-only for admins: only the owner can change the gateway. Any member may read `settings/` and `checklist/`, and the home screen's store checklist card uses that read access for viewers.
 
 WhatsApp message charges: under Meta's current pricing, Meta bills the seller's own WhatsApp Business Account. UpChatz is a Tech Provider and doesn't resell message credits in wave 3. Most shop messages are replies inside the buyer's 24-hour window; the paid ones are mainly templates outside it. The Store setup screen shows a note linking to WhatsApp Manager to add a payment method. It isn't a checklist item because the API can't confirm it.
 
@@ -288,15 +288,19 @@ Errors are `PaymentProviderError(message, provider, status_code, retryable)` in 
 ### Endpoints
 | Method + path | Role | Notes |
 |---|---|---|
-| GET / PATCH / DELETE `account/` | admin / admin / owner | secrets are never returned; DELETE with no account → 204 |
+| GET / PATCH / DELETE `account/` | admin / owner / owner | secrets are never returned; DELETE with no account → 204. Only an owner may change where buyers' money goes; a real change is emailed to every owner (below) |
 | POST `account/verify/` | admin | one authenticated read call on the gateway → `PaymentAccount` (409 `payment_account_missing` / `payment_account_invalid`; 503 `upstream_unavailable` when the gateway can't be reached) |
-| POST `account/rotate-webhook/` | admin | new webhook token → `PaymentAccount` (only matters if the seller set up the optional webhook); 409 `payment_account_missing` with no account |
+| POST `account/rotate-webhook/` | owner | new webhook token → `PaymentAccount` (only matters if the seller set up the optional webhook); 409 `payment_account_missing` with no account |
 | GET `links/` | viewer | filter `order`, `status` |
 | GET `/pay/return/{payment_link_id}/` | public | Where the gateway sends the buyer after paying. It never trusts query parameters: it refreshes the link from the gateway, then renders a small HTML page ("Payment received for order SS-1001, you can go back to WhatsApp", "We're confirming your payment" or "This payment link is no longer active") with a `wa.me` button for the store number. 404 for an unknown link; throttled per IP. Not in the OpenAPI schema. |
 | POST `/webhooks/payments/merchants/{token}/` | public | Optional. 404 for an unknown token; the provider verifies the signature (400 when invalid); idempotent per workspace on the event id (`PaymentWebhookEvent`); always 200 after a valid signature. Not in the OpenAPI schema. |
 
+**Account change emails.** When a create, PATCH, provider switch or DELETE really changes `provider`, `mode`, `key_id`, `key_secret` or `webhook_secret`, every active owner of the workspace gets an email (`payments.send_account_changed_email`, template `payment_account_changed`): who changed it, when, the names of the changed fields (never a value), the provider and mode, and what to do if it wasn't expected. It is queued on commit, so the request succeeds even when the broker or the mail server is down. A PATCH that changes nothing sends nothing. Django admin can't add an account or change its workspace, provider or keys.
+
 **Confirmation.** The return page, polling and the webhook all end in the same `LinkState` handling:
-- `payments.poll_open_links` (beat every minute) refreshes `created` links whose `next_poll_at` has passed. Polls run 2, 4, 6, 10, 15, 20, 25 and 30 minutes after creation, then once more at `expires_at` + 2 minutes. That final poll cancels a still-open link on the gateway, then marks it `expired`. If the final poll keeps failing, the link expires locally after 6 retries 5 minutes apart.
+- `payments.poll_open_links` (beat every minute) refreshes `created` links whose `next_poll_at` has passed. Polls run 2, 4, 6, 10, 15, 20, 25 and 30 minutes after creation, then once more at `expires_at` + 2 minutes. That final poll cancels a still-open link on the gateway, then marks it `expired`. Whatever goes wrong with that final poll (gateway down, an unexpected error, a payment of the wrong amount), the link expires locally after 6 retries 5 minutes apart, so a link can't hold stock for ever.
+- **Late payments.** A link that is `expired` or `cancelled` here but that the gateway reports as fully paid becomes `paid`, whichever of the return page, polling or the webhook says so, and `PaymentLinkPaid` is sent once. Orders then confirms the order if the items are still in stock, or marks it `needs_attention`. A closed link can become nothing but `paid`; `paid` and `failed` are final.
+- **Rechecks.** A link closed here without the gateway confirming it could still be paid, so polling looks again 10 minutes, 1 hour, 6 hours and 24 hours after `expires_at`, and cancels it on the gateway if it is still open there. The checks end as soon as the gateway reports the link closed. A payment made after the last one is recorded only by the return page or the webhook.
 - A link becomes `paid` only when the fetched state is paid and the amount and currency match. `PaymentLinkPaid` is emitted exactly once (row lock on the link). Partial payments are logged and never confirm an order.
 - Expiry or cancellation on the gateway side emits `PaymentLinkExpired` / `PaymentLinkCancelled`.
 - Tests never call a gateway: use the `fake_payments` fixture (root `conftest.py`) or `override_provider(FakePaymentProvider())`.

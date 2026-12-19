@@ -188,3 +188,95 @@ def test_opening_the_return_page_twice_confirms_once(
     assert order.events.filter(type=OrderEvent.Type.PAYMENT_RECEIVED).count() == 1
     assert _confirmations(order) == 1
     assert len(platform_sends(fake_graph, SELLER_WA_ID)) == 1
+
+
+@pytest.mark.parametrize("webhook_first", [True, False])
+def test_a_link_paid_after_it_expired_here_confirms_the_order_once(
+    workspace,
+    buyer,
+    kaju,
+    gateway,
+    recipient,
+    fake_payments,
+    fake_graph,
+    client,
+    on_commit,
+    time_machine,
+    webhook_first,
+):
+    order = pay_online(buyer, workspace)
+    link = only_link(order)
+    fake_payments.fail_next("cancel_link")  # the gateway never hears that we closed the link
+    time_machine.move_to(link.expires_at + timedelta(minutes=2))
+    with on_commit():
+        poll_open_links.delay()
+    time_machine.move_to(link.expires_at + timedelta(minutes=60))
+    with on_commit():
+        expire_checkouts.delay()
+    order.refresh_from_db()
+    kaju.refresh_from_db()
+    assert (order.status, kaju.stock_qty) == (Order.Status.EXPIRED, 10)
+
+    fake_payments.mark_paid(link.provider_link_id)
+    headers, body = fake_payments.webhook(link.provider_link_id, event_id="evt_late")
+    url = reverse("payments_webhooks:merchant-webhook", args=[gateway.webhook_token])
+
+    def webhook():
+        with on_commit():
+            return client.post(url, body, content_type="application/json", headers=headers)
+
+    def page():
+        return _return_page(client, on_commit, link)
+
+    for report in (webhook, page) if webhook_first else (page, webhook):
+        assert report().status_code == 200
+
+    order.refresh_from_db()
+    kaju.refresh_from_db()
+    link.refresh_from_db()
+    assert link.status == PaymentLink.Status.PAID
+    assert (order.status, order.payment_status) == (Order.Status.CONFIRMED, "paid")
+    assert kaju.stock_qty == 9
+    assert order.events.filter(type=OrderEvent.Type.PAYMENT_RECEIVED).count() == 1
+    assert _confirmations(order) == 1
+    assert len(platform_sends(fake_graph, SELLER_WA_ID)) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("unexpected response"),
+        PaymentProviderError("Down.", provider="fake", status_code=503, retryable=True),
+    ],
+    ids=["crash", "gateway down"],
+)
+def test_stock_comes_back_even_when_every_gateway_call_fails(
+    workspace, buyer, kaju, gateway, fake_payments, on_commit, time_machine, monkeypatch, error
+):
+    order = pay_online(buyer, workspace)
+    link = only_link(order)
+    kaju.refresh_from_db()
+    assert kaju.stock_qty == 9
+
+    def fail(provider_link_id):
+        raise error
+
+    monkeypatch.setattr(fake_payments, "fetch_link", fail)
+    monkeypatch.setattr(fake_payments, "cancel_link", fail)
+    released_after = None
+    for minute in range(0, 180):
+        time_machine.move_to(link.created_at + timedelta(minutes=minute))
+        with on_commit():
+            poll_open_links.delay()
+            if minute % 5 == 0:
+                expire_checkouts.delay()
+        kaju.refresh_from_db()
+        if released_after is None and kaju.stock_qty == 10:
+            released_after = minute
+
+    # The link's 30 minutes, the final poll and its retries.
+    assert released_after is not None and released_after <= 65
+    order.refresh_from_db()
+    link.refresh_from_db()
+    assert order.status == Order.Status.EXPIRED
+    assert link.status == PaymentLink.Status.EXPIRED

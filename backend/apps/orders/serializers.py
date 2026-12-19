@@ -28,6 +28,7 @@ from .schema_enums import (
 MAX_MENU_KEYWORDS = 20
 MAX_PINCODES = 5000
 MAX_BOOKING_WINDOWS = 10
+MAX_STORE_AMOUNT_PAISE = 2_147_483_647  # PostgreSQL integer columns
 TIME_PATTERN = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
 
 
@@ -292,14 +293,22 @@ class StoreSettingsSerializer(serializers.Serializer):
         help_text="Case-insensitive exact matches that open the store menu.",
     )
     order_prefix = serializers.RegexField(r"^[A-Z]{2,5}$", required=False)
-    min_order_paise = serializers.IntegerField(min_value=0, required=False)
-    shipping_fee_paise = serializers.IntegerField(min_value=0, required=False)
+    min_order_paise = serializers.IntegerField(
+        min_value=0, max_value=MAX_STORE_AMOUNT_PAISE, required=False
+    )
+    shipping_fee_paise = serializers.IntegerField(
+        min_value=0, max_value=MAX_STORE_AMOUNT_PAISE, required=False
+    )
     free_shipping_above_paise = serializers.IntegerField(
-        min_value=0, required=False, allow_null=True
+        min_value=0, max_value=MAX_STORE_AMOUNT_PAISE, required=False, allow_null=True
     )
     cod_enabled = serializers.BooleanField(required=False)
-    cod_fee_paise = serializers.IntegerField(min_value=0, required=False)
-    cod_max_order_paise = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    cod_fee_paise = serializers.IntegerField(
+        min_value=0, max_value=MAX_STORE_AMOUNT_PAISE, required=False
+    )
+    cod_max_order_paise = serializers.IntegerField(
+        min_value=0, max_value=MAX_STORE_AMOUNT_PAISE, required=False, allow_null=True
+    )
     serviceable_pincodes = serializers.ListField(
         child=serializers.RegexField(r"^[0-9]{6}$"),
         max_length=MAX_PINCODES,

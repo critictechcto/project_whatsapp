@@ -102,7 +102,7 @@ class PaymentLink(TenantScopedModel):
     provider_link_id = models.CharField(max_length=100, blank=True)
     reference_id = models.CharField(max_length=40)
     short_url = models.URLField(max_length=255, blank=True)
-    amount_paise = models.PositiveIntegerField()
+    amount_paise = models.PositiveBigIntegerField()
     currency = models.CharField(max_length=3, default=CURRENCY)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.CREATING)
     expires_at = models.DateTimeField(null=True, blank=True)
