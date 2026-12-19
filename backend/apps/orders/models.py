@@ -271,29 +271,30 @@ class Order(TenantScopedModel):
     # The inbound native-cart message this order came from ("" for bot orders).
     source_wamid = models.CharField(max_length=128, blank=True)
 
+    # Order-level amounts are bigint: a price (integer) times a quantity can pass ₹2.14 crore.
     item_count = models.PositiveIntegerField(default=0)  # sum of item quantities
-    subtotal_paise = models.PositiveIntegerField(default=0)
-    shipping_paise = models.PositiveIntegerField(default=0)
-    cod_fee_paise = models.PositiveIntegerField(default=0)
+    subtotal_paise = models.PositiveBigIntegerField(default=0)
+    shipping_paise = models.PositiveBigIntegerField(default=0)
+    cod_fee_paise = models.PositiveBigIntegerField(default=0)
     # Offer code discount (apps.offers); total = subtotal - discount + shipping (+ COD fee).
-    discount_paise = models.PositiveIntegerField(default=0)
+    discount_paise = models.PositiveBigIntegerField(default=0)
     offer_code = models.CharField(max_length=20, blank=True)
     # offers.OfferClaim id, kept as a plain UUID so this app has no migration dependency on
     # apps.offers.
     offer_claim_id = models.UUIDField(null=True, blank=True)
-    total_paise = models.PositiveIntegerField(default=0)
+    total_paise = models.PositiveBigIntegerField(default=0)
     # Bookings: the online payment the services require, fixed at the payment step. advance_paise
     # is 0 unless the requirement is ``advance``; ``pay_advance`` is the buyer's choice to pay
     # only the advance (kept for *Try again*).
     booking_payment = models.CharField(
         max_length=16, choices=BookingPayment.choices, default=BookingPayment.STORE_DEFAULT
     )
-    advance_paise = models.PositiveIntegerField(default=0)
+    advance_paise = models.PositiveBigIntegerField(default=0)
     pay_advance = models.BooleanField(default=False)
     # The total received online so far (an advance, or the full amount).
-    amount_paid_paise = models.PositiveIntegerField(default=0)
+    amount_paid_paise = models.PositiveBigIntegerField(default=0)
     # The total the buyer's WhatsApp cart showed, when it came from a native cart.
-    quoted_total_paise = models.PositiveIntegerField(null=True, blank=True)
+    quoted_total_paise = models.PositiveBigIntegerField(null=True, blank=True)
     currency = models.CharField(max_length=3, default=CURRENCY)
 
     # OrderAddress: {name, phone_e164, line1, line2, landmark, city, state, pincode, country}.
@@ -404,7 +405,7 @@ class OrderItem(TenantScopedModel):
     image_url = models.URLField(max_length=500, blank=True)
     unit_price_paise = models.PositiveIntegerField()
     quantity = models.PositiveSmallIntegerField()
-    line_total_paise = models.PositiveIntegerField()
+    line_total_paise = models.PositiveBigIntegerField()
 
     class Meta(TenantScopedModel.Meta):
         ordering = ("position", "created_at")

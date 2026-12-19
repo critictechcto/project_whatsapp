@@ -81,8 +81,8 @@ class OfferClaim(TenantScopedModel):
     order = models.ForeignKey(
         "orders.Order", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
-    discount_paise = models.PositiveIntegerField(default=0)
-    bill_paise = models.PositiveIntegerField(null=True, blank=True)
+    discount_paise = models.PositiveBigIntegerField(default=0)
+    bill_paise = models.PositiveBigIntegerField(null=True, blank=True)
     ad_source_id = models.CharField(max_length=128, blank=True)
     ad_source_url = models.URLField(max_length=1000, blank=True)
     ad_headline = models.CharField(max_length=255, blank=True)

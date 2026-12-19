@@ -62,6 +62,8 @@ from .store import (
 
 logger = logging.getLogger(__name__)
 
+MAX_QUOTED_TOTAL_PAISE = 2**53 - 1
+
 Status = Order.Status
 BUYER = OrderEvent.Actor.BUYER
 SYSTEM = OrderEvent.Actor.SYSTEM
@@ -450,6 +452,8 @@ def start_checkout(
         _supersede_active_checkout(conversation)
 
         shipping = 0 if is_booking else shipping_for(store_settings, subtotal)
+        if quoted_total_paise is not None:  # from the buyer's phone: keep it inside the column
+            quoted_total_paise = min(max(quoted_total_paise, 0), MAX_QUOTED_TOTAL_PAISE)
         price_changed = quoted_total_paise is not None and quoted_total_paise != subtotal
         if price_changed:
             status = Status.AWAITING_CONFIRMATION

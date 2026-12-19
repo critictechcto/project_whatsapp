@@ -153,7 +153,7 @@ Sync rules:
   - `conversation_id` (null)
   - `phone_number` (`ConversationPhoneNumber`)
   - `items: OrderItem[]`
-  - `subtotal_paise`, `shipping_paise`, `cod_fee_paise`, `total_paise`, `currency`
+  - `subtotal_paise`, `shipping_paise`, `cod_fee_paise`, `total_paise`, `currency` (amounts are 8-byte integers, as are `OrderItem.line_total_paise`, `PaymentLink.amount_paise` and the offer claim amounts: a price times a quantity can pass the 4-byte limit of ₹2,14,74,836.47. Prices and the store's own amounts stay 4-byte, and larger values are a 400)
   - `address`: `OrderAddress` | null
   - `courier_name`, `awb_number`, `tracking_url` (each "" when unset)
   - `payment_link`: `OrderPaymentLink` (`id`, `short_url`, `status`, `amount_paise`, `expires_at`, `paid_at`) | null
