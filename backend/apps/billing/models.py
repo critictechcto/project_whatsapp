@@ -1,8 +1,11 @@
 """Billing models. Money is integer paise. Plan prices come from Razorpay plans
 (:mod:`apps.billing.prices`); UpChatz stores no price of its own."""
 
+import unicodedata
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
 from django.db.models import F, Q
 
@@ -306,9 +309,21 @@ class Invoice(TenantScopedModel):
     razorpay_invoice_id = models.CharField(max_length=64, blank=True)
     seller = models.JSONField(default=dict)
     buyer = models.JSONField(default=dict)
+    # Set only when a promo code lowered the price. Both amounts are before GST.
+    list_price_paise = models.PositiveBigIntegerField(null=True, blank=True)
+    discount_paise = models.PositiveBigIntegerField(default=0, db_default=0)
+    promo_code = models.CharField(max_length=32, blank=True, default="", db_default="")
 
     class Meta(TenantScopedModel.Meta):
         constraints = [
+            models.CheckConstraint(
+                condition=Q(discount_paise=0, list_price_paise__isnull=True)
+                | Q(
+                    list_price_paise__isnull=False,
+                    subtotal_paise=F("list_price_paise") - F("discount_paise"),
+                ),
+                name="billing_invoice_discount_adds_up",
+            ),
             models.CheckConstraint(
                 condition=Q(
                     total_paise=F("subtotal_paise")
@@ -357,9 +372,195 @@ class BillingOrder(TenantScopedModel):
     paid_at = models.DateTimeField(null=True, blank=True)
     period_start = models.DateTimeField(null=True, blank=True)
     period_end = models.DateTimeField(null=True, blank=True)
+    # A promo code's discount as worked out at checkout (before GST). Never recalculated.
+    promo_code = models.ForeignKey(
+        "PromoCode", on_delete=models.PROTECT, null=True, blank=True, related_name="orders"
+    )
+    discount_percent = models.PositiveSmallIntegerField(null=True, blank=True)
+    list_price_paise = models.PositiveBigIntegerField(null=True, blank=True)
+    discount_paise = models.PositiveBigIntegerField(default=0, db_default=0)
+
+    class Meta(TenantScopedModel.Meta):
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(
+                    promo_code__isnull=True,
+                    discount_percent__isnull=True,
+                    list_price_paise__isnull=True,
+                    discount_paise=0,
+                )
+                | Q(
+                    promo_code__isnull=False,
+                    discount_percent__isnull=False,
+                    list_price_paise__isnull=False,
+                    list_price_paise__gt=F("discount_paise"),
+                ),
+                name="billing_order_discount_is_complete",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"{self.order_id} ({self.status})"
+
+    @property
+    def subtotal_paise(self) -> int | None:
+        """The discounted price before GST; None without a promo code."""
+        if self.list_price_paise is None:
+            return None
+        return self.list_price_paise - self.discount_paise
+
+
+PROMO_CODE_PATTERN = r"^[A-Z0-9_-]{3,32}$"
+PROMO_CODE_MESSAGE = "Use 3 to 32 letters, numbers, - or _, without spaces."
+PROMO_PERCENT_MIN, PROMO_PERCENT_MAX = 1, 90
+PROMO_PERCENT_MESSAGE = (
+    f"Enter a whole number from {PROMO_PERCENT_MIN} to {PROMO_PERCENT_MAX}, without a percent sign."
+)
+
+
+def normalise_promo_code(value: str) -> str:
+    """The one spelling of a code: NFKC, trimmed, upper case."""
+    return unicodedata.normalize("NFKC", value).strip().upper()
+
+
+class PromoCode(UUIDTimeStampedModel):
+    """A percentage off one monthly period bought with "pay once" on Razorpay
+    (docs/contracts/billing-promo-codes.md). The rules live in :mod:`apps.billing.promo_codes`."""
+
+    code = models.CharField(
+        max_length=32,
+        unique=True,
+        validators=[RegexValidator(PROMO_CODE_PATTERN, PROMO_CODE_MESSAGE)],
+        error_messages={
+            "unique": "You already have this promo code. Capital and small letters count as "
+            "the same."
+        },
+        help_text="What customers type: 3 to 32 letters, numbers, - or _, without spaces. "
+        "Capital and small letters count as the same.",
+    )
+    percent_off = models.PositiveSmallIntegerField(
+        validators=[
+            MinValueValidator(PROMO_PERCENT_MIN, PROMO_PERCENT_MESSAGE),
+            MaxValueValidator(PROMO_PERCENT_MAX, PROMO_PERCENT_MESSAGE),
+        ],
+        help_text=f"How much to take off the first month. {PROMO_PERCENT_MESSAGE}",
+    )
+    plans = models.ManyToManyField(
+        Plan,
+        blank=True,
+        related_name="promo_codes",
+        help_text="Tick the plans this code works for. Tick none to allow every plan on sale.",
+    )
+    valid_from = models.DateTimeField(
+        "starts",
+        null=True,
+        blank=True,
+        help_text="India time. Leave empty to start right away.",
+    )
+    valid_until = models.DateTimeField(
+        "ends",
+        null=True,
+        blank=True,
+        help_text="India time. The code stops working at this moment. Leave empty for no end date.",
+    )
+    max_uses = models.PositiveIntegerField(
+        "limit on uses",
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1, "Enter 1 or more, or leave it empty for no limit.")],
+        help_text="How many businesses can use this code in total. Each business can use a "
+        "promo code only once. Leave empty for no limit.",
+    )
+    is_active = models.BooleanField(
+        "on",
+        default=True,
+        help_text="Untick to stop the code. Customers who already paid with it keep their plan.",
+    )
+    note = models.TextField(
+        "private note", blank=True, help_text="Only you see this note. Customers never do."
+    )
+
+    class Meta(UUIDTimeStampedModel.Meta):
+        verbose_name = "promo code"
+        verbose_name_plural = "promo codes"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(code__regex=PROMO_CODE_PATTERN), name="billing_promo_code_format"
+            ),
+            models.CheckConstraint(
+                condition=Q(percent_off__gte=PROMO_PERCENT_MIN, percent_off__lte=PROMO_PERCENT_MAX),
+                name="billing_promo_code_percent_range",
+            ),
+            models.CheckConstraint(
+                condition=Q(max_uses__isnull=True) | Q(max_uses__gte=1),
+                name="billing_promo_code_max_uses_positive",
+            ),
+            models.CheckConstraint(
+                condition=Q(valid_from__isnull=True)
+                | Q(valid_until__isnull=True)
+                | Q(valid_until__gt=F("valid_from")),
+                name="billing_promo_code_ends_after_start",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.code
+
+    def save(self, *args, **kwargs) -> None:
+        self.code = normalise_promo_code(self.code)
+        super().save(*args, **kwargs)
+
+
+class PromoRedemption(UUIDTimeStampedModel):
+    """A confirmed discounted payment that counted as a use of its code. Amounts are copied from
+    the order; ``workspace`` and ``billing_order`` go null when deleted, so the use still counts."""
+
+    promo_code = models.ForeignKey(PromoCode, on_delete=models.PROTECT, related_name="redemptions")
+    workspace = models.OneToOneField(
+        "tenants.Workspace",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="billing_promo_redemption",
+    )
+    billing_order = models.OneToOneField(
+        BillingOrder,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="promo_redemption",
+    )
+    plan = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name="+")
+    list_price_paise = models.PositiveBigIntegerField()
+    discount_paise = models.PositiveBigIntegerField()
+    amount_paise = models.PositiveBigIntegerField()
+    redeemed_at = models.DateTimeField("date", db_index=True)
+
+    class Meta(UUIDTimeStampedModel.Meta):
+        ordering = ("-redeemed_at",)
+        verbose_name = "promo code use"
+        verbose_name_plural = "promo code uses"
+
+    def __str__(self) -> str:
+        return f"Use on {self.redeemed_at:%d %b %Y}"
+
+
+class PromoHold(UUIDTimeStampedModel):
+    """A use reserved while a workspace pays. At most one per workspace; ignored once expired."""
+
+    workspace = models.OneToOneField(
+        "tenants.Workspace", on_delete=models.CASCADE, related_name="billing_promo_hold"
+    )
+    promo_code = models.ForeignKey(PromoCode, on_delete=models.CASCADE, related_name="holds")
+    expires_at = models.DateTimeField()
+
+    class Meta(UUIDTimeStampedModel.Meta):
+        indexes = [
+            models.Index(fields=["promo_code", "expires_at"], name="billing_hold_code_expires_idx")
+        ]
+
+    def __str__(self) -> str:
+        return f"Hold on {self.promo_code_id} for workspace {self.workspace_id}"
 
 
 class RazorpayEvent(UUIDTimeStampedModel):

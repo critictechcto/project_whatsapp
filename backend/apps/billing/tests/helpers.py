@@ -10,9 +10,11 @@ from django.conf import settings
 from django.utils import timezone
 
 from apps.billing import prices, services
-from apps.billing.models import Plan, RazorpayPlan
+from apps.billing.models import BillingProfile, Plan, PromoCode, RazorpayPlan
 from apps.billing.plans import ensure_default_plans
 from apps.billing.razorpay import FakeRazorpayClient, RazorpayError
+from apps.tenants.factories import MembershipFactory, WorkspaceFactory
+from common.roles import Role
 
 # Seller in test settings is in Karnataka (29): Maharashtra buyers pay IGST, Karnataka CGST+SGST.
 MAHARASHTRA_PROFILE = {
@@ -257,3 +259,49 @@ def make_active(workspace, razorpay_id: str = "sub_active1"):
     subscription.current_period_end = now + timedelta(days=25)
     subscription.save()
     return subscription
+
+
+# --- Promo codes ----------------------------------------------------------------------------
+
+
+def set_monthly_charge(slug: str, amount_paise: int) -> None:
+    """Make Razorpay charge ``amount_paise`` (GST-inclusive when GST is on) for a month."""
+    RazorpayPlan.objects.filter(pk=f"plan_test_{slug}_monthly").update(amount_paise=amount_paise)
+
+
+def charge_prices_without_gst(settings) -> None:
+    """Razorpay billing with GST off, as in production, at the plans' usual prices."""
+    settings.BILLING_PROVIDER = "razorpay"
+    settings.BILLING_GST_ENABLED = False
+    for slug, amount in (("marketer", 99900), ("seller", 149900), ("complete", 199900)):
+        set_monthly_charge(slug, amount)
+
+
+def make_promo(code: str = "HELLO", percent_off: int = 15, plans=(), **fields) -> PromoCode:
+    """A promo code, on and unlimited unless told otherwise. ``plans`` are slugs."""
+    promo = PromoCode.objects.create(code=code, percent_off=percent_off, **fields)
+    promo.plans.set(plans)
+    return promo
+
+
+def paying_workspace(name: str = "Blue Lotus Sarees"):
+    """Another workspace with an owner and a complete billing profile."""
+    workspace = WorkspaceFactory(name=name)
+    MembershipFactory(workspace=workspace, role=Role.OWNER)
+    BillingProfile.objects.create(workspace=workspace, **MAHARASHTRA_PROFILE)
+    return workspace
+
+
+def start_promo_order(workspace, code: str = "HELLO", plan: str = "complete") -> str:
+    """A pay-once checkout of one month through the service; returns the order id."""
+    return services.start_checkout(
+        workspace=workspace,
+        plan_slug=plan,
+        interval="monthly",
+        payment_mode="one_time",
+        promo_code=code,
+    )["order_id"]
+
+
+def pay_order(order_id: str) -> bool:
+    return services.fulfil_order(order_id, payment_id=f"pay_{order_id}")

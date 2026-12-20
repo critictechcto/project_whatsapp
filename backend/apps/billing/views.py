@@ -15,13 +15,22 @@ from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.throttling import ScopedRateThrottle, SimpleRateThrottle
 from rest_framework.views import APIView
 
 from common.roles import Role
 from common.tenancy import WorkspaceScopedGenericViewSet
 
-from . import cashfree, entitlements, invoice_pdf, prices, razorpay, services, webhooks
+from . import (
+    cashfree,
+    entitlements,
+    invoice_pdf,
+    prices,
+    promo_codes,
+    razorpay,
+    services,
+    webhooks,
+)
 from .models import Invoice, Plan
 from .serializers import (
     BillingProfileSerializer,
@@ -31,6 +40,8 @@ from .serializers import (
     CheckoutVerifySerializer,
     InvoiceSerializer,
     PlanSerializer,
+    PromoCodeCheckSerializer,
+    PromoCodeQuoteSerializer,
     PublicPlansSerializer,
     SubscriptionSerializer,
     UsageSerializer,
@@ -131,10 +142,83 @@ class PublicPlansView(APIView):
         return response
 
 
+class PromoCodeThrottle(SimpleRateThrottle):
+    """Limits attempts with a promo code, so codes can't be guessed: code checks and checkouts
+    that carry one share a counter per user and one per workspace, each with a rate per minute
+    and one per day. Checkouts without a code aren't counted."""
+
+    def get_cache_key(self, request, view):
+        if view.action == "checkout":
+            data = request.data
+            code = data.get("promo_code") if hasattr(data, "get") else None
+            if code is None or not str(code).strip():
+                return None
+        return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
+
+
+class PromoCodeUserThrottle(PromoCodeThrottle):
+    scope = "promo_codes"
+
+    def get_ident(self, request):
+        return f"user:{request.user.pk}"
+
+
+class PromoCodeWorkspaceThrottle(PromoCodeThrottle):
+    scope = "promo_codes"
+
+    def get_ident(self, request):
+        return f"workspace:{request.workspace.pk}"
+
+
+class PromoCodeUserDayThrottle(PromoCodeUserThrottle):
+    scope = "promo_codes_day"
+
+
+class PromoCodeWorkspaceDayThrottle(PromoCodeWorkspaceThrottle):
+    scope = "promo_codes_day"
+
+
+PROMO_CODE_THROTTLES = (
+    PromoCodeUserThrottle,
+    PromoCodeWorkspaceThrottle,
+    PromoCodeUserDayThrottle,
+    PromoCodeWorkspaceDayThrottle,
+)
+
+
+class PromoCodeViewSet(BillingViewSet):
+    """Promo codes for UpChatz's plans, for the owner who is about to check out."""
+
+    serializer_class = PromoCodeQuoteSerializer
+    throttle_classes = PROMO_CODE_THROTTLES
+
+    @extend_schema(
+        operation_id="billing_promo_codes_check_create",
+        request=PromoCodeCheckSerializer,
+        responses=PromoCodeQuoteSerializer,
+        description=(
+            "What a promo code takes off one month paid once, per plan. Changes and reserves "
+            "nothing. 409 promo_code_invalid, promo_code_not_applicable, promo_code_expired, "
+            "promo_code_already_used, promo_code_new_customers_only, promo_code_used_up or "
+            "promo_code_wrong_plan. Throttled per user and workspace, together with checkouts "
+            "that carry a code."
+        ),
+    )
+    def check(self, request):
+        data = self.validated(PromoCodeCheckSerializer)
+        quote = promo_codes.quote(data["code"], workspace=self.workspace)
+        return Response(PromoCodeQuoteSerializer(quote).data)
+
+
 class SubscriptionViewSet(BillingViewSet):
     """The workspace's subscription; changes are owner-only."""
 
     serializer_class = SubscriptionSerializer
+
+    def get_throttles(self):
+        if self.action == "checkout":
+            return [throttle() for throttle in PROMO_CODE_THROTTLES]
+        return super().get_throttles()
 
     @extend_schema(operation_id="billing_subscription_retrieve", responses=SubscriptionSerializer)
     def retrieve(self, request):
@@ -150,7 +234,9 @@ class SubscriptionViewSet(BillingViewSet):
             "creates an order for one prepaid period, on Razorpay or Cashfree. 409 "
             "subscription_active while an auto-pay subscription is active, or for auto-pay "
             "while a prepaid period runs; an active prepaid plan may pay once again to renew or "
-            "change plan."
+            "change plan. With promo_code, a new customer pays less for one month (monthly, "
+            "one_time, Razorpay); the promo_code_* errors are those of promo-codes/check, and "
+            "409 already_paid means an earlier payment with the code has just been confirmed."
         ),
     )
     def checkout(self, request):
@@ -160,6 +246,7 @@ class SubscriptionViewSet(BillingViewSet):
             plan_slug=data["plan_id"],
             interval=data["interval"],
             payment_mode=data.get("payment_mode"),
+            promo_code=data.get("promo_code", ""),
         )
         return Response(CheckoutSessionSerializer(session).data)
 

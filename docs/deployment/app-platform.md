@@ -195,6 +195,21 @@ Before DNS is live, the default `*.ondigitalocean.app` URL returns 400, because 
 
 Sellers' own payment webhooks are shown to them in the dashboard. Those URLs are built from `PUBLIC_API_BASE_URL`.
 
+### Creating a promo code
+
+A promo code takes a percentage off the **first month** for a business that has never paid UpChatz and chooses **Pay once** for one month. The following months cost the full price. Each business can use one code, once. Codes don't work with Auto-pay or yearly plans. You need the Django admin (step 3).
+
+1. Open the admin → **Billing** → **Promo codes** → **Add promo code**. ("Offer codes" under Offers is something else: the codes sellers give their own buyers.)
+2. Fill in **Code** (what customers type) and **Percent off** (a whole number, without a percent sign). Under **Plans**, tick the plans it works for, or tick none for every plan on sale.
+3. Optional: **Starts** and **Ends** (India time), **Limit on uses** and a **Private note**. Leave **On** ticked.
+4. Click **Save**. The page stays open and shows under **What customers pay** the full price, the discount and the first month for each plan. Check them before you share the code. If a price is wrong or missing, fix the plan first (step 5, Plans).
+
+To stop a code, open it and click **Turn this code off**, or tick several in the list and run **Turn off selected promo codes**. A customer who is already on the payment screen can still finish paying, and they get the plan they paid for.
+
+Once a customer has used a code, or started paying with it, its name and percentage are locked and it can't be deleted. Create a new code and turn the old one off instead.
+
+**Uses** on the code's page and **Billing** → **Promo code uses** show who used it, and how much they paid. A use counts when the payment is confirmed. While a customer is paying, their use is reserved for 30 minutes, so a code with a limit can refuse customers shortly before the list shows it as used up.
+
 ## 6. First-deploy checklist
 
 1. **Build logs:** requirements install, `collectstatic` runs in the `api` build, and `npm run build` succeeds for `dashboard`.

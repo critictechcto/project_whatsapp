@@ -1,0 +1,8 @@
+{% extends "admin/change_form.html" %}
+{% block object-tools %}{{ block.super }}
+{% if switch_url %}
+<form method="post" action="{{ switch_url }}">{% csrf_token %}
+  <p><input type="submit" class="button" value="{{ switch_label }}"> {{ switch_help }}</p>
+</form>
+{% endif %}
+{% endblock %}

@@ -281,6 +281,10 @@ REST_FRAMEWORK = {
         "webhooks": "600/min",
         # Anonymous reads of plan prices for the public website, per IP.
         "public_plans": "60/min",
+        # Attempts with an UpChatz promo code (check, or checkout with one), per user and per
+        # workspace.
+        "promo_codes": "10/min",
+        "promo_codes_day": "60/day",
     },
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }

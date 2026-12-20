@@ -1,7 +1,7 @@
 from django import forms
 from django.contrib import admin
 
-from . import prices
+from . import prices, promo_codes
 from .invoices import format_inr
 from .models import (
     BillingOrder,
@@ -13,6 +13,7 @@ from .models import (
     Subscription,
     UsageRecord,
 )
+from .promo_admin import rupees
 from .razorpay import RazorpayError
 
 PLAN_ID_FIELDS = (("monthly", "razorpay_plan_id_monthly"), ("annual", "razorpay_plan_id_annual"))
@@ -94,6 +95,12 @@ class PlanAdmin(admin.ModelAdmin):
     def annual_razorpay_plan(self, obj: Plan) -> str:
         return _razorpay_plan_summary(obj, "annual") if obj and obj.pk else "-"
 
+    def has_delete_permission(self, request, obj=None) -> bool:
+        # Removing the only plan of a promo code would open the code to every plan.
+        if obj is not None and obj.promo_codes.exists():
+            return False
+        return super().has_delete_permission(request, obj)
+
     def save_model(self, request, obj, form, change) -> None:
         super().save_model(request, obj, form, change)
         for interval, (plan_id, fields) in getattr(form, "razorpay_plans", {}).items():
@@ -152,33 +159,120 @@ class BillingProfileAdmin(admin.ModelAdmin):
     raw_id_fields = ("workspace",)
 
 
+class RupeeAmountsMixin:
+    """Shows an existing row's ``*_paise`` fields in rupees (``paise_fields``: field to display
+    method). The add form keeps the model's own fields, without those of a promo code."""
+
+    paise_fields: dict[str, str] = {}
+    promo_fields: tuple[str, ...] = ()
+
+    def get_exclude(self, request, obj=None):
+        hidden = self.promo_fields if obj is None else tuple(self.paise_fields)
+        return (*(super().get_exclude(request, obj) or ()), *hidden)
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = tuple(super().get_readonly_fields(request, obj))
+        return fields if obj is None else (*fields, *self.paise_fields.values())
+
+
 @admin.register(Invoice)
-class InvoiceAdmin(admin.ModelAdmin):
-    list_display = ("number", "workspace", "status", "issued_at", "total_paise")
+class InvoiceAdmin(RupeeAmountsMixin, admin.ModelAdmin):
+    list_display = (
+        "number",
+        "workspace",
+        "status",
+        "issued_at",
+        "promo_code",
+        "full_price",
+        "discount",
+        "total",
+    )
     list_filter = ("status", "financial_year")
-    search_fields = ("number", "payment_id")
+    list_select_related = ("workspace",)
+    search_fields = ("number", "payment_id", "promo_code")
     raw_id_fields = ("workspace", "subscription")
+    promo_fields = ("promo_code", "list_price_paise", "discount_paise")
+    paise_fields = {
+        "list_price_paise": "full_price",
+        "discount_paise": "discount",
+        "subtotal_paise": "subtotal",
+        "cgst_paise": "cgst",
+        "sgst_paise": "sgst",
+        "igst_paise": "igst",
+        "total_paise": "total",
+    }
+    full_price = rupees("list_price_paise", "Full price")
+    discount = rupees("discount_paise", "Discount")
+    subtotal = rupees("subtotal_paise", "Subtotal")
+    cgst = rupees("cgst_paise", "CGST")
+    sgst = rupees("sgst_paise", "SGST")
+    igst = rupees("igst_paise", "IGST")
+    total = rupees("total_paise", "Total")
 
     def has_change_permission(self, request, obj=None) -> bool:
         return False
 
 
+class PromoCodeUseFilter(admin.SimpleListFilter):
+    title = "promo code"
+    parameter_name = "promo"
+
+    def lookups(self, request, model_admin):
+        return (
+            ("yes", "With a promo code"),
+            ("no", "Without a promo code"),
+            ("not_counted", "Paid, but not counted as a use"),
+        )
+
+    def queryset(self, request, queryset):
+        if self.value() == "not_counted":
+            return queryset.filter(pk__in=promo_codes.paid_without_use().values("pk"))
+        if self.value() in ("yes", "no"):
+            return queryset.filter(promo_code__isnull=self.value() == "no")
+        return queryset
+
+
 @admin.register(BillingOrder)
-class BillingOrderAdmin(admin.ModelAdmin):
+class BillingOrderAdmin(RupeeAmountsMixin, admin.ModelAdmin):
     list_display = (
         "order_id",
         "workspace",
         "plan",
         "interval",
-        "amount_paise",
+        "promo_code",
+        "full_price",
+        "discount",
+        "amount",
         "status",
         "paid_at",
         "created_at",
     )
-    list_filter = ("status", "provider", "plan", "interval")
-    search_fields = ("order_id", "payment_id")
+    list_filter = ("status", PromoCodeUseFilter, "provider", "plan", "interval")
+    list_select_related = ("workspace", "plan", "promo_code")
+    search_fields = ("order_id", "payment_id", "promo_code__code")
     raw_id_fields = ("workspace",)
     exclude = ("payment_session_id",)
+    promo_fields = ("promo_code", "discount_percent", "list_price_paise", "discount_paise")
+    paise_fields = {
+        "list_price_paise": "full_price",
+        "discount_paise": "discount",
+        "amount_paise": "amount",
+    }
+    full_price = rupees("list_price_paise", "Full price")
+    discount = rupees("discount_paise", "Discount")
+    amount = rupees("amount_paise", "Amount charged")
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        return (*fields, "promo_code_use") if obj is not None and obj.promo_code_id else fields
+
+    @admin.display(description="Promo code use")
+    def promo_code_use(self, obj: BillingOrder) -> str:
+        if obj.status != BillingOrder.Status.PAID:
+            return "Not paid"
+        if promo_codes.paid_without_use().filter(pk=obj.pk).exists():
+            return "Paid, but not counted as a use"
+        return "Counted as a use"
 
     def has_change_permission(self, request, obj=None) -> bool:
         return False

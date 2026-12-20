@@ -32,7 +32,9 @@ FALLBACK_SELLER = "UpChatz"
 
 
 def format_amount(paise: int) -> str:
-    """``INR 1,00,000.00`` with Indian digit grouping."""
+    """``INR 1,00,000.00`` with Indian digit grouping; a negative amount starts with ``-``."""
+    if paise < 0:
+        return f"- {format_amount(-paise)}"
     rupees, remainder = divmod(paise, 100)
     digits = str(rupees)
     if len(digits) > 3:
@@ -147,11 +149,15 @@ def render(invoice: Invoice) -> bytes:
         [
             Paragraph(_lines(invoice.description, f"Period: {period}"), BASE),
             Paragraph(escape(invoice.sac_code), BASE),
-            Paragraph(format_amount(invoice.subtotal_paise), RIGHT),
+            Paragraph(format_amount(invoice.list_price_paise or invoice.subtotal_paise), RIGHT),
         ],
     ]
     totals = []
     taxed = invoice.cgst_paise or invoice.sgst_paise or invoice.igst_paise
+    if invoice.discount_paise:
+        totals.append((f"Discount ({invoice.promo_code})", -invoice.discount_paise))
+        if not taxed:
+            totals.append(("Subtotal", invoice.subtotal_paise))
     if taxed:
         totals.append(("Subtotal", invoice.subtotal_paise))
         if invoice.igst_paise:

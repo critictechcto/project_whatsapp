@@ -152,6 +152,51 @@ class CheckoutSerializer(serializers.Serializer):
             "autopay on Razorpay and one_time on Cashfree, which has no auto-pay."
         ),
     )
+    promo_code = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "A promo code for new customers: lowers the price of one month paid once "
+            "(interval monthly, payment_mode one_time). Blank means no code."
+        ),
+    )
+
+
+class PromoCodeCheckSerializer(serializers.Serializer):
+    code = serializers.CharField(
+        allow_blank=True, help_text="As typed; spaces around it and letter case don't matter."
+    )
+
+
+class PromoCodePlanQuoteSerializer(serializers.Serializer):
+    plan_id = serializers.CharField(read_only=True, help_text="Plan slug.")
+    list_price_paise = serializers.IntegerField(
+        read_only=True, help_text="The full price of a month, before GST."
+    )
+    discount_paise = serializers.IntegerField(read_only=True, help_text="Taken off, before GST.")
+    price_paise = serializers.IntegerField(
+        read_only=True, help_text="The first month with the code, before GST."
+    )
+    amount_paise = serializers.IntegerField(
+        read_only=True, help_text="What would be charged (GST-inclusive when GST is on)."
+    )
+
+
+class PromoCodeQuoteSerializer(serializers.Serializer):
+    """What a promo code does to one month of each plan it works for. Later months cost the full
+    price. Nothing is reserved; the checkout works the amounts out again."""
+
+    code = serializers.CharField(read_only=True, help_text="The code as stored.")
+    percent_off = serializers.IntegerField(read_only=True)
+    interval = serializers.ChoiceField(
+        choices=BILLING_INTERVALS, read_only=True, help_text="Always monthly."
+    )
+    payment_mode = serializers.ChoiceField(
+        choices=PAYMENT_MODES, read_only=True, help_text="Always one_time."
+    )
+    plans = PromoCodePlanQuoteSerializer(
+        many=True, read_only=True, help_text="The eligible plans that can be bought now."
+    )
 
 
 class CheckoutPrefillSerializer(serializers.Serializer):
@@ -303,6 +348,15 @@ class InvoiceSerializer(serializers.Serializer):
     issued_at = serializers.DateTimeField(read_only=True)
     period_start = serializers.DateTimeField(read_only=True)
     period_end = serializers.DateTimeField(read_only=True)
+    list_price_paise = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text="The full price before GST when a promo code was used, else null.",
+    )
+    discount_paise = serializers.IntegerField(
+        read_only=True, help_text="Taken off before GST by the promo code; 0 without one."
+    )
+    promo_code = serializers.CharField(read_only=True, help_text='"" without a promo code.')
     subtotal_paise = serializers.IntegerField(read_only=True)
     cgst_paise = serializers.IntegerField(read_only=True)
     sgst_paise = serializers.IntegerField(read_only=True)
