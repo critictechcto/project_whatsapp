@@ -683,6 +683,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/billing/promo-codes/check/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description What a promo code takes off one month paid once, per plan. Changes and reserves nothing. 409 promo_code_invalid, promo_code_not_applicable, promo_code_expired, promo_code_already_used, promo_code_new_customers_only, promo_code_used_up or promo_code_wrong_plan. Throttled per user and workspace, together with checkouts that carry a code. */
+        post: operations["billing_promo_codes_check_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/billing/public-plans/": {
         parameters: {
             query?: never;
@@ -743,7 +760,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Start a checkout on the configured gateway. payment_mode autopay (the Razorpay default) creates a Razorpay subscription; one_time (the only mode on Cashfree) creates an order for one prepaid period, on Razorpay or Cashfree. 409 subscription_active while an auto-pay subscription is active, or for auto-pay while a prepaid period runs; an active prepaid plan may pay once again to renew or change plan. */
+        /** @description Start a checkout on the configured gateway. payment_mode autopay (the Razorpay default) creates a Razorpay subscription; one_time (the only mode on Cashfree) creates an order for one prepaid period, on Razorpay or Cashfree. 409 subscription_active while an auto-pay subscription is active, or for auto-pay while a prepaid period runs; an active prepaid plan may pay once again to renew or change plan. With promo_code, a new customer pays less for one month (monthly, one_time, Razorpay); the promo_code_* errors are those of promo-codes/check, and 409 already_paid means an earlier payment with the code has just been confirmed. */
         post: operations["billing_subscription_checkout_create"];
         delete?: never;
         options?: never;
@@ -3134,6 +3151,8 @@ export interface components {
              *     * `one_time` - one_time
              */
             payment_mode?: components["schemas"]["BillingPaymentModeEnum"];
+            /** @description A promo code for new customers: lowers the price of one month paid once (interval monthly, payment_mode one_time). Blank means no code. */
+            promo_code?: string;
         };
         /**
          * @description Options for Razorpay Checkout (an auto-pay subscription or a one-time order) or Cashfree
@@ -3781,6 +3800,12 @@ export interface components {
             readonly period_start: string;
             /** Format: date-time */
             readonly period_end: string;
+            /** @description The full price before GST when a promo code was used, else null. */
+            readonly list_price_paise: number | null;
+            /** @description Taken off before GST by the promo code; 0 without one. */
+            readonly discount_paise: number;
+            /** @description "" without a promo code. */
+            readonly promo_code: string;
             readonly subtotal_paise: number;
             readonly cgst_paise: number;
             readonly sgst_paise: number;
@@ -5615,6 +5640,47 @@ export interface components {
             position?: number;
             is_active?: boolean;
         };
+        PromoCodeCheckRequest: {
+            /** @description As typed; spaces around it and letter case don't matter. */
+            code: string;
+        };
+        PromoCodePlanQuote: {
+            /** @description Plan slug. */
+            readonly plan_id: string;
+            /** @description The full price of a month, before GST. */
+            readonly list_price_paise: number;
+            /** @description Taken off, before GST. */
+            readonly discount_paise: number;
+            /** @description The first month with the code, before GST. */
+            readonly price_paise: number;
+            /** @description What would be charged (GST-inclusive when GST is on). */
+            readonly amount_paise: number;
+        };
+        /**
+         * @description What a promo code does to one month of each plan it works for. Later months cost the full
+         *     price. Nothing is reserved; the checkout works the amounts out again.
+         */
+        PromoCodeQuote: {
+            /** @description The code as stored. */
+            readonly code: string;
+            readonly percent_off: number;
+            /**
+             * @description Always monthly.
+             *
+             *     * `monthly` - monthly
+             *     * `annual` - annual
+             */
+            readonly interval: components["schemas"]["BillingIntervalEnum"];
+            /**
+             * @description Always one_time.
+             *
+             *     * `autopay` - autopay
+             *     * `one_time` - one_time
+             */
+            readonly payment_mode: components["schemas"]["BillingPaymentModeEnum"];
+            /** @description The eligible plans that can be bought now. */
+            readonly plans: components["schemas"]["PromoCodePlanQuote"][];
+        };
         PublicPlans: {
             /** @description GST added to plan prices at checkout; 0 while not charged. */
             readonly gst_rate_percent: number;
@@ -7393,6 +7459,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Plan"][];
+                };
+            };
+        };
+    };
+    billing_promo_codes_check_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromoCodeCheckRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PromoCodeCheckRequest"];
+                "multipart/form-data": components["schemas"]["PromoCodeCheckRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromoCodeQuote"];
                 };
             };
         };
