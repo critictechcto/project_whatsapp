@@ -141,6 +141,7 @@ describe('contact page company card', () => {
   }
 
   it('names the operating company and registered address', async () => {
+    legal.extra = { phone: undefined }
     const card = await companyCard()
     expect(within(card).getByText(site.legal.entityName)).toBeInTheDocument()
     expect(within(card).getByText(`Registered address: ${site.legal.registeredAddress}`)).toBeInTheDocument()

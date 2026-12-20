@@ -48,6 +48,7 @@ describe('Footer', () => {
 
   it('names the operating company and its address once legal details are ready', () => {
     legal.ready = true
+    legal.extra = { phone: undefined }
     render(<Footer />)
     expect(screen.getByText(`${site.name} is operated by ${site.legal.entityName}`)).toBeInTheDocument()
     expect(screen.getByText(site.legal.registeredAddress)).toBeInTheDocument()
@@ -73,6 +74,16 @@ describe('Footer', () => {
       'https://wa.me/919876543210',
     )
     expect(screen.getByText('GSTIN: 33ABCDE1234F1Z5')).toBeInTheDocument()
+  })
+
+  it('links the configured business phone in full international form', () => {
+    legal.ready = true
+    render(<Footer />)
+    const phone = site.legal.phone ?? ''
+    const digits = phone.replace(/\D/g, '')
+    expect(digits).toMatch(/^91\d{10}$/)
+    expect(screen.getByRole('link', { name: phone })).toHaveAttribute('href', `tel:+${digits}`)
+    expect(screen.getByRole('link', { name: 'Chat on WhatsApp' })).toHaveAttribute('href', `https://wa.me/${digits}`)
   })
 
   it('sends sales and support to the contact page and sections to in-page anchors', () => {

@@ -40,6 +40,7 @@ const legal: LegalDetails = {
   grievanceOfficer: { name: 'Saravana Bhava', email: 'support@upchatz.com' },
   effectiveDate: '22 September 2026',
   jurisdictionCity: 'Chennai',
+  phone: '+91 94981 55771',
 }
 
 export const site = {
