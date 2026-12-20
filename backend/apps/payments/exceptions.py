@@ -23,6 +23,15 @@ class PaymentAccountInvalid(Conflict):
     default_detail = "Your payment gateway rejected these API keys. Check the key id and secret."
 
 
+class PaymentAccountChanged(Conflict):
+    """The keys were replaced while the old ones were being checked (code ``conflict``)."""
+
+    default_detail = (
+        "The payment gateway keys changed while we were checking them. Reload the page and verify "
+        "the new keys."
+    )
+
+
 class PaymentProviderError(Exception):
     """A gateway call failed. ``retryable`` is true for timeouts, rate limits and 5xx responses.
 

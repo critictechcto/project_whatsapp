@@ -362,7 +362,7 @@ function PaymentsEditor({ account }: { account: PaymentAccount }) {
           id="payment-disconnect"
           tone="danger"
           title="Disconnect gateway"
-          description="Removes your keys from UpChatz. Payment links already sent keep working on your gateway."
+          description={`Removes your keys from UpChatz. Buyers can still pay links already sent, but UpChatz will no longer see those payments, so check them in ${info.name}.`}
           actions={
             <Button variant="danger" size="sm" onClick={() => setConfirmDisconnect(true)}>
               Disconnect {info.name}
@@ -375,7 +375,7 @@ function PaymentsEditor({ account }: { account: PaymentAccount }) {
         open={pendingProvider !== null}
         onOpenChange={(open) => !open && setPendingProvider(null)}
         title={pendingProvider ? `Switch to ${providerInfo[pendingProvider].name}?` : 'Switch gateway?'}
-        description={`Your saved ${providerInfo[account.provider ?? 'razorpay'].name} keys will be cleared, and online payments stop until you verify the new gateway.`}
+        description={`Your saved ${providerInfo[account.provider ?? 'razorpay'].name} keys will be cleared, and online payments stop until you verify the new gateway. Buyers can still pay links already sent, but UpChatz will no longer see those payments, so check them in ${providerInfo[account.provider ?? 'razorpay'].name}.`}
         confirmLabel="Switch and clear keys"
         loading={switchProvider.isPending}
         onConfirm={() => pendingProvider && switchProvider.mutate(pendingProvider)}

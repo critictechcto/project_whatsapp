@@ -36,6 +36,7 @@ describe('payments page', () => {
     expect(keyId).toHaveValue('rzp_test_Sh4rmaSw33ts01')
     expect(screen.getByText(/^Mode:/)).toHaveTextContent('Mode: Test')
     expect(screen.getByText('No webhook setup needed — we confirm payments automatically.')).toBeInTheDocument()
+    expect(screen.getByText(/^Removes your keys from UpChatz\./)).toHaveTextContent('UpChatz will no longer see those payments, so check them in Razorpay.')
     expect(screen.getByRole('button', { name: 'Verify' })).toBeDisabled()
 
     await user.clear(keyId)
@@ -87,6 +88,7 @@ describe('payments page', () => {
     await user.click(await screen.findByRole('radio', { name: /^Cashfree/ }, lazy))
     const dialog = await findDialog({ name: 'Switch to Cashfree?' })
     expect(dialog).toHaveTextContent('Your saved Razorpay keys will be cleared')
+    expect(dialog).toHaveTextContent('UpChatz will no longer see those payments, so check them in Razorpay.')
     await user.click(within(dialog).getByRole('button', { name: 'Switch and clear keys' }))
     await waitFor(() => expect(storeState(ids.sharmaSweets).account.provider).toBe('cashfree'))
     expect(storeState(ids.sharmaSweets).account.key_id).toBe('')

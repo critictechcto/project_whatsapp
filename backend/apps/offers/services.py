@@ -1,8 +1,8 @@
 """Offers services (docs/contracts/services-and-offers.md): the import surface for other apps.
 
-Other apps use ``match_code``, ``apply_to_checkout``, ``release_for_order`` and
-``AppliedOffer``. The rest (inbound code handling, the order lifecycle, counter redemption and
-stats) is used by this app's receivers, tasks and views.
+Other apps use ``match_code``, ``apply_to_checkout``, ``release_for_order``,
+``retake_for_order`` and ``AppliedOffer``. The rest (inbound code handling, the order lifecycle,
+counter redemption and stats) is used by this app's receivers, tasks and views.
 """
 
 from __future__ import annotations
@@ -264,6 +264,32 @@ def release_for_order(order) -> None:
 
 def release_for_order_id(workspace_id, order_id) -> int:
     return _release(OfferClaim.objects.filter(workspace_id=workspace_id, order_id=order_id))
+
+
+def retake_for_order(order) -> bool:
+    """Apply the claim that gave ``order`` its discount to it again: the order was closed, which
+    released the claim, and a late payment revived it.
+
+    The order's price is settled, so the offer's dates and limits aren't checked again. False when
+    the order had no offer, or its claim was used meanwhile (on another order or at the counter):
+    that use stays and counts once.
+    """
+    if order is None or order.offer_claim_id is None:
+        return False
+    return bool(
+        OfferClaim.objects.filter(
+            pk=order.offer_claim_id,
+            workspace_id=order.workspace_id,
+            contact_id=order.contact_id,
+            # Expired: the offer ended, unused, after the claim was released.
+            status__in=(CLAIMED, EXPIRED),
+        ).update(
+            status=APPLIED,
+            order_id=order.pk,
+            discount_paise=order.discount_paise,
+            updated_at=timezone.now(),
+        )
+    )
 
 
 def redeem_for_order_id(workspace_id, order_id, *, bill_paise: int) -> int:

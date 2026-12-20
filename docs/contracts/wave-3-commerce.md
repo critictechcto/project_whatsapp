@@ -289,7 +289,7 @@ Errors are `PaymentProviderError(message, provider, status_code, retryable)` in 
 | Method + path | Role | Notes |
 |---|---|---|
 | GET / PATCH / DELETE `account/` | admin / owner / owner | secrets are never returned; DELETE with no account → 204. Only an owner may change where buyers' money goes; a real change is emailed to every owner (below) |
-| POST `account/verify/` | admin | one authenticated read call on the gateway → `PaymentAccount` (409 `payment_account_missing` / `payment_account_invalid`; 503 `upstream_unavailable` when the gateway can't be reached) |
+| POST `account/verify/` | admin | one authenticated read call on the gateway → `PaymentAccount` (409 `payment_account_missing` / `payment_account_invalid`; 503 `upstream_unavailable` when the gateway can't be reached; 409 `conflict`, with nothing saved, when the keys were replaced during the check) |
 | POST `account/rotate-webhook/` | owner | new webhook token → `PaymentAccount` (only matters if the seller set up the optional webhook); 409 `payment_account_missing` with no account |
 | GET `links/` | viewer | filter `order`, `status` |
 | GET `/pay/return/{payment_link_id}/` | public | Where the gateway sends the buyer after paying. It never trusts query parameters: it refreshes the link from the gateway, then renders a small HTML page ("Payment received for order SS-1001, you can go back to WhatsApp", "We're confirming your payment" or "This payment link is no longer active") with a `wa.me` button for the store number. 404 for an unknown link; throttled per IP. Not in the OpenAPI schema. |
@@ -299,9 +299,10 @@ Errors are `PaymentProviderError(message, provider, status_code, retryable)` in 
 
 **Confirmation.** The return page, polling and the webhook all end in the same `LinkState` handling:
 - `payments.poll_open_links` (beat every minute) refreshes `created` links whose `next_poll_at` has passed. Polls run 2, 4, 6, 10, 15, 20, 25 and 30 minutes after creation, then once more at `expires_at` + 2 minutes. That final poll cancels a still-open link on the gateway, then marks it `expired`. Whatever goes wrong with that final poll (gateway down, an unexpected error, a payment of the wrong amount), the link expires locally after 6 retries 5 minutes apart, so a link can't hold stock for ever.
-- **Late payments.** A link that is `expired` or `cancelled` here but that the gateway reports as fully paid becomes `paid`, whichever of the return page, polling or the webhook says so, and `PaymentLinkPaid` is sent once. Orders then confirms the order if the items are still in stock, or marks it `needs_attention`. A closed link can become nothing but `paid`; `paid` and `failed` are final.
+- **Missed payment events.** A `paid` link is never fetched again, so `next_poll_at` of a `paid` link marks a `PaymentLinkPaid` that hasn't been handled yet. It is cleared when every receiver succeeded; until then `payments.poll_open_links` sends the event again 2, 5, 15 minutes, 1, 6 and 24 hours after the previous attempt. `orders.expire_checkouts` never expires a checkout with a paid link whose payment isn't recorded.
+- **Late payments.** A link that is `expired` or `cancelled` here but that the gateway reports as fully paid becomes `paid`, whichever of the return page, polling or the webhook says so, and `PaymentLinkPaid` is sent. Orders then confirms the order if the items are still in stock, or marks it `needs_attention`. A closed link can become nothing but `paid`; `paid` and `failed` are final.
 - **Rechecks.** A link closed here without the gateway confirming it could still be paid, so polling looks again 10 minutes, 1 hour, 6 hours and 24 hours after `expires_at`, and cancels it on the gateway if it is still open there. The checks end as soon as the gateway reports the link closed. A payment made after the last one is recorded only by the return page or the webhook.
-- A link becomes `paid` only when the fetched state is paid and the amount and currency match. `PaymentLinkPaid` is emitted exactly once (row lock on the link). Partial payments are logged and never confirm an order.
+- A link becomes `paid` only when the fetched state is paid and the amount and currency match. `PaymentLinkPaid` is emitted once (row lock on the link), and again only while a receiver hasn't handled it; receivers dedupe on `payment_link_id`. Partial payments are logged and never confirm an order.
 - Expiry or cancellation on the gateway side emits `PaymentLinkExpired` / `PaymentLinkCancelled`.
 - Tests never call a gateway: use the `fake_payments` fixture (root `conftest.py`) or `override_provider(FakePaymentProvider())`.
 
@@ -499,7 +500,7 @@ Tasks and beat entries:
 | `orders.expire_checkouts` | beat every 5 min |
 | `orders.send_payment_link` | on demand |
 | `payments.create_link` | on demand |
-| `payments.poll_open_links` | beat every 1 min |
+| `payments.poll_open_links` | beat every 1 min; dropped when it waited over 50 s, and a run starts no new link after 60 s |
 | `seller_alerts.send_alert` | on demand |
 
 ## WebSocket frames (added)
