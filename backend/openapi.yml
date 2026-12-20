@@ -1574,6 +1574,45 @@ paths:
                 items:
                   $ref: '#/components/schemas/Plan'
           description: ''
+  /api/v1/billing/promo-codes/check/:
+    post:
+      operationId: billing_promo_codes_check_create
+      description: What a promo code takes off one month paid once, per plan. Changes
+        and reserves nothing. 409 promo_code_invalid, promo_code_not_applicable, promo_code_expired,
+        promo_code_already_used, promo_code_new_customers_only, promo_code_used_up
+        or promo_code_wrong_plan. Throttled per user and workspace, together with
+        checkouts that carry a code.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      tags:
+      - billing
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromoCodeCheckRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PromoCodeCheckRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PromoCodeCheckRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromoCodeQuote'
+          description: ''
   /api/v1/billing/public-plans/:
     get:
       operationId: billing_public_plans_list
@@ -1656,7 +1695,10 @@ paths:
         mode on Cashfree) creates an order for one prepaid period, on Razorpay or
         Cashfree. 409 subscription_active while an auto-pay subscription is active,
         or for auto-pay while a prepaid period runs; an active prepaid plan may pay
-        once again to renew or change plan.
+        once again to renew or change plan. With promo_code, a new customer pays less
+        for one month (monthly, one_time, Razorpay); the promo_code_* errors are those
+        of promo-codes/check, and 409 already_paid means an earlier payment with the
+        code has just been confirmed.
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -8205,6 +8247,10 @@ components:
 
             * `autopay` - autopay
             * `one_time` - one_time
+        promo_code:
+          type: string
+          description: 'A promo code for new customers: lowers the price of one month
+            paid once (interval monthly, payment_mode one_time). Blank means no code.'
       required:
       - interval
       - plan_id
@@ -9807,6 +9853,20 @@ components:
           type: string
           format: date-time
           readOnly: true
+        list_price_paise:
+          type: integer
+          readOnly: true
+          nullable: true
+          description: The full price before GST when a promo code was used, else
+            null.
+        discount_paise:
+          type: integer
+          readOnly: true
+          description: Taken off before GST by the promo code; 0 without one.
+        promo_code:
+          type: string
+          readOnly: true
+          description: '"" without a promo code.'
         subtotal_paise:
           type: integer
           readOnly: true
@@ -9828,13 +9888,16 @@ components:
           description: API path of the PDF; send the usual auth and workspace headers.
       required:
       - cgst_paise
+      - discount_paise
       - download_url
       - id
       - igst_paise
       - issued_at
+      - list_price_paise
       - number
       - period_end
       - period_start
+      - promo_code
       - sgst_paise
       - status
       - subtotal_paise
@@ -13821,6 +13884,86 @@ components:
       - name
       - price_paise
       - sku
+    PromoCodeCheckRequest:
+      type: object
+      properties:
+        code:
+          type: string
+          description: As typed; spaces around it and letter case don't matter.
+      required:
+      - code
+    PromoCodePlanQuote:
+      type: object
+      properties:
+        plan_id:
+          type: string
+          readOnly: true
+          description: Plan slug.
+        list_price_paise:
+          type: integer
+          readOnly: true
+          description: The full price of a month, before GST.
+        discount_paise:
+          type: integer
+          readOnly: true
+          description: Taken off, before GST.
+        price_paise:
+          type: integer
+          readOnly: true
+          description: The first month with the code, before GST.
+        amount_paise:
+          type: integer
+          readOnly: true
+          description: What would be charged (GST-inclusive when GST is on).
+      required:
+      - amount_paise
+      - discount_paise
+      - list_price_paise
+      - plan_id
+      - price_paise
+    PromoCodeQuote:
+      type: object
+      description: |-
+        What a promo code does to one month of each plan it works for. Later months cost the full
+        price. Nothing is reserved; the checkout works the amounts out again.
+      properties:
+        code:
+          type: string
+          readOnly: true
+          description: The code as stored.
+        percent_off:
+          type: integer
+          readOnly: true
+        interval:
+          allOf:
+          - $ref: '#/components/schemas/BillingIntervalEnum'
+          readOnly: true
+          description: |-
+            Always monthly.
+
+            * `monthly` - monthly
+            * `annual` - annual
+        payment_mode:
+          allOf:
+          - $ref: '#/components/schemas/BillingPaymentModeEnum'
+          readOnly: true
+          description: |-
+            Always one_time.
+
+            * `autopay` - autopay
+            * `one_time` - one_time
+        plans:
+          type: array
+          items:
+            $ref: '#/components/schemas/PromoCodePlanQuote'
+          readOnly: true
+          description: The eligible plans that can be bought now.
+      required:
+      - code
+      - interval
+      - payment_mode
+      - percent_off
+      - plans
     PublicPlans:
       type: object
       properties:
