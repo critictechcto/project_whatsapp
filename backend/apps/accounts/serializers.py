@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from common.email_verification import must_verify_email
 from common.roles import Role
 
 from .tokens import check_password_reset_token
@@ -12,10 +13,27 @@ User = get_user_model()
 
 
 class UserSerializer(serializers.ModelSerializer):
+    email_verification_required = serializers.SerializerMethodField(
+        help_text=(
+            "True while this user must confirm their email before connecting a WhatsApp number, "
+            "sending a campaign or inviting people (403 `email_not_verified`)."
+        )
+    )
+
     class Meta:
         model = User
-        fields = ("id", "email", "full_name", "date_joined", "email_verified_at")
+        fields = (
+            "id",
+            "email",
+            "full_name",
+            "date_joined",
+            "email_verified_at",
+            "email_verification_required",
+        )
         read_only_fields = ("id", "email", "date_joined", "email_verified_at")
+
+    def get_email_verification_required(self, user) -> bool:
+        return must_verify_email(user)
 
 
 class WorkspaceMembershipSummarySerializer(serializers.Serializer):

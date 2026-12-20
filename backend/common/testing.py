@@ -37,3 +37,12 @@ def assert_tenant_isolated(client, *, object_id, list_url=None, detail_url=None)
     if detail_url:
         response = client.get(detail_url)
         assert response.status_code == 404, response.content
+
+
+def assert_email_not_verified(response) -> None:
+    """The 403 of ``common.email_verification.require_verified_email``."""
+    assert response.status_code == 403, response.content
+    error = response.json()["error"]
+    assert error["code"] == "email_not_verified"
+    assert "Confirm your email address" in error["message"]
+    assert error["details"] is None

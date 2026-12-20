@@ -1,4 +1,7 @@
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 
 from apps.accounts.factories import UserFactory
 from apps.payments.testing import fake_payments  # noqa: F401  (fixture for every app's tests)
@@ -65,3 +68,9 @@ def fake_graph():
     fake = FakeGraphClient()
     with override_client(fake):
         yield fake
+
+
+@pytest.fixture
+def email_verification_on(settings):
+    """Accounts created in the test must confirm their email; make one older for an exempt one."""
+    settings.EMAIL_VERIFICATION_REQUIRED_FROM = (timezone.now() - timedelta(days=1)).isoformat()
