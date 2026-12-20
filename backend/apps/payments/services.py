@@ -23,8 +23,10 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta
+from time import monotonic
 from uuid import UUID, uuid4
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.urls import reverse
@@ -96,6 +98,7 @@ RECHECK_OFFSETS = (
     timedelta(hours=24),
 )
 POLL_BATCH_SIZE = 100
+POLL_MAX_SECONDS = 60
 # ``PaymentLinkPaid`` is sent again this long after the previous attempt, while a receiver failed
 # or the process died before it finished. Receivers dedupe on the link id.
 PAID_EVENT_RETRIES = (
@@ -688,7 +691,11 @@ def _emit(link: PaymentLink, occurred_at: datetime) -> bool:
         )
     else:
         return True
-    if emit(signal, event):
+    failures = emit(signal, event)
+    for _, exc in failures:
+        if isinstance(exc, SoftTimeLimitExceeded):
+            raise exc  # the task must end now; emit() only records what receivers raise
+    if failures:
         return False
     if link.status == PaymentLink.Status.PAID:
         PaymentLink.objects.filter(pk=link.pk).update(next_poll_at=None)
@@ -709,19 +716,11 @@ def _resend_paid(link: PaymentLink) -> None:
         )
 
 
-def poll_due_links(*, now: datetime | None = None, batch_size: int = POLL_BATCH_SIZE) -> int:
-    """Refresh links whose ``next_poll_at`` has passed; returns how many.
-
-    Those are the ``created`` links, the closed ones the gateway hasn't confirmed closed, and the
-    ``paid`` ones whose event wasn't handled (it is sent again; the gateway isn't asked).
-    An open link is always closed in the end: after ``MAX_FINAL_POLL_RETRIES`` retries of the
-    final poll it expires here, whatever went wrong (a gateway error, a crash, or a payment whose
-    amount doesn't match), so that its order can't hold stock for ever.
-    """
-    now = now or timezone.now()
-    claimed: list[tuple[PaymentLink, bool]] = []
+def _claim_due_link(now: datetime, skip: set[UUID]) -> tuple[PaymentLink, bool] | None:
+    """Lock the link due longest, schedule its next check and return it with whether this is its
+    final poll; None when nothing is due. ``skip`` holds the links this run already had."""
     with transaction.atomic():
-        due = (
+        link = (
             PaymentLink.objects.select_for_update(skip_locked=True)
             .filter(
                 status__in=[
@@ -731,30 +730,59 @@ def poll_due_links(*, now: datetime | None = None, batch_size: int = POLL_BATCH_
                 ],
                 next_poll_at__lte=now,
             )
-            .order_by("next_poll_at")[:batch_size]
+            .exclude(pk__in=skip)
+            .order_by("next_poll_at")
+            .first()
         )
-        for link in due:
-            paid = link.status == PaymentLink.Status.PAID
-            closed = link.status in CLOSED_STATUSES
-            final = not closed and not paid and is_final_poll(link, link.poll_count, now)
-            link.poll_count += 1
-            if paid:
-                link.next_poll_at = next_paid_event_at(link, now)
-            elif closed:
-                link.next_poll_at = next_recheck_at(link, now)
-            elif final:
-                link.next_poll_at = now + FINAL_POLL_RETRY
-            else:
-                link.next_poll_at = next_poll_at(link, link.poll_count)
-            link.save(update_fields=["poll_count", "next_poll_at", "updated_at"])
-            claimed.append((link, final))
+        if link is None:
+            return None
+        paid = link.status == PaymentLink.Status.PAID
+        closed = link.status in CLOSED_STATUSES
+        final = not closed and not paid and is_final_poll(link, link.poll_count, now)
+        link.poll_count += 1
+        if paid:
+            link.next_poll_at = next_paid_event_at(link, now)
+        elif closed:
+            link.next_poll_at = next_recheck_at(link, now)
+        elif final:
+            link.next_poll_at = now + FINAL_POLL_RETRY
+        else:
+            link.next_poll_at = next_poll_at(link, link.poll_count)
+        link.save(update_fields=["poll_count", "next_poll_at", "updated_at"])
+    return link, final
 
-    for link, final in claimed:
+
+def poll_due_links(*, now: datetime | None = None, batch_size: int = POLL_BATCH_SIZE) -> int:
+    """Refresh links whose ``next_poll_at`` has passed; returns how many.
+
+    Those are the ``created`` links, the closed ones the gateway hasn't confirmed closed, and the
+    ``paid`` ones whose event wasn't handled (it is sent again; the gateway isn't asked).
+    An open link is always closed in the end: after ``MAX_FINAL_POLL_RETRIES`` retries of the
+    final poll it expires here, whatever went wrong (a gateway error, a crash, or a payment whose
+    amount doesn't match), so that its order can't hold stock for ever.
+
+    No new link is started after ``POLL_MAX_SECONDS``. Links are claimed one at a time, so the
+    rest stay due for the next run, also when this one is killed.
+    """
+    now = now or timezone.now()
+    deadline = monotonic() + POLL_MAX_SECONDS
+    polled: set[UUID] = set()
+    while len(polled) < batch_size:
+        if monotonic() >= deadline:
+            logger.warning("Polling payment links stopped after %s links: out of time", len(polled))
+            break
+        claim = _claim_due_link(now, polled)
+        if claim is None:
+            break
+        link, final = claim
+        polled.add(link.pk)
         try:
             if link.status == PaymentLink.Status.PAID:
                 _resend_paid(link)
             else:
                 _refresh(link, final=final, stop_closed=True)
+        except SoftTimeLimitExceeded:
+            raise
         except (PaymentProviderError, PaymentAccountMissing, PaymentAccountInvalid) as exc:
             logger.warning("Polling payment link %s failed: %s", link.pk, exc)
         except Exception:
@@ -762,9 +790,11 @@ def poll_due_links(*, now: datetime | None = None, batch_size: int = POLL_BATCH_
         if final and link.poll_count > len(POLL_OFFSETS_MINUTES) + MAX_FINAL_POLL_RETRIES:
             try:
                 _close_locally(link, PaymentLink.Status.EXPIRED)  # no-op when settled above
+            except SoftTimeLimitExceeded:
+                raise
             except Exception:
                 logger.exception("Payment link %s could not be expired", link.pk)
-    return len(claimed)
+    return len(polled)
 
 
 # --- Optional merchant webhook ---------------------------------------------------------------

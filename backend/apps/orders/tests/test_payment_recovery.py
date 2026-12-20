@@ -4,6 +4,7 @@ import threading
 from datetime import timedelta
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 from django.db import OperationalError, connection, connections
 from django.utils import timezone
 
@@ -233,3 +234,28 @@ def test_a_payment_and_a_buyer_reply_do_not_deadlock(conversation, tracked, monk
     texts = [message.text for message in outbound(conversation.contact)]
     assert any("confirmed" in text for text in texts)
     assert any(checkout.STALE_TEXT in text for text in texts)
+
+
+# --- The soft time limit ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("where", ["cancel_link", "release_stock", "buyer_message"])
+def test_the_soft_time_limit_ends_the_expiry_run(conversation, tracked, monkeypatch, where):
+    order = pending_order(conversation, tracked, expires_at=timezone.now() - timedelta(minutes=1))
+    PaymentLinkFactory(order=order)
+
+    def out_of_time(*args, **kwargs):
+        raise SoftTimeLimitExceeded()
+
+    module, name = {
+        "cancel_link": (payment_services, "cancel_payment_link"),
+        "release_stock": (lifecycle, "release_stock"),
+        "buyer_message": (checkout.buyer, "send_to_buyer"),
+    }[where]
+    monkeypatch.setattr(module, name, out_of_time)
+
+    with pytest.raises(SoftTimeLimitExceeded):
+        checkout.expire_checkouts()
+
+    order = refresh(order)
+    assert (order.status, order.stock_reserved) == (Order.Status.PENDING_PAYMENT, True)

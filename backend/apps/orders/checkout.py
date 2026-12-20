@@ -27,6 +27,7 @@ import uuid
 from datetime import timedelta
 from functools import partial
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.db import transaction
 from django.utils import timezone
 
@@ -1926,6 +1927,8 @@ def _tell_buyer_on_commit(order: Order, send) -> None:
     def tell():
         try:
             send()
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             logger.exception("Payment message for order %s not sent", order.pk)
 
@@ -2005,6 +2008,8 @@ def expire_checkouts(*, now=None, batch_size: int = 200) -> int:
     for order_id in due:
         try:
             expired += _expire_checkout(order_id, now)
+        except SoftTimeLimitExceeded:
+            raise  # the task must end now; the rest is expired next time
         except Exception:
             # One broken order must not keep the others' stock; it is tried again next time.
             logger.exception("Checkout %s could not be expired", order_id)
@@ -2042,6 +2047,8 @@ def _expire_checkout(order_id, now) -> bool:
                     ),
                     idempotency_key=buyer.key(order.pk, "expired"),
                 )
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             # Telling the buyer must not keep the stock held.
             logger.exception("Expiry message for order %s not sent", order_id)
@@ -2132,6 +2139,8 @@ def _links_closed(order: Order) -> bool:
         except (PaymentAccountMissing, PaymentAccountInvalid) as exc:  # can't cancel it ourselves
             logger.warning("Payment link %s not cancelled before expiry: %s", link.pk, exc)
             continue
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             logger.exception("Cancelling payment link %s before expiry crashed", link.pk)
             return False

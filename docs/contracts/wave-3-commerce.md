@@ -500,7 +500,7 @@ Tasks and beat entries:
 | `orders.expire_checkouts` | beat every 5 min |
 | `orders.send_payment_link` | on demand |
 | `payments.create_link` | on demand |
-| `payments.poll_open_links` | beat every 1 min |
+| `payments.poll_open_links` | beat every 1 min; dropped when it waited over 50 s, and a run starts no new link after 60 s |
 | `seller_alerts.send_alert` | on demand |
 
 ## WebSocket frames (added)
