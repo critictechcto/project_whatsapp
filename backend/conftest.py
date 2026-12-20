@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 import pytest
+from celery import _state as celery_state
 from django.utils import timezone
 
 from apps.accounts.factories import UserFactory
@@ -11,6 +12,14 @@ from apps.whatsapp.client import override_client
 from apps.whatsapp.client.fake import FakeGraphClient
 from common.roles import Role
 from common.testing import make_api_client
+
+
+@pytest.fixture(autouse=True)
+def _celery_results_readable():
+    """Tasks that ran in threads can leave Celery's "never wait for a result inside a
+    task" flag on: it is global, and overlapping tasks restore it in the wrong order.
+    The next test to call ``.get()`` would then fail."""
+    celery_state._set_task_join_will_block(False)
 
 
 @pytest.fixture
