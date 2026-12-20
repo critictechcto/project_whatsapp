@@ -818,7 +818,7 @@ export interface paths {
         delete: operations["campaigns_destroy"];
         options?: never;
         head?: never;
-        /** @description Only draft and scheduled campaigns can change (409 campaign_not_editable). */
+        /** @description Only draft and scheduled campaigns can change (409 campaign_not_editable). Changing a scheduled one needs a confirmed email, because it decides what is sent. */
         patch: operations["campaigns_partial_update"];
         trace?: never;
     };
@@ -2168,7 +2168,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Connected WhatsApp Business Accounts. Deleting one disconnects it. */
+        /** @description Runs onboarding again for the whole account: webhooks, then every number that isn't registered yet. Needs a confirmed email only while the account or one of its numbers hasn't finished connecting. */
         post: operations["whatsapp_accounts_resync_create"];
         delete?: never;
         options?: never;
@@ -2253,7 +2253,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Compose with DRF mixins (ListModelMixin, ...) for partial CRUD. */
+        /** @description Runs onboarding again for the whole account: webhooks, then every number that isn't registered yet. Needs a confirmed email only while the account or one of its numbers hasn't finished connecting. */
         post: operations["whatsapp_phone_numbers_retry_registration_create"];
         delete?: never;
         options?: never;
@@ -2342,7 +2342,7 @@ export interface paths {
         /** @description Open invitations for the header workspace. Deleting one revokes it. */
         get: operations["workspaces_invitations_list"];
         put?: never;
-        /** @description Open invitations for the header workspace. Deleting one revokes it. */
+        /** @description Invite someone by email. Inviting the same address again replaces the open invitation and sends a new link. */
         post: operations["workspaces_invitations_create"];
         delete?: never;
         options?: never;
@@ -3824,6 +3824,8 @@ export interface components {
             readonly date_joined: string;
             /** Format: date-time */
             readonly email_verified_at: string | null;
+            /** @description True while this user must confirm their email before connecting a WhatsApp number, sending a campaign or inviting people (403 `email_not_verified`). */
+            readonly email_verification_required: boolean;
             readonly memberships: components["schemas"]["WorkspaceMembershipSummary"][];
         };
         MediaAsset: {
@@ -5865,6 +5867,8 @@ export interface components {
             readonly date_joined: string;
             /** Format: date-time */
             readonly email_verified_at: string | null;
+            /** @description True while this user must confirm their email before connecting a WhatsApp number, sending a campaign or inviting people (403 `email_not_verified`). */
+            readonly email_verification_required: boolean;
         };
         UserSummary: {
             /** Format: uuid */
@@ -7678,6 +7682,13 @@ export interface operations {
                     "application/json": components["schemas"]["Campaign"];
                 };
             };
+            /** @description `insufficient_role`, or `email_not_verified`: the signed-in user must confirm their email first (`User.email_verification_required`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     campaigns_audience_preview_create: {
@@ -7755,6 +7766,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Campaign"];
                 };
+            };
+            /** @description `insufficient_role`, or `email_not_verified`: the signed-in user must confirm their email first (`User.email_verification_required`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description `feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns` for a future send), `invalid_campaign_transition`, `template_not_approved`, `whatsapp_not_connected` */
             409: {
@@ -7840,6 +7858,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Campaign"];
                 };
+            };
+            /** @description `insufficient_role`, or `email_not_verified`: the signed-in user must confirm their email first (`User.email_verification_required`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description `feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns` to resume into a future schedule), `invalid_campaign_transition`, `template_not_approved`, `whatsapp_not_connected` */
             409: {
@@ -10667,6 +10692,13 @@ export interface operations {
                     "application/json": components["schemas"]["WhatsAppBusinessAccount"];
                 };
             };
+            /** @description `insufficient_role`, or `email_not_verified`: the signed-in user must confirm their email first (`User.email_verification_required`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     whatsapp_embedded_signup_create: {
@@ -10694,6 +10726,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WhatsAppBusinessAccount"];
                 };
+            };
+            /** @description `insufficient_role`, or `email_not_verified`: the signed-in user must confirm their email first (`User.email_verification_required`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -10813,6 +10852,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PhoneNumber"];
                 };
+            };
+            /** @description `insufficient_role`, or `email_not_verified`: the signed-in user must confirm their email first (`User.email_verification_required`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -11039,6 +11085,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Invitation"];
                 };
+            };
+            /** @description `insufficient_role`, or `email_not_verified`: the signed-in user must confirm their email first (`User.email_verification_required`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

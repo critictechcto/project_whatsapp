@@ -1865,6 +1865,8 @@ paths:
     patch:
       operationId: campaigns_partial_update
       description: Only draft and scheduled campaigns can change (409 campaign_not_editable).
+        Changing a scheduled one needs a confirmed email, because it decides what
+        is sent.
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -1901,6 +1903,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Campaign'
           description: ''
+        '403':
+          description: '`insufficient_role`, or `email_not_verified`: the signed-in
+            user must confirm their email first (`User.email_verification_required`)'
     delete:
       operationId: campaigns_destroy
       description: Only drafts can be deleted.
@@ -2031,6 +2036,9 @@ paths:
           description: '`feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns`
             for a future send), `invalid_campaign_transition`, `template_not_approved`,
             `whatsapp_not_connected`'
+        '403':
+          description: '`insufficient_role`, or `email_not_verified`: the signed-in
+            user must confirm their email first (`User.email_verification_required`)'
   /api/v1/campaigns/{id}/pause/:
     post:
       operationId: campaigns_pause_create
@@ -2148,6 +2156,9 @@ paths:
           description: '`feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns`
             to resume into a future schedule), `invalid_campaign_transition`, `template_not_approved`,
             `whatsapp_not_connected`'
+        '403':
+          description: '`insufficient_role`, or `email_not_verified`: the signed-in
+            user must confirm their email first (`User.email_verification_required`)'
   /api/v1/catalog/collections/:
     get:
       operationId: catalog_collections_list
@@ -5822,8 +5833,9 @@ paths:
   /api/v1/whatsapp/accounts/{id}/resync/:
     post:
       operationId: whatsapp_accounts_resync_create
-      description: Connected WhatsApp Business Accounts. Deleting one disconnects
-        it.
+      description: 'Runs onboarding again for the whole account: webhooks, then every
+        number that isn''t registered yet. Needs a confirmed email only while the
+        account or one of its numbers hasn''t finished connecting.'
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -5849,6 +5861,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/WhatsAppBusinessAccount'
           description: ''
+        '403':
+          description: '`insufficient_role`, or `email_not_verified`: the signed-in
+            user must confirm their email first (`User.email_verification_required`)'
   /api/v1/whatsapp/embedded-signup/:
     post:
       operationId: whatsapp_embedded_signup_create
@@ -5885,6 +5900,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/WhatsAppBusinessAccount'
           description: ''
+        '403':
+          description: '`insufficient_role`, or `email_not_verified`: the signed-in
+            user must confirm their email first (`User.email_verification_required`)'
   /api/v1/whatsapp/phone-numbers/:
     get:
       operationId: whatsapp_phone_numbers_list
@@ -6030,7 +6048,9 @@ paths:
   /api/v1/whatsapp/phone-numbers/{id}/retry-registration/:
     post:
       operationId: whatsapp_phone_numbers_retry_registration_create
-      description: Compose with DRF mixins (ListModelMixin, ...) for partial CRUD.
+      description: 'Runs onboarding again for the whole account: webhooks, then every
+        number that isn''t registered yet. Needs a confirmed email only while the
+        account or one of its numbers hasn''t finished connecting.'
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -6056,6 +6076,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/PhoneNumber'
           description: ''
+        '403':
+          description: '`insufficient_role`, or `email_not_verified`: the signed-in
+            user must confirm their email first (`User.email_verification_required`)'
   /api/v1/whatsapp/phone-numbers/{id}/set-default/:
     post:
       operationId: whatsapp_phone_numbers_set_default_create
@@ -6301,8 +6324,8 @@ paths:
           description: ''
     post:
       operationId: workspaces_invitations_create
-      description: Open invitations for the header workspace. Deleting one revokes
-        it.
+      description: Invite someone by email. Inviting the same address again replaces
+        the open invitation and sends a new link.
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -6334,6 +6357,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Invitation'
           description: ''
+        '403':
+          description: '`insufficient_role`, or `email_not_verified`: the signed-in
+            user must confirm their email first (`User.email_verification_required`)'
   /api/v1/workspaces/invitations/{id}/:
     delete:
       operationId: workspaces_invitations_destroy
@@ -9869,6 +9895,11 @@ components:
           format: date-time
           readOnly: true
           nullable: true
+        email_verification_required:
+          type: boolean
+          readOnly: true
+          description: True while this user must confirm their email before connecting
+            a WhatsApp number, sending a campaign or inviting people (403 `email_not_verified`).
         memberships:
           type: array
           items:
@@ -9877,6 +9908,7 @@ components:
       required:
       - date_joined
       - email
+      - email_verification_required
       - email_verified_at
       - id
       - memberships
@@ -14382,9 +14414,15 @@ components:
           format: date-time
           readOnly: true
           nullable: true
+        email_verification_required:
+          type: boolean
+          readOnly: true
+          description: True while this user must confirm their email before connecting
+            a WhatsApp number, sending a campaign or inviting people (403 `email_not_verified`).
       required:
       - date_joined
       - email
+      - email_verification_required
       - email_verified_at
       - id
     UserSummary:
