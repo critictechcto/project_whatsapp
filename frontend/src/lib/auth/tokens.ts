@@ -7,7 +7,7 @@
  * - A non-secret marker in localStorage (`upchatz.session` = `1`) says a session may exist, so a
  *   reload tries one refresh while signed-out visitors go straight to login without a 401.
  * - Tabs share the fresh access token over a BroadcastChannel and log out together when the
- *   marker is removed (the `storage` event).
+ *   marker is removed (the `storage` event). They also hear when the email was confirmed in one tab.
  */
 
 export const SESSION_MARKER_KEY = 'upchatz.session'
@@ -17,7 +17,7 @@ export const AUTH_CHANNEL_NAME = 'upchatz-auth'
 
 type Listener = () => void
 
-type AuthMessage = { type: 'access'; access: string } | { type: 'logout' }
+type AuthMessage = { type: 'access'; access: string } | { type: 'logout' } | { type: 'email-verified' }
 
 let accessToken: string | null = null
 /** This tab signed in or refreshed: lets refresh work even when localStorage is unavailable. */
@@ -84,10 +84,13 @@ function handleMessage(message: AuthMessage | null | undefined) {
     notify()
   } else if (message.type === 'logout') {
     endLocally()
+  } else if (message.type === 'email-verified') {
+    onRemoteEmailVerified?.()
   }
 }
 
 let onRemoteLogout: (() => void) | null = null
+let onRemoteEmailVerified: (() => void) | null = null
 
 function endLocally() {
   accessToken = null
@@ -136,11 +139,17 @@ export const tokenStore = {
   },
 }
 
+/** Tells the other tabs that this one confirmed the user's email, so they can re-read the user. */
+export function announceEmailVerified() {
+  post({ type: 'email-verified' })
+}
+
 /**
  * Follows other tabs: logout (the marker removed, or a `logout` broadcast) ends this tab's session;
- * a login elsewhere (the marker set) lets this tab's guards pick the session up.
+ * a login elsewhere (the marker set) lets this tab's guards pick the session up; `onEmailVerified`
+ * runs when another tab confirmed the email.
  */
-export function syncSessionAcrossTabs(onLogout: () => void): () => void {
+export function syncSessionAcrossTabs(onLogout: () => void, onEmailVerified: (() => void) | null = null): () => void {
   authChannel()
   const handler = (event: StorageEvent) => {
     if (event.key !== SESSION_MARKER_KEY && event.key !== null) return
@@ -151,10 +160,12 @@ export function syncSessionAcrossTabs(onLogout: () => void): () => void {
     }
   }
   onRemoteLogout = onLogout
+  onRemoteEmailVerified = onEmailVerified
   window.addEventListener('storage', handler)
   return () => {
     window.removeEventListener('storage', handler)
     if (onRemoteLogout === onLogout) onRemoteLogout = null
+    if (onRemoteEmailVerified === onEmailVerified) onRemoteEmailVerified = null
   }
 }
 

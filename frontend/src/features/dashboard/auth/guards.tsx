@@ -14,7 +14,8 @@ export function RequireAuth() {
     return <Navigate to={`/app/login?next=${encodeURIComponent(next)}`} replace />
   }
   if (me.isPending) return <PageSpinner label="Loading your account" />
-  if (me.isError) return <SessionError error={me.error} onRetry={() => void me.refetch()} />
+  // A failed background refresh keeps the user we have, so a network blip never replaces the page.
+  if (me.isError && !me.data) return <SessionError error={me.error} onRetry={() => void me.refetch()} />
   return <Outlet />
 }
 

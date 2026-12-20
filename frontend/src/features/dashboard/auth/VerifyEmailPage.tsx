@@ -7,6 +7,7 @@ import { queryKeys } from '../../../api/queryKeys'
 import { Button } from '../../../components/app/Button'
 import { Spinner } from '../../../components/app/Spinner'
 import { buttonClasses } from '../../../components/app/styles'
+import { announceEmailVerified } from '../../../lib/auth/tokens'
 import { AuthLayout } from './AuthLayout'
 import { FormError } from './FormError'
 import { useHasSession } from './session'
@@ -24,7 +25,10 @@ export function VerifyEmailPage() {
 
   const verify = useMutation({
     mutationFn: (value: string) => unwrap(api.POST('/api/v1/auth/email/verify/', { body: { token: value } })),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.me }),
+    onSuccess: () => {
+      announceEmailVerified()
+      return queryClient.invalidateQueries({ queryKey: queryKeys.me })
+    },
   })
 
   // One request per token, also under StrictMode's double effects.

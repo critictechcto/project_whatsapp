@@ -40,10 +40,23 @@ export function meQueryOptions() {
   }
 }
 
-/** The signed-in user with their workspace memberships. */
+/**
+ * The signed-in user with their workspace memberships. While their email is unconfirmed, coming back
+ * to this tab always re-reads them: they may have opened the link in another browser or on a phone.
+ */
 export function useMe() {
   const hasSession = useHasSession()
-  return useQuery({ ...meQueryOptions(), enabled: hasSession })
+  return useQuery({
+    ...meQueryOptions(),
+    enabled: hasSession,
+    refetchOnWindowFocus: (query) => (query.state.data && !query.state.data.email_verified_at ? 'always' : true),
+  })
+}
+
+/** Re-reads the signed-in user now and returns them. Rejects when the API can't be reached. */
+export async function refreshMe(queryClient: QueryClient): Promise<Me | undefined> {
+  await queryClient.refetchQueries({ queryKey: queryKeys.me }, { throwOnError: true })
+  return queryClient.getQueryData<Me>(queryKeys.me)
 }
 
 /** Stores the access token from login/register (the API set the refresh cookie) and primes the `me` query. */
