@@ -7,7 +7,9 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from common.email_verification import require_verified_email
 from common.roles import Role
+from common.schema import EMAIL_NOT_VERIFIED_403
 from common.tenancy import WorkspaceScopedGenericViewSet
 
 from . import services
@@ -101,13 +103,18 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
     @extend_schema(
         operation_id="campaigns_partial_update",
         request=CampaignWriteSerializer,
-        responses=CampaignSerializer,
-        description="Only draft and scheduled campaigns can change (409 campaign_not_editable).",
+        responses={200: CampaignSerializer, **EMAIL_NOT_VERIFIED_403},
+        description=(
+            "Only draft and scheduled campaigns can change (409 campaign_not_editable). Changing "
+            "a scheduled one needs a confirmed email, because it decides what is sent."
+        ),
     )
     def partial_update(self, request, pk=None):
         campaign = self.get_object()
         if campaign.status not in Campaign.EDITABLE_STATUSES:
             raise services.CampaignNotEditable()
+        if campaign.status == Campaign.Status.SCHEDULED:
+            require_verified_email(request.user)
         body = request.data.dict() if hasattr(request.data, "dict") else request.data
         if not isinstance(body, dict):
             raise ValidationError({"non_field_errors": ["Send a JSON object."]})
@@ -147,6 +154,7 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
                 "for a future send), `invalid_campaign_transition`, `template_not_approved`, "
                 "`whatsapp_not_connected`"
             ),
+            **EMAIL_NOT_VERIFIED_403,
         },
         description=(
             "Schedule or start sending. The template must be approved by Meta."
@@ -158,6 +166,7 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
     @action(detail=True, methods=["post"])
     def launch(self, request, pk=None):
         campaign = self.get_object()
+        require_verified_email(request.user)
         data = self.validated(LaunchCampaignSerializer)
         scheduled_at = data.get("scheduled_at", services.UNSET)
         campaign = services.launch(campaign, actor=request.user, scheduled_at=scheduled_at)
@@ -180,6 +189,7 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
                 "to resume into a future schedule), `invalid_campaign_transition`, "
                 "`template_not_approved`, `whatsapp_not_connected`"
             ),
+            **EMAIL_NOT_VERIFIED_403,
         },
         description=(
             "Continue a paused campaign: it sends now, or goes back to `scheduled` when it never "
@@ -188,7 +198,9 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
     )
     @action(detail=True, methods=["post"])
     def resume(self, request, pk=None):
-        return self.respond(services.resume(self.get_object()))
+        campaign = self.get_object()
+        require_verified_email(request.user)
+        return self.respond(services.resume(campaign))
 
     @extend_schema(
         operation_id="campaigns_cancel_create", request=None, responses=CampaignSerializer

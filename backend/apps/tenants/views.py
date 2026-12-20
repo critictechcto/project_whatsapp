@@ -3,8 +3,10 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import generics, mixins, viewsets
 from rest_framework.response import Response
 
+from common.email_verification import require_verified_email
 from common.roles import Role, role_at_least
 from common.routers import UUID_LOOKUP_REGEX
+from common.schema import EMAIL_NOT_VERIFIED_403
 from common.tenancy import InsufficientRole, WorkspaceScopedGenericViewSet, WorkspaceScopedMixin
 
 from . import services
@@ -109,6 +111,17 @@ class InvitationViewSet(
     lookup_value_regex = UUID_LOOKUP_REGEX
     read_role = Role.ADMIN
     ordering_fields = ("created_at",)
+
+    @extend_schema(
+        responses={201: InvitationSerializer, **EMAIL_NOT_VERIFIED_403},
+        description=(
+            "Invite someone by email. Inviting the same address again replaces the open "
+            "invitation and sends a new link."
+        ),
+    )
+    def create(self, request, *args, **kwargs):
+        require_verified_email(request.user)
+        return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
         serializer.instance = services.create_invitation(

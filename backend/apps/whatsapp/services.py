@@ -324,6 +324,16 @@ def ensure_connected(waba: WhatsAppBusinessAccount) -> None:
         raise Conflict("Reconnect this WhatsApp Business Account first.", code="waba_disconnected")
 
 
+def onboarding_unfinished(waba: WhatsAppBusinessAccount) -> bool:
+    """Whether running onboarding again would bring the account or one of its numbers live."""
+    return (
+        waba.status == WhatsAppBusinessAccount.Status.PENDING
+        or PhoneNumber.objects.filter(waba=waba, is_coexistence=False)
+        .exclude(registration_status=PhoneNumber.RegistrationStatus.REGISTERED)
+        .exists()
+    )
+
+
 def resync_waba(waba: WhatsAppBusinessAccount) -> WhatsAppBusinessAccount:
     """Re-run onboarding: resubscribe webhooks, register pending numbers, refresh details."""
     ensure_connected(waba)

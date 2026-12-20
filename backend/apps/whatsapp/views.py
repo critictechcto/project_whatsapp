@@ -4,8 +4,10 @@ from rest_framework import mixins, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from common.email_verification import require_verified_email
 from common.roles import Role
 from common.routers import UUID_LOOKUP_REGEX
+from common.schema import EMAIL_NOT_VERIFIED_403
 from common.tenancy import WorkspaceScopedAPIView, WorkspaceScopedGenericViewSet
 
 from . import services
@@ -17,9 +19,22 @@ from .serializers import (
     WhatsAppBusinessAccountSerializer,
 )
 
+RERUN_ONBOARDING_NOTE = (
+    "Runs onboarding again for the whole account: webhooks, then every number that isn't "
+    "registered yet. Needs a confirmed email only while the account or one of its numbers hasn't "
+    "finished connecting."
+)
+
 
 def _account_queryset():
     return WhatsAppBusinessAccount.objects.prefetch_related("phone_numbers")
+
+
+def _require_verified_email_to_connect(user, waba: WhatsAppBusinessAccount) -> None:
+    """Re-running onboarding finishes connecting an account or number that never went live, which
+    needs a confirmed email like Embedded Signup. On a live account it is only maintenance."""
+    if services.onboarding_unfinished(waba):
+        require_verified_email(user)
 
 
 class SignupConfigView(WorkspaceScopedAPIView):
@@ -50,9 +65,11 @@ class EmbeddedSignupView(WorkspaceScopedAPIView):
     write_role = Role.ADMIN
 
     @extend_schema(
-        request=EmbeddedSignupSerializer, responses={201: WhatsAppBusinessAccountSerializer}
+        request=EmbeddedSignupSerializer,
+        responses={201: WhatsAppBusinessAccountSerializer, **EMAIL_NOT_VERIFIED_403},
     )
     def post(self, request):
+        require_verified_email(request.user)
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -91,10 +108,16 @@ class WhatsAppBusinessAccountViewSet(
         services.disconnect_waba(self.get_object())
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-    @extend_schema(request=None, responses={202: WhatsAppBusinessAccountSerializer})
+    @extend_schema(
+        request=None,
+        responses={202: WhatsAppBusinessAccountSerializer, **EMAIL_NOT_VERIFIED_403},
+        description=RERUN_ONBOARDING_NOTE,
+    )
     @action(detail=True, methods=["post"])
     def resync(self, request, pk=None):
-        services.resync_waba(self.get_object())
+        waba = self.get_object()
+        _require_verified_email_to_connect(request.user, waba)
+        services.resync_waba(waba)
         waba = self.get_queryset().get(pk=pk)
         return Response(self.get_serializer(waba).data, status=status.HTTP_202_ACCEPTED)
 
@@ -117,10 +140,16 @@ class PhoneNumberViewSet(
         phone = services.refresh_phone_number_now(self.get_object())
         return Response(self.get_serializer(phone).data)
 
-    @extend_schema(request=None, responses={202: PhoneNumberSerializer})
+    @extend_schema(
+        request=None,
+        responses={202: PhoneNumberSerializer, **EMAIL_NOT_VERIFIED_403},
+        description=RERUN_ONBOARDING_NOTE,
+    )
     @action(detail=True, methods=["post"], url_path="retry-registration")
     def retry_registration(self, request, pk=None):
-        phone = services.retry_registration(self.get_object())
+        phone = self.get_object()
+        _require_verified_email_to_connect(request.user, phone.waba)
+        phone = services.retry_registration(phone)
         return Response(self.get_serializer(phone).data, status=status.HTTP_202_ACCEPTED)
 
     @extend_schema(request=None, responses={200: PhoneNumberSerializer})
