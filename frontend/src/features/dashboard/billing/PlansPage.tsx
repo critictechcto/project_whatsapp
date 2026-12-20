@@ -1,6 +1,6 @@
 import { ArrowLeft, Check } from 'lucide-react'
 import { useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { Button, PageHeader, Skeleton, Spinner, StatusBadge } from '../../../components/app'
 import { site } from '../../../config/site'
 import { cn } from '../../../lib/cn'
@@ -25,8 +25,11 @@ import {
   type BillingInterval,
   type Plan,
 } from './plans'
+import { PromoCodeControl, PromoPrice } from './PromoCodeControl'
+import { canUsePromoCode, promoCodeFromState } from './promoCodes'
 import { usePlans, useSubscription } from './queries'
 import { checkoutStageText, isPaymentMode, useCheckout, type PaymentMode } from './useCheckout'
+import { usePromoCode } from './usePromoCode'
 
 const limitKeys = ['whatsapp_numbers', 'members', 'contacts'] as const
 
@@ -34,6 +37,7 @@ export function PlansPage() {
   const { workspaceId, can } = useWorkspace()
   const isOwner = can('owner')
   const [params] = useSearchParams()
+  const location = useLocation()
   const [interval, setBillingInterval] = useState<BillingInterval>(params.get('interval') === 'annual' ? 'annual' : 'monthly')
   const plans = usePlans()
   const subscription = useSubscription()
@@ -60,6 +64,25 @@ export function PlansPage() {
   const renewable = prepaidActive && (!razorpay || paymentMode === 'one_time')
   const checkoutMode = razorpay ? paymentMode : undefined
   const gstRate = gstRateOf(subscription.data)
+  const promo = usePromoCode({
+    eligible: isOwner && canUsePromoCode(subscription.data),
+    interval,
+    paymentMode,
+    restoreCode: promoCodeFromState(location.state),
+  })
+  const resumeQuote = resumePlan ? promo.quoteFor(resumePlan.id) : null
+
+  function choose(plan: Plan) {
+    if (promo.stopForUnapplied()) return
+    const code = promo.quoteFor(plan.id) && promo.applied?.code
+    void checkout(
+      plan,
+      interval,
+      checkoutMode,
+      code ? { code, onRefused: (error) => promo.refusedAtCheckout(code, error, plan.name) } : undefined,
+    )
+  }
+
   const monthlyNote = (price: number) => `works out to ${formatPlanPrice(Math.round(price / 12))} a month`
   // The toggle's "Save N%" follows the recommended plan's own two prices; left out when unknown.
   const hintPlan = plans.data?.find((plan) => plan.id === RECOMMENDED_PLAN_ID) ?? plans.data?.[0]
@@ -118,14 +141,16 @@ export function PlansPage() {
           title="Billing details saved"
           action={
             <Button
-              disabled={planPricePaise(resumePlan, interval) === null}
-              onClick={() => void checkout(resumePlan, interval, checkoutMode)}
+              disabled={planPricePaise(resumePlan, interval) === null || promo.checking}
+              onClick={() => choose(resumePlan)}
             >
               Continue to payment
             </Button>
           }
         >
-          Continue to pay for the {resumePlan.name} plan, billed {intervalLabels[interval].toLowerCase()}.
+          {resumeQuote
+            ? `Continue to pay ${formatPlanPrice(resumeQuote.amount_paise)} for one month of the ${resumePlan.name} plan with your promo code.`
+            : `Continue to pay for the ${resumePlan.name} plan, billed ${intervalLabels[interval].toLowerCase()}.`}
         </Notice>
       )}
 
@@ -143,27 +168,30 @@ export function PlansPage() {
         </Notice>
       )}
 
-      <div className="flex flex-wrap items-center gap-3">
-        <SegmentedControl
-          label="Billing cycle"
-          value={interval}
-          onValueChange={setBillingInterval}
-          options={[
-            { value: 'monthly', label: 'Monthly' },
-            { value: 'annual', label: 'Annual', hint: annualHint ?? undefined },
-          ]}
-        />
-        {razorpay && (
+      <div>
+        <div className="flex flex-wrap items-center gap-3">
           <SegmentedControl
-            label="How to pay"
-            value={paymentMode}
-            onValueChange={setPaymentMode}
+            label="Billing cycle"
+            value={interval}
+            onValueChange={setBillingInterval}
             options={[
-              { value: 'autopay', label: 'Auto-pay' },
-              { value: 'one_time', label: 'Pay once' },
+              { value: 'monthly', label: 'Monthly' },
+              { value: 'annual', label: 'Annual', hint: annualHint ?? undefined },
             ]}
           />
-        )}
+          {razorpay && (
+            <SegmentedControl
+              label="How to pay"
+              value={paymentMode}
+              onValueChange={setPaymentMode}
+              options={[
+                { value: 'autopay', label: 'Auto-pay' },
+                { value: 'one_time', label: 'Pay once' },
+              ]}
+            />
+          )}
+        </div>
+        <PromoCodeControl promo={promo} busy={stage !== 'idle'} />
       </div>
 
       {suggested && goals.length > 0 && (
@@ -208,6 +236,7 @@ export function PlansPage() {
             const current = isCurrent(plan)
             const highlighted = plan.id === highlightedId
             const saving = annualSavingLabel(plan)
+            const quote = promo.quoteFor(plan.id)
             return (
               <li
                 key={plan.id}
@@ -233,7 +262,9 @@ export function PlansPage() {
                     <span className="font-semibold text-ink">Best for:</span> {copy.bestFor}
                   </p>
                 )}
-                {price === null ? (
+                {quote ? (
+                  <PromoPrice quote={quote} gstRate={gstRate} />
+                ) : price === null ? (
                   <>
                     <p className="mt-4 font-display text-3xl font-semibold tracking-[-0.02em] text-muted">Not available</p>
                     <p className="text-[13px] text-muted">
@@ -255,6 +286,7 @@ export function PlansPage() {
                         .filter(Boolean)
                         .join(' · ')}
                     </p>
+                    {promo.active && <p className="text-[13px] text-ink-2">Your promo code doesn&apos;t cover this plan.</p>}
                   </>
                 )}
                 <ul className="mt-4 flex flex-col gap-1.5 border-t border-line-2 pt-4 text-sm">
@@ -277,9 +309,9 @@ export function PlansPage() {
                   <Button
                     className="mt-5 w-full"
                     variant={highlighted ? 'primary' : 'secondary'}
-                    disabled={price === null || switchBlocked || (current && !renewable) || stage !== 'idle'}
+                    disabled={price === null || switchBlocked || (current && !renewable) || stage !== 'idle' || promo.checking}
                     loading={planId === plan.id}
-                    onClick={() => void checkout(plan, interval, checkoutMode)}
+                    onClick={() => choose(plan)}
                   >
                     {current ? (renewable ? `Renew ${plan.name}` : 'Current plan') : `Choose ${plan.name}`}
                   </Button>

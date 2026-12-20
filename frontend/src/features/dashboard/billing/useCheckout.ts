@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { api, unwrap } from '../../../api/client'
-import { isApiError } from '../../../api/errors'
+import { isApiError, type ApiError } from '../../../api/errors'
 import type { Schemas } from '../../../api/types'
 import { useToast } from '../../../components/app'
 import { formatDate } from '../../../lib/datetime'
@@ -11,12 +11,16 @@ import { CheckoutDismissed, openRazorpayCheckout } from '../../../lib/integratio
 import { useWorkspace } from '../../../lib/workspace'
 import { actionErrorMessage } from '../settings/ui/hooks'
 import type { BillingInterval, Plan, Subscription } from './plans'
+import { isPromoRefusal, type PromoRouteState } from './promoCodes'
 import { billingKeys, subscriptionKey } from './queries'
 
 export type CheckoutStage = 'idle' | 'creating' | 'paying' | 'verifying'
 export type BillingProvider = Schemas['PaymentProviderEnum']
 /** Razorpay plans are paid by auto-pay (a recurring subscription) or once (a prepaid order). */
 export type PaymentMode = NonNullable<Subscription['payment_mode']>
+
+/** A promo code to send with a checkout, and what to do when the server turns it down. */
+export type CheckoutPromo = { code: string; onRefused: (error: ApiError) => void }
 
 export const providerNames: Record<BillingProvider, string> = { razorpay: 'Razorpay', cashfree: 'Cashfree' }
 
@@ -80,7 +84,8 @@ function useVerifyFeedback() {
  * billing details form, which returns to the plans page to resume. Razorpay sessions are an auto-pay
  * subscription or a one-time order (`payment_mode`); Checkout returns the matching ids, which go to
  * verify as they are. For Cashfree, verify always runs after the window closes: the server asks
- * Cashfree whether the order was paid.
+ * Cashfree whether the order was paid. A refused promo code stops the checkout: nothing is paid at the
+ * full price unless the owner chooses a plan again.
  */
 export function useCheckout() {
   const { workspaceId } = useWorkspace()
@@ -92,18 +97,41 @@ export function useCheckout() {
   const [planId, setPlanId] = useState<string | null>(null)
   const [provider, setProvider] = useState<BillingProvider>('razorpay')
 
-  async function checkout(plan: Plan, interval: BillingInterval, paymentMode?: PaymentMode) {
+  /** The server found an earlier payment of this order: show the plan it bought instead of paying again. */
+  async function showPaidPlan() {
+    const subscription = await unwrap(api.GET('/api/v1/billing/subscription/')).catch(() => undefined)
+    if (subscription) queryClient.setQueryData(subscriptionKey(workspaceId), subscription)
+    void queryClient.invalidateQueries({
+      queryKey: billingKeys.all(workspaceId),
+      predicate: (query) => !subscription || query.queryKey[3] !== 'subscription',
+    })
+    toast({
+      title: 'Your earlier payment went through',
+      description: `${subscription ? `Your ${subscription.plan.name} plan` : 'Your plan'} is active. You don't need to pay again.`,
+      tone: 'success',
+    })
+    navigate(`/app/w/${workspaceId}/billing`)
+  }
+
+  async function checkout(plan: Plan, interval: BillingInterval, paymentMode?: PaymentMode, promo?: CheckoutPromo) {
     setStage('creating')
     setPlanId(plan.id)
     const previous = queryClient.getQueryData<Subscription>(subscriptionKey(workspaceId))
     let sessionProvider: BillingProvider = previous?.checkout_provider ?? 'razorpay'
     setProvider(sessionProvider)
+    let sessionCreated = false
     try {
       const session = await unwrap(
         api.POST('/api/v1/billing/subscription/checkout/', {
-          body: { plan_id: plan.id, interval, ...(paymentMode && { payment_mode: paymentMode }) },
+          body: {
+            plan_id: plan.id,
+            interval,
+            ...(paymentMode && { payment_mode: paymentMode }),
+            ...(promo && { promo_code: promo.code }),
+          },
         }),
       )
+      sessionCreated = true
       sessionProvider = session.provider === 'cashfree' ? 'cashfree' : 'razorpay'
       setProvider(sessionProvider)
       setStage('paying')
@@ -131,7 +159,14 @@ export function useCheckout() {
         })
         const params = new URLSearchParams({ next: 'plans', plan: plan.id, interval })
         if (paymentMode) params.set('payment_mode', paymentMode)
-        navigate(`/app/w/${workspaceId}/billing/profile?${params}`)
+        const state: PromoRouteState | undefined = promo && { promoCode: promo.code }
+        navigate(`/app/w/${workspaceId}/billing/profile?${params}`, { state })
+      } else if (promo && !sessionCreated && isApiError(error) && isPromoRefusal(error)) {
+        promo.onRefused(error)
+      } else if (isApiError(error, 'already_paid')) {
+        await showPaidPlan()
+      } else if (promo && !sessionCreated && isApiError(error) && error.status === 429) {
+        toast({ title: 'Too many tries', description: "Please try again in a minute. You haven't been charged.", tone: 'error' })
       } else if (error instanceof CheckoutDismissed) {
         toast({ title: 'Payment not completed', description: 'The Razorpay window was closed before paying.', tone: 'info' })
       } else if (!feedback.failed(error)) {
