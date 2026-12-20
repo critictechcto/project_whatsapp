@@ -48,10 +48,11 @@ export function PlansPage() {
   const requestedMode = params.get('payment_mode')
   const [paymentMode, setPaymentMode] = useState<PaymentMode>(isPaymentMode(requestedMode) ? requestedMode : 'autopay')
 
+  // `pending` without a provider is a trial whose auto-pay checkout was abandoned: nothing is paid, so the plan stays choosable.
   const isCurrent = (plan: Plan) =>
     subscription.data?.plan.id === plan.id &&
     subscription.data.interval === interval &&
-    (subscription.data.status === 'active' || subscription.data.status === 'pending')
+    (subscription.data.status === 'active' || (subscription.data.status === 'pending' && subscription.data.provider !== null))
   const checkoutProvider = subscription.data?.checkout_provider
   // Razorpay offers auto-pay or paying once; Cashfree checkouts are always paid once.
   const razorpay = checkoutProvider === 'razorpay'

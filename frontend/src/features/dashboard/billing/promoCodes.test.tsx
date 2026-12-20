@@ -145,6 +145,19 @@ describe('promo code field', () => {
     expect(screen.queryByRole('button', { name: 'Have a promo code?' })).not.toBeInTheDocument()
   })
 
+  it('keeps the trial plan choosable after an abandoned auto-pay checkout, but not a paid plan whose payment is pending', async () => {
+    useSubscriptionWith({ status: 'pending' })
+    signIn()
+    const view = renderDashboard(plansPath)
+    expect(await screen.findByRole('button', { name: 'Choose Complete' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Current plan' })).not.toBeInTheDocument()
+    view.unmount()
+
+    useSubscriptionWith({ status: 'pending', provider: 'razorpay', payment_mode: 'autopay' })
+    renderDashboard(plansPath)
+    expect(await screen.findByRole('button', { name: 'Current plan' })).toBeDisabled()
+  })
+
   it('stays available when an abandoned auto-pay checkout left the trial pending', async () => {
     useSubscriptionWith({ status: 'pending' })
     signIn()
