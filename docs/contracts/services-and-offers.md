@@ -154,6 +154,8 @@ def apply_to_checkout(order) -> AppliedOffer | None
     # order.kind, min_order on the eligible subtotal, max_uses; marks it applied to the order; returns
     # AppliedOffer(claim_id, code, discount_paise). Never raises for an invalid offer: returns None.
 def release_for_order(order) -> None   # also driven by OrderStatusChanged; claim back to claimed
+def retake_for_order(order) -> bool   # a late payment revived a closed order: its claim is applied
+    # to it again if nothing else used it; otherwise False and the order keeps its price
 @dataclass(frozen=True) class AppliedOffer: claim_id: UUID; code: str; discount_paise: int
 ```
 

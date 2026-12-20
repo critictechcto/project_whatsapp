@@ -1885,6 +1885,7 @@ def on_payment_link_paid(event) -> None:
             else:
                 _flag_paid_order(order, event, "Paid, but some items are out of stock.")
         elif order.status in (Status.EXPIRED, Status.CANCELLED):
+            offers.retake_for_order(order)  # closing the order gave the claim back
             if not _cancelled_by_seller(order) and _try_reserve(order) is None:
                 order.cancel_reason = ""
                 order.cancelled_at = None
