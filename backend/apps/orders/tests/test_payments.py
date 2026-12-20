@@ -56,12 +56,15 @@ def stock(product) -> int:
 # --- Payment events -----------------------------------------------------------------------------
 
 
-def test_paid_link_confirms_a_pending_order_once(conversation, tracked):
+def test_paid_link_confirms_a_pending_order_once(
+    conversation, tracked, django_capture_on_commit_callbacks
+):
     order = pending_order(conversation, tracked, quantity=2)
     link = PaymentLinkFactory(order=order)
 
-    events.emit(events.payment_link_paid, paid_event(link))
-    events.emit(events.payment_link_paid, paid_event(link))
+    with django_capture_on_commit_callbacks(execute=True):
+        events.emit(events.payment_link_paid, paid_event(link))
+        events.emit(events.payment_link_paid, paid_event(link))
 
     order = refresh(order)
     assert order.status == Order.Status.CONFIRMED
@@ -87,7 +90,9 @@ def test_payment_after_expiry_revives_the_order_when_stock_is_left(conversation,
     assert stock(tracked) == 3
 
 
-def test_payment_after_expiry_needs_attention_without_stock(conversation, tracked):
+def test_payment_after_expiry_needs_attention_without_stock(
+    conversation, tracked, django_capture_on_commit_callbacks
+):
     tracked.stock_qty = 1
     tracked.save()
     order = pending_order(
@@ -95,7 +100,8 @@ def test_payment_after_expiry_needs_attention_without_stock(conversation, tracke
     )
     link = PaymentLinkFactory(order=order, status="expired")
 
-    events.emit(events.payment_link_paid, paid_event(link))
+    with django_capture_on_commit_callbacks(execute=True):
+        events.emit(events.payment_link_paid, paid_event(link))
 
     order = refresh(order)
     assert (order.status, order.payment_status) == (Order.Status.NEEDS_ATTENTION, "paid")

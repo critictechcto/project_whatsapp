@@ -334,7 +334,7 @@ def test_final_poll_errors_retry_then_expire(make_link, fake_payments):
 
 def test_poll_ignores_links_that_are_not_due_or_closed(make_link, fake_payments, workspace):
     link, start = _start_link(make_link)
-    PaymentLink.objects.filter(pk=link.pk).update(status=PaymentLink.Status.PAID)
+    PaymentLink.objects.filter(pk=link.pk).update(status=PaymentLink.Status.PAID, next_poll_at=None)
 
     assert services.poll_due_links(now=start + timedelta(hours=1)) == 0
     assert fake_payments.calls_to("fetch_link") == []

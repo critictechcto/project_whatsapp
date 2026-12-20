@@ -1804,16 +1804,31 @@ def _cancelled_by_seller(order: Order) -> bool:
     )
 
 
+def _payment_recorded(order: Order, payment_link_id) -> bool:
+    return order.events.filter(
+        type=OrderEvent.Type.PAYMENT_RECEIVED, metadata__payment_link_id=str(payment_link_id)
+    ).exists()
+
+
+def _has_unrecorded_payment(order: Order) -> bool:
+    """A link of the order is paid, but its ``PaymentLinkPaid`` hasn't been handled yet."""
+    paid = order.payment_links.filter(status="paid").values_list("pk", flat=True)
+    return any(not _payment_recorded(order, link_id) for link_id in paid)
+
+
 def on_payment_link_paid(event) -> None:
-    """``PaymentLinkPaid``: confirm the order, revive a closed checkout or flag it."""
+    """``PaymentLinkPaid``: confirm the order, revive a closed checkout or flag it.
+
+    Idempotent on the link id, whatever the order's state: every payment leaves one
+    ``payment_received`` event, also one that only asks for a refund. The buyer is told after the
+    commit (:func:`_tell_buyer_on_commit`).
+    """
     with transaction.atomic():
         order = lifecycle.lock_order(event.order_id, workspace_id=event.workspace_id)
         if order is None:
             return
         link_id = str(event.payment_link_id)
-        if order.events.filter(
-            type=OrderEvent.Type.PAYMENT_RECEIVED, metadata__payment_link_id=link_id
-        ).exists():
+        if _payment_recorded(order, link_id):
             return
         amount = format_inr(event.amount_paise)
         metadata = {
@@ -1900,12 +1915,32 @@ def on_payment_link_paid(event) -> None:
             lifecycle.payment_changed(order, actor=SYSTEM)
 
 
+def _tell_buyer_on_commit(order: Order, send) -> None:
+    """Message the buyer about a payment once it is recorded and the order row is unlocked.
+
+    Sending updates the conversation row, and buyer replies lock the conversation before the
+    order, so sending under the order lock could deadlock with them. A message that fails must not
+    undo the payment either.
+    """
+
+    def tell():
+        try:
+            send()
+        except Exception:
+            logger.exception("Payment message for order %s not sent", order.pk)
+
+    transaction.on_commit(tell)
+
+
 def _checkout_done(order: Order, link_id: str) -> None:
     """A paid checkout finished: a booking request is acknowledged, an order confirmed."""
     if order.is_booking:
-        _send_request_received(order, idempotency_key=buyer.key(order.pk, "requested", link_id))
+        key = buyer.key(order.pk, "requested", link_id)
+        _tell_buyer_on_commit(order, lambda: _send_request_received(order, idempotency_key=key))
     else:
-        notifications.notify_buyer(order, Status.CONFIRMED, actor=SYSTEM)
+        _tell_buyer_on_commit(
+            order, lambda: notifications.notify_buyer(order, Status.CONFIRMED, actor=SYSTEM)
+        )
 
 
 def _flag_paid_order(order: Order, event, detail: str) -> None:
@@ -1917,14 +1952,12 @@ def _flag_paid_order(order: Order, event, detail: str) -> None:
         force=order.status not in transitions.CHECKOUT_STATUSES,
         detail=detail,
     )
-    buyer.send_to_buyer(
-        order,
-        sending.TextContent(
-            f"We received your payment for {noun(order)} {order.number}. Some items need a "
-            "check by the store, and they'll contact you shortly."
-        ),
-        idempotency_key=buyer.key(order.pk, "paid_attention", event.payment_link_id),
+    content = sending.TextContent(
+        f"We received your payment for {noun(order)} {order.number}. Some items need a "
+        "check by the store, and they'll contact you shortly."
     )
+    key = buyer.key(order.pk, "paid_attention", event.payment_link_id)
+    _tell_buyer_on_commit(order, lambda: buyer.send_to_buyer(order, content, idempotency_key=key))
 
 
 def on_payment_link_closed(event, *, expired: bool) -> None:
@@ -1990,6 +2023,10 @@ def _expire_checkout(order_id, now) -> bool:
             or order.expires_at is None
             or order.expires_at >= now
         ):
+            return False
+        if _has_unrecorded_payment(order):
+            # The buyer paid: payments sends the event again, which confirms the order.
+            logger.warning("Checkout %s kept: its payment isn't recorded yet", order_id)
             return False
         lifecycle.release_stock(order, actor=SYSTEM, detail="The checkout expired.")
         lifecycle.set_status(

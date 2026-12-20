@@ -217,7 +217,8 @@ def test_online_paid_booking_becomes_a_request(
     assert call["description"].startswith(f"Booking {order.number}")
 
     link = order.payment_links.get()
-    checkout.on_payment_link_paid(paid_event(link))
+    with django_capture_on_commit_callbacks(execute=True):
+        checkout.on_payment_link_paid(paid_event(link))
 
     order = refresh(order)
     assert (order.status, order.payment_status) == (S.REQUESTED, Order.PaymentStatus.PAID)

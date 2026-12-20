@@ -307,7 +307,8 @@ def test_paying_the_advance(
     assert "₹100.00" in created.detail
     assert "Pay ₹100.00" in content_text(last_outbound(conversation.contact))
 
-    checkout.on_payment_link_paid(paid_event(order.payment_links.get()))
+    with django_capture_on_commit_callbacks(execute=True):
+        checkout.on_payment_link_paid(paid_event(order.payment_links.get()))
 
     order = refresh(order)
     assert (order.status, order.payment_status) == (S.REQUESTED, P.ADVANCE_PAID)

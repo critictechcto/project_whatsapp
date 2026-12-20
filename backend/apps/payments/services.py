@@ -3,12 +3,16 @@
 Confirmation needs no seller webhook: the buyer's return page, ``payments.poll_open_links`` and
 the optional webhook all end in :func:`apply_link_state`, which locks the link row, checks the
 amount and currency, and emits ``PaymentLinkPaid`` / ``PaymentLinkExpired`` /
-``PaymentLinkCancelled`` exactly once on commit. Gateway calls never run while a row lock is
+``PaymentLinkCancelled`` once on commit. Gateway calls never run while a row lock is
 held.
 
 ``paid`` and ``failed`` are final. An ``expired`` or ``cancelled`` link can still become ``paid``
 (the buyer paid a link we closed here while the gateway had not), and nothing else. Links closed
 here without the gateway confirming it are checked again a few times (``RECHECK_OFFSETS``).
+
+A paid link is never fetched again, so its event must not get lost: ``next_poll_at`` of a ``paid``
+link means that ``PaymentLinkPaid`` hasn't been handled yet. It is cleared once every receiver
+succeeded; until then polling sends the event again (``PAID_EVENT_RETRIES``).
 
 Every change to the account's provider, mode, keys or secrets is emailed to the workspace owners.
 
@@ -92,6 +96,16 @@ RECHECK_OFFSETS = (
     timedelta(hours=24),
 )
 POLL_BATCH_SIZE = 100
+# ``PaymentLinkPaid`` is sent again this long after the previous attempt, while a receiver failed
+# or the process died before it finished. Receivers dedupe on the link id.
+PAID_EVENT_RETRIES = (
+    timedelta(minutes=2),
+    timedelta(minutes=5),
+    timedelta(minutes=15),
+    timedelta(hours=1),
+    timedelta(hours=6),
+    timedelta(hours=24),
+)
 
 # Closed for us, but a payment the gateway reports later still counts.
 CLOSED_STATUSES = frozenset({PaymentLink.Status.EXPIRED, PaymentLink.Status.CANCELLED})
@@ -346,6 +360,14 @@ def next_recheck_at(link: PaymentLink, now: datetime) -> datetime | None:
     return next((base + offset for offset in RECHECK_OFFSETS if base + offset > now), None)
 
 
+def next_paid_event_at(link: PaymentLink, now: datetime) -> datetime | None:
+    """When ``PaymentLinkPaid`` is sent again if attempt ``link.poll_count`` fails too; None after
+    the last one."""
+    if link.poll_count < len(PAID_EVENT_RETRIES):
+        return now + PAID_EVENT_RETRIES[link.poll_count]
+    return None
+
+
 # --- Links -----------------------------------------------------------------------------------
 
 
@@ -584,7 +606,8 @@ def apply_link_state(payment_link: PaymentLink, state: LinkState) -> PaymentLink
                 link.paid_at = state.paid_at or now
                 link.provider_payment_id = state.provider_payment_id[:100]
                 link.cancelled_at = None
-                link.next_poll_at = None
+                link.poll_count = 0  # from here on it counts the event's retries
+                link.next_poll_at = now + PAID_EVENT_RETRIES[0]
                 link.last_error = ""
         elif state.status == PARTIALLY_PAID:
             logger.warning(
@@ -632,6 +655,12 @@ def _close_locally(
 
 
 def _emit_on_commit(link: PaymentLink, occurred_at: datetime) -> None:
+    transaction.on_commit(lambda: _emit(link, occurred_at))
+
+
+def _emit(link: PaymentLink, occurred_at: datetime) -> bool:
+    """Send the event for the link's status; False when a receiver failed. A ``paid`` link stays
+    due for another attempt until every receiver has handled it."""
     common = {
         "workspace_id": link.workspace_id,
         "order_id": link.order_id,
@@ -658,14 +687,33 @@ def _emit_on_commit(link: PaymentLink, occurred_at: datetime) -> None:
             PaymentLinkCancelled(**common, occurred_at=occurred_at),
         )
     else:
-        return
-    transaction.on_commit(lambda: emit(signal, event))
+        return True
+    if emit(signal, event):
+        return False
+    if link.status == PaymentLink.Status.PAID:
+        PaymentLink.objects.filter(pk=link.pk).update(next_poll_at=None)
+        link.next_poll_at = None
+    return True
+
+
+def _resend_paid(link: PaymentLink) -> None:
+    """Send ``PaymentLinkPaid`` again for a link whose event a receiver didn't finish handling."""
+    logger.warning("Payment link %s: sending its paid event again", link.pk)
+    last = link.next_poll_at is None
+    handled = _emit(link, timezone.now())
+    if last and not handled:
+        logger.error(
+            "Payment link %s is paid but its order %s never recorded it; giving up",
+            link.pk,
+            link.order_id,
+        )
 
 
 def poll_due_links(*, now: datetime | None = None, batch_size: int = POLL_BATCH_SIZE) -> int:
     """Refresh links whose ``next_poll_at`` has passed; returns how many.
 
-    Those are the ``created`` links, plus the closed ones the gateway hasn't confirmed closed.
+    Those are the ``created`` links, the closed ones the gateway hasn't confirmed closed, and the
+    ``paid`` ones whose event wasn't handled (it is sent again; the gateway isn't asked).
     An open link is always closed in the end: after ``MAX_FINAL_POLL_RETRIES`` retries of the
     final poll it expires here, whatever went wrong (a gateway error, a crash, or a payment whose
     amount doesn't match), so that its order can't hold stock for ever.
@@ -676,16 +724,23 @@ def poll_due_links(*, now: datetime | None = None, batch_size: int = POLL_BATCH_
         due = (
             PaymentLink.objects.select_for_update(skip_locked=True)
             .filter(
-                status__in=[PaymentLink.Status.CREATED, *sorted(CLOSED_STATUSES)],
+                status__in=[
+                    PaymentLink.Status.CREATED,
+                    PaymentLink.Status.PAID,
+                    *sorted(CLOSED_STATUSES),
+                ],
                 next_poll_at__lte=now,
             )
             .order_by("next_poll_at")[:batch_size]
         )
         for link in due:
+            paid = link.status == PaymentLink.Status.PAID
             closed = link.status in CLOSED_STATUSES
-            final = not closed and is_final_poll(link, link.poll_count, now)
+            final = not closed and not paid and is_final_poll(link, link.poll_count, now)
             link.poll_count += 1
-            if closed:
+            if paid:
+                link.next_poll_at = next_paid_event_at(link, now)
+            elif closed:
                 link.next_poll_at = next_recheck_at(link, now)
             elif final:
                 link.next_poll_at = now + FINAL_POLL_RETRY
@@ -696,7 +751,10 @@ def poll_due_links(*, now: datetime | None = None, batch_size: int = POLL_BATCH_
 
     for link, final in claimed:
         try:
-            _refresh(link, final=final, stop_closed=True)
+            if link.status == PaymentLink.Status.PAID:
+                _resend_paid(link)
+            else:
+                _refresh(link, final=final, stop_closed=True)
         except (PaymentProviderError, PaymentAccountMissing, PaymentAccountInvalid) as exc:
             logger.warning("Polling payment link %s failed: %s", link.pk, exc)
         except Exception:
