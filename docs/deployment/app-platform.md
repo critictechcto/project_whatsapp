@@ -99,6 +99,7 @@ The other variables:
 | `TEST_CASHFREE_API_APP_ID`, `TEST_CASHFREE_API_SECRET`, `CASHFREE_API_APP_ID`, `CASHFREE_API_SECRET` | Optional. Cashfree is dormant; these matter only if `BILLING_PROVIDER` is set back to `cashfree` |
 | `BILLING_SELLER_*` | UpChatz's legal name, GSTIN, state code and address, as printed on invoices |
 | `RESEND_API_KEY` | Resend → API Keys, **Sending access** limited to `upchatz.com` (verify the domain first: DKIM `resend._domainkey` plus the `send` MX/TXT records, and a `_dmarc` TXT, in DigitalOcean DNS). `DEFAULT_FROM_EMAIL` and `EMAIL_REPLY_TO` are set in the spec. Without a key the API falls back to SMTP with `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` |
+| `EMAIL_VERIFICATION_REQUIRED_FROM` | Leave empty at first. A date such as `2027-01-15`, set only after a real verification email has arrived. See "Requiring a confirmed email" below |
 | `SENTRY_DSN` | Optional. The DSN of any error tracker that accepts the Sentry SDK (Better Stack, Sentry). Empty turns error reporting off. An invalid DSN also leaves it off and logs a warning at start: `SENTRY_DSN is set but error reporting could not start` |
 
 **What error reports contain:** `backend/common/error_reporting.py` rebuilds every report before it leaves.
@@ -116,6 +117,22 @@ Production serves the Django admin only on a private path:
 - **Razorpay plan ids are set in the Django admin (step 5), so set `DJANGO_ADMIN_PATH` before you need to change prices.** Plans already saved keep working without the admin.
 
 The login locks an account for 15 minutes after 5 failed attempts. The lock ends by itself. A browser that has logged in before is counted separately, so failures from elsewhere don't lock you out there. If someone keeps your account locked while you are on a new browser, they know the private path: set a new one.
+
+### Requiring a confirmed email
+
+`EMAIL_VERIFICATION_REQUIRED_FROM` makes new accounts confirm their email before they connect a WhatsApp number, send, schedule or resume a campaign, change a scheduled campaign, or invite someone. Everything else stays open, and campaigns that are already scheduled or running keep sending. While it is empty or missing, the rule is off.
+
+**Turn it on only when email works:**
+
+1. Set up Resend (`RESEND_API_KEY` above). Register a new account at `https://app.upchatz.com/app/register` with a real address, and check that the confirmation email arrives and its link works. Until then, leave the variable empty: people who can't get the email would be stuck.
+2. In the control panel, open the app's *Settings* → *App-Level Environment Variables* → *Edit* and add `EMAIL_VERIFICATION_REQUIRED_FROM` with today's or a later date. App Platform does not re-read `.do/app.yaml` on push.
+3. After the deploy, the `api` log says `Email verification is required for accounts created from 2027-01-15 00:00:00+05:30.` with your date.
+
+**The value** is an ISO date (`2027-01-15`, from midnight) or datetime (`2027-01-15T18:00`). It is read as India time unless it has an offset (`2027-01-15T12:30:00Z`). Anything else keeps the rule off, the app still starts, and the `api` log says `Email verification is not enforced: EMAIL_VERIFICATION_REQUIRED_FROM is not an ISO date or datetime`.
+
+**It applies to accounts created at or after that moment.** Older accounts are never blocked. A past date therefore also blocks existing accounts created since that date that haven't confirmed their email.
+
+**If email breaks later,** empty the value and save. After the deploy nobody is blocked. When email works again, set the same date again; with a later date, accounts created before it are never asked.
 
 ### Monitoring
 
@@ -241,6 +258,7 @@ Backend CI only runs when `backend/**` changes. Add a `workflow_dispatch` trigge
 | Worker cannot connect to the broker | Valkey needs `rediss://` with TLS options; check `REDIS_URL` and `CELERY_BROKER_URL` |
 | The Django admin returns 404 | `DJANGO_ADMIN_PATH` is unset or not usable: look for `The Django admin is off` in the `api` log |
 | The Django admin address opens the dashboard | `DJANGO_ADMIN_PATH` doesn't start with `admin/`, so the routing sends it to `dashboard` |
+| People can't connect a number, send campaigns or invite, and the confirmation email never arrives | Email is broken while `EMAIL_VERIFICATION_REQUIRED_FROM` is set: empty it (step 3), then fix email |
 | Scheduled campaigns fire twice | `scheduler` has more than 1 instance; set it back to 1 |
 
 ## Cost
