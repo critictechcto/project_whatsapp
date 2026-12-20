@@ -43,6 +43,7 @@ _MANAGED = (
     "DJANGO_ADMIN_PATH",
     "API_DOCS_ENABLED",
     "HEARTBEAT_URL",
+    "EMAIL_VERIFICATION_REQUIRED_FROM",
 )
 
 _PROBE = r"""
@@ -314,6 +315,25 @@ def test_private_admin_path_serves_the_login_and_nothing_reveals_it():
         assert pages[path][0] == 404
         assert "planted" not in "".join(pages[path][1:])
     assert "The Django admin is off" not in log
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("", None),
+        ("planted value", "WARNING common.email_verification: Email verification is not enforced"),
+        ("2027-01-15", "accounts created from 2027-01-15 00:00:00+05:30"),
+    ],
+)
+def test_email_verification_setting_is_reported_at_start(value, expected):
+    pages, _, log = _pages("/api/v1/auth/me/", EMAIL_VERIFICATION_REQUIRED_FROM=value)
+
+    assert pages["/api/v1/auth/me/"][0] == 401  # the app itself is up
+    if expected is None:
+        assert "Email verification" not in log
+    else:
+        assert log.count(expected) == 1
+    assert "planted" not in log
 
 
 def test_docs_can_be_turned_on():

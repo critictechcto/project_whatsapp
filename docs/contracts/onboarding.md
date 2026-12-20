@@ -27,6 +27,10 @@ Any member, all fields optional:
 - `welcome_completed`, `tour_completed`, `checklist_dismissed`: the caller's own flags. `true` stamps the time (kept if already set), `false` clears it — that is how "Take the tour" and "Show setup guide" replay.
 - `goals`: replaces the whole list (`[]` clears it; repeats are dropped and the order is normalised). Admins and owners only, otherwise 403 `insufficient_role` and nothing in the request is applied. An unknown value is 400 with `details.goals`.
 
+## Confirmed email
+
+Onboarding itself never needs a confirmed email. Connecting WhatsApp, sending a campaign and inviting people can: see "Email confirmation" in `docs/contracts/wave-2.md`.
+
 ## Dashboard behaviour
 
 - The welcome flow shows when `welcome_completed` is false; skipping or finishing PATCHes `welcome_completed: true`. The goal step (several choices allowed) shows only when `can_set_goal`. Its last page has one button, *Take a quick tour*, which ends the flow and starts the tour.

@@ -52,7 +52,7 @@ From `backend/apps/billing/plans.py` and `entitlements.py` (decided 2026-11-30, 
 | Feature | What it does | Status | Gate today | Plan |
 |---|---|---|---|---|
 | Sign-up and login | Email and password; access token in memory, refresh token in an HttpOnly cookie | Built | none | All plans |
-| Email verification | Link by email; dashboard banner until verified, nothing blocked | Built | none | All plans |
+| Email verification | Link by email; dashboard banner until verified. With `EMAIL_VERIFICATION_REQUIRED_FROM` set (off by default), newer accounts must confirm before connecting a number, sending a campaign or inviting people | Built | none | All plans |
 | Password change and reset | Reset by email signs out every session | Built | none | All plans |
 | Workspaces | Several businesses per login; name, time zone, business goals | Built | none | All plans |
 | Fixed roles | Owner, admin, agent, viewer (`common/roles.py`) | Built | none | All plans |

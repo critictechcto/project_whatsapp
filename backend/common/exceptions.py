@@ -20,6 +20,15 @@ class FeatureNotAvailable(Conflict):
     default_detail = "Your plan does not include this feature. Upgrade your plan to use it."
 
 
+class EmailNotVerified(exceptions.PermissionDenied):
+    """403 ``email_not_verified``, raised by ``common.email_verification``."""
+
+    default_code = "email_not_verified"
+    default_detail = (
+        "Confirm your email address to do this. Open the link we emailed you, or ask for a new one."
+    )
+
+
 class UpstreamUnavailable(exceptions.APIException):
     status_code = 503
     default_code = "upstream_unavailable"

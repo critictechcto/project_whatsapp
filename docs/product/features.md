@@ -163,7 +163,7 @@ Shop messages (menu buttons, carts, addresses, payment choices) are **claimed** 
 
 ### 3.1 Accounts and login (Live)
 - **What:** register with email and password, log in, refresh the session, log out, change password, view profile.
-  - **Email verification:** sign-up sends a link; the dashboard shows a banner until it's used, but nothing is blocked. Accepting an invitation also verifies the email.
+  - **Email verification:** sign-up sends a link; the dashboard shows a banner until it's used. Once the owner sets `EMAIL_VERIFICATION_REQUIRED_FROM` (off by default), accounts created from that date must confirm before connecting a WhatsApp number, sending a campaign or inviting people. Accepting an invitation also verifies the email.
   - **Password reset:** a link by email; resetting signs out every session.
 - **How:** JWT access tokens are kept in memory in the browser. The refresh token lives in an HttpOnly cookie that page scripts can't read, so a script-injection bug can't steal a session; it survives reloads and rotates on every refresh. Logging out blacklists it, clears the cookie and signs out every tab. Tabs take turns refreshing and share the new access token, so they don't log each other out.
 - **Why:** every change in the product is tied to a person, for security and so the inbox can show "sent by".

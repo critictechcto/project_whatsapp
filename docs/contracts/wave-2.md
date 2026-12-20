@@ -5,6 +5,7 @@ Every wave-2 agent (backend and frontend) builds against this document. Backend 
 ## Conventions (unchanged from waves 0–1)
 
 - Base path `/api/v1/`. JWT `Authorization: Bearer <access>`. Login (`auth/token/`) and register return only `access`; the refresh token is an HttpOnly cookie `upchatz_refresh` (`SameSite=Strict`, `Path=/api/v1/auth/`, `Secure` in production). `auth/token/refresh/` (rotates the cookie, returns `access`) and `auth/logout/` (blacklists, clears the cookie, 204) take no body, need `X-UpChatz-Auth: 1` and answer 403 for an `Origin` outside the CORS origins / `FRONTEND_URL`; a missing or invalid cookie is 401 and clears it. Browsers send auth calls with `credentials: 'include'`. Tenant endpoints require `X-Workspace-ID`; non-members get 404, too-low roles get 403 `insufficient_role`.
+- The signed-in user (`User`, returned by register, and `Me`) has `email_verification_required` (bool, read-only): true while this user must confirm their email before the actions under "Email confirmation" below. Login returns no user; read `GET auth/me/`.
 - Roles: owner > admin > agent > viewer. "viewer" below means any member.
 - Errors: `{"error": {"code": str, "message": str, "details": object|null}}`. Validation errors use code `invalid` with field errors in `details`.
 - Lists use cursor pagination: `{"next": url|null, "previous": url|null, "results": [...]}`, `page_size` ≤ 200.
@@ -92,7 +93,7 @@ Error codes: `whatsapp_not_connected`, `phone_number_not_registered`, `outside_s
 | POST `{id}/pause/`, `resume/`, `cancel/` | admin | → `Campaign`; invalid transition 409 `invalid_campaign_transition` |
 | GET `{id}/recipients/` | viewer | filter `status` |
 
-Error codes: `campaign_not_editable`, `invalid_campaign_transition`, `template_not_approved`, `whatsapp_not_connected`, `feature_not_available` (creating or launching any campaign when the plan lacks `campaigns`; scheduling one when it lacks `scheduled_campaigns`) (all 409), `invalid` (400).
+Error codes: `campaign_not_editable`, `invalid_campaign_transition`, `template_not_approved`, `whatsapp_not_connected`, `feature_not_available` (creating or launching any campaign when the plan lacks `campaigns`; scheduling one when it lacks `scheduled_campaigns`) (all 409), `email_not_verified` (403: launching, resuming, or changing a scheduled campaign, see "Email confirmation"), `invalid` (400).
 
 The plan is checked again when a scheduled campaign is due: if the workspace lost `scheduled_campaigns` meanwhile, the campaign goes to `paused` with a `last_error` saying why and sends nothing. `resume` then sends it now (every plan with `campaigns` may send now); resuming a never-started campaign into a future `scheduled_at` needs the feature (409 `feature_not_available`).
 
@@ -187,6 +188,18 @@ window_open(contact, phone_number) -> bool
 
 ### Inbox services — `apps/inbox/services.py`
 `assign(conversation, user_or_none, *, actor)`, `close(conversation, *, actor)`, `reopen(conversation, *, actor)`, `add_note(conversation, body, *, author)`, `mark_read(conversation, *, actor)`.
+
+### Email confirmation — `common/email_verification.py`
+While `EMAIL_VERIFICATION_REQUIRED_FROM` is set, an unverified user whose account was created at or after that moment gets 403 `email_not_verified` (`details: null`) from these endpoints. The role is checked first, and nothing is changed or sent to Meta:
+
+| Area | Needs a confirmed email | Stays open |
+|---|---|---|
+| WhatsApp `/api/v1/whatsapp/` | POST `embedded-signup/` (new numbers, coexistence, reconnecting). POST `accounts/{id}/resync/` and `phone-numbers/{id}/retry-registration/`, only while the account is `pending` or one of its numbers (coexistence numbers aside) isn't `registered` | everything else: `signup-config/`, `refresh/`, `set-default/`, disconnecting, and the two re-runs on a live account |
+| Campaigns `/api/v1/campaigns/` | POST `{id}/launch/` (now or scheduled), POST `{id}/resume/`, PATCH `{id}/` of a `scheduled` campaign | creating, editing and deleting drafts (a draft's `scheduled_at` sends nothing until launch), `audience-preview/`, `pause/`, `cancel/` |
+| Team `/api/v1/workspaces/` | POST `invitations/` (inviting the same address again is how an invitation is resent) | listing and revoking invitations, accepting one, changing roles, removing members |
+
+- Only these views check it, for the user making the request. Services, tasks, webhooks, automations and buyer orders never do, so a campaign already scheduled or running still sends.
+- The email link, accepting an invitation and a password reset each confirm the email and lift the block on the next request.
 
 ### Events added to `common/events.py`
 - `MessageRecorded(workspace_id, message_id, conversation_id, contact_id, phone_number_id, direction, source, source_ref, type, text, reply_id, wamid, is_first_inbound, contact_created, created_at)`

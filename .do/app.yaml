@@ -419,6 +419,12 @@ envs:
   - key: EMAIL_REPLY_TO
     value: support@upchatz.com
     scope: RUN_TIME
+  # Accounts created from this date (2027-01-15, India time) must confirm their email before
+  # risky actions. Keep it empty until a real verification email has arrived: see "Requiring a
+  # confirmed email" in docs/deployment/app-platform.md.
+  - key: EMAIL_VERIFICATION_REQUIRED_FROM
+    value: ""
+    scope: RUN_TIME
 
   # --- Observability --------------------------------------------------------------------------
   # The DSN of any error tracker that accepts the Sentry SDK. Empty turns error reporting off; an

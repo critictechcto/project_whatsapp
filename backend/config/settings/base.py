@@ -507,6 +507,9 @@ SITE_URL = env("SITE_URL", default="https://upchatz.com")
 # Seconds a password reset link stays valid (Django's token generator reads this).
 PASSWORD_RESET_TIMEOUT = env.int("PASSWORD_RESET_TIMEOUT", default=3600)
 EMAIL_VERIFICATION_MAX_AGE_DAYS = env.int("EMAIL_VERIFICATION_MAX_AGE_DAYS", default=3)
+# ISO date or datetime: accounts created from then on must confirm their email before connecting a
+# number, sending a campaign or inviting people. Empty = off (common/email_verification.py).
+EMAIL_VERIFICATION_REQUIRED_FROM = env("EMAIL_VERIFICATION_REQUIRED_FROM", default="")
 
 # --- Observability --------------------------------------------------------------------------
 
