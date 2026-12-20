@@ -28,7 +28,7 @@ from common.cashfree import cashfree_phone
 from common.exceptions import Conflict, UpstreamUnavailable
 from common.roles import Role
 
-from . import cashfree, entitlements, invoices, prices, razorpay
+from . import cashfree, entitlements, invoices, prices, promo_codes, razorpay
 from .invoices import INDIA_TZ
 from .models import (
     BillingOrder,
@@ -223,15 +223,26 @@ def gst_rate_percent() -> int:
     return prices.gst_rate_percent()
 
 
+def _gst_suffix() -> str:
+    rate = gst_rate_percent()
+    return f" + {rate}% GST" if rate else ""
+
+
 def _checkout_description(plan: Plan, interval: str) -> str:
     period = "year" if interval == Interval.ANNUAL else "month"
     price_paise = plan.price_paise(interval)
     if price_paise is None:
         return f"{plan.name} plan, billed every {period}"
-    price = invoices.format_inr(price_paise)
-    rate = gst_rate_percent()
-    gst = f" + {rate}% GST" if rate else ""
-    return f"{plan.name} plan: {price}{gst} per {period}"
+    return f"{plan.name} plan: {invoices.format_inr(price_paise)}{_gst_suffix()} per {period}"
+
+
+def _discounted_description(plan: Plan, reservation: promo_codes.Reservation) -> str:
+    """Names one month only: the next one costs the full price."""
+    price = invoices.format_inr(reservation.price.subtotal_paise)
+    return (
+        f"{plan.name} plan for one month: {price}{_gst_suffix()} "
+        f"with promo code {reservation.promo.code}"
+    )
 
 
 def require_razorpay_plan(plan: Plan, interval: str):
@@ -262,14 +273,20 @@ def _cancel_quietly(razorpay_subscription_id: str) -> None:
 
 
 def _checkout_session(
-    provider: str, *, payment_mode: str, plan: Plan, interval: str, profile
+    provider: str,
+    *,
+    payment_mode: str,
+    plan: Plan,
+    interval: str,
+    profile,
+    description: str | None = None,
 ) -> dict:
     """The ``CheckoutSession`` fields every provider shares; the others start as null."""
     return {
         "provider": provider,
         "payment_mode": payment_mode,
         "name": CHECKOUT_NAME,
-        "description": _checkout_description(plan, interval),
+        "description": description or _checkout_description(plan, interval),
         "prefill": {"name": profile.legal_name, "email": profile.email},
         "key_id": None,
         "subscription_id": None,
@@ -288,12 +305,19 @@ def default_payment_mode() -> str:
 
 
 def start_checkout(
-    *, workspace, plan_slug: str, interval: str, payment_mode: str | None = None
+    *,
+    workspace,
+    plan_slug: str,
+    interval: str,
+    payment_mode: str | None = None,
+    promo_code: str = "",
 ) -> dict:
     """Start a checkout on ``settings.BILLING_PROVIDER`` and return the ``CheckoutSession``.
 
     ``payment_mode`` is ``autopay`` (a Razorpay subscription) or ``one_time`` (a prepaid order);
-    it defaults to auto-pay on Razorpay and one-time on Cashfree, which has no auto-pay.
+    it defaults to auto-pay on Razorpay and one-time on Cashfree, which has no auto-pay. A
+    ``promo_code`` goes through :func:`start_promo_checkout`; without one, a use held by an
+    earlier checkout is freed.
     """
     payment_mode = payment_mode or default_payment_mode()
     cashfree_checkout = settings.BILLING_PROVIDER == BillingProvider.CASHFREE
@@ -304,7 +328,16 @@ def start_checkout(
     plan = Plan.objects.filter(slug=plan_slug, is_active=True).first()
     if plan is None:
         raise exceptions.ValidationError({"plan_id": ["This plan is not available."]})
+    if promo_code.strip():
+        return start_promo_checkout(
+            workspace=workspace,
+            plan=plan,
+            interval=interval,
+            payment_mode=payment_mode,
+            code=promo_code,
+        )
     require_razorpay_plan(plan, interval)
+    promo_codes.release_hold(workspace)
     if cashfree_checkout:
         return start_cashfree_checkout(workspace=workspace, plan=plan, interval=interval)
     if payment_mode == PaymentMode.ONE_TIME:
@@ -383,6 +416,31 @@ def _refuse_prepaid_while_autopay_active(subscription: Subscription) -> None:
         raise SubscriptionAlreadyActive()
 
 
+def _create_razorpay_order(
+    *, workspace, plan: Plan, interval: str, amount_paise: int, notes: dict | None = None
+) -> str:
+    """Create the Razorpay order for one prepaid period and return its id."""
+    try:
+        entity = razorpay.get_razorpay_client().create_order(
+            amount=amount_paise,
+            currency="INR",
+            receipt=f"upc_{uuid.uuid4().hex}",
+            notes={
+                "workspace_id": str(workspace.pk),
+                "plan": plan.slug,
+                "interval": interval,
+                **(notes or {}),
+            },
+        )
+        order_id = entity.get("id")
+        if not isinstance(order_id, str) or not order_id or len(order_id) > 64:
+            raise razorpay.RazorpayError("Razorpay did not return an order id.")
+    except razorpay.RazorpayError as exc:
+        logger.error("Razorpay order checkout failed for workspace %s: %s", workspace.pk, exc)
+        raise BillingUnavailable() from exc
+    return order_id
+
+
 def start_razorpay_order_checkout(*, workspace, plan: Plan, interval: str) -> dict:
     """Create a Razorpay order for one prepaid period and return Razorpay Checkout options.
 
@@ -395,20 +453,9 @@ def start_razorpay_order_checkout(*, workspace, plan: Plan, interval: str) -> di
     _refuse_prepaid_while_autopay_active(subscription)
 
     amount_paise = checkout_total_paise(plan, interval, profile.state_code)
-    try:
-        entity = razorpay.get_razorpay_client().create_order(
-            amount=amount_paise,
-            currency="INR",
-            receipt=f"upc_{uuid.uuid4().hex}",
-            notes={"workspace_id": str(workspace.pk), "plan": plan.slug, "interval": interval},
-        )
-        order_id = entity.get("id")
-        if not isinstance(order_id, str) or not order_id or len(order_id) > 64:
-            raise razorpay.RazorpayError("Razorpay did not return an order id.")
-    except razorpay.RazorpayError as exc:
-        logger.error("Razorpay order checkout failed for workspace %s: %s", workspace.pk, exc)
-        raise BillingUnavailable() from exc
-
+    order_id = _create_razorpay_order(
+        workspace=workspace, plan=plan, interval=interval, amount_paise=amount_paise
+    )
     BillingOrder.objects.create(
         workspace=workspace,
         provider=BillingProvider.RAZORPAY,
@@ -426,6 +473,101 @@ def start_razorpay_order_checkout(*, workspace, plan: Plan, interval: str) -> di
     )
     session.update(key_id=settings.RAZORPAY_KEY_ID, order_id=order_id, amount_paise=amount_paise)
     return session
+
+
+def start_promo_checkout(
+    *, workspace, plan: Plan, interval: str, payment_mode: str, code: str
+) -> dict:
+    """:func:`start_razorpay_order_checkout` for one month at a promo code's price.
+
+    The code is checked and a use is held in one short transaction, Razorpay is called with no
+    transaction open, and a second transaction checks again and stores the order. Both lock the
+    subscription, then the code. If anything fails in between, the hold is released.
+    """
+    # Without locks: the code's own errors come before those about the profile or the price.
+    promo_codes.validate(
+        code, workspace=workspace, plan=plan, interval=interval, payment_mode=payment_mode
+    )
+    profile = get_billing_profile(workspace)
+    if not profile.is_complete:
+        raise BillingProfileRequired()
+    require_razorpay_plan(plan, interval)
+    list_price_paise = plan.price_paise(interval)
+    if list_price_paise is None:
+        raise PlanUnavailable()
+
+    with transaction.atomic():
+        _refuse_prepaid_while_autopay_active(get_subscription(workspace, for_update=True))
+        reservation = promo_codes.reserve(
+            code,
+            workspace=workspace,
+            plan=plan,
+            list_price_paise=list_price_paise,
+            buyer_state_code=profile.state_code,
+        )
+    try:
+        order = _unpaid_promo_order(workspace, plan, reservation)
+        if order is None:
+            order_id = _create_razorpay_order(
+                workspace=workspace,
+                plan=plan,
+                interval=interval,
+                amount_paise=reservation.price.amount_paise,
+                notes={"promo_code": reservation.promo.code},
+            )
+            with transaction.atomic():
+                _refuse_prepaid_while_autopay_active(get_subscription(workspace, for_update=True))
+                order = promo_codes.confirm(
+                    reservation, workspace=workspace, plan=plan, order_id=order_id
+                )
+    except Exception:
+        promo_codes.release_hold(workspace, reservation)
+        raise
+
+    session = _checkout_session(
+        BillingProvider.RAZORPAY,
+        payment_mode=PaymentMode.ONE_TIME,
+        plan=plan,
+        interval=interval,
+        profile=profile,
+        description=_discounted_description(plan, reservation),
+    )
+    session.update(
+        key_id=settings.RAZORPAY_KEY_ID, order_id=order.order_id, amount_paise=order.amount_paise
+    )
+    return session
+
+
+def _unpaid_promo_order(
+    workspace, plan: Plan, reservation: promo_codes.Reservation
+) -> BillingOrder | None:
+    """The workspace's open order for the same code, plan and amounts while Razorpay says it is
+    unpaid. If it was paid after all, fulfil it and raise ``AlreadyPaid``."""
+    order = promo_codes.open_order(workspace, plan, reservation)
+    if order is None:
+        return None
+    try:
+        client = razorpay.get_razorpay_client()
+        status = client.fetch_order(order.order_id).get("status")
+        captured = _captured_payment_ids(client, order.order_id) if status == "paid" else []
+    except razorpay.RazorpayError as exc:
+        if exc.status_code in (400, 404):  # an order of other API keys (test or live)
+            logger.warning("Razorpay doesn't know order %s; creating another", order.order_id)
+            return None
+        logger.error("Could not fetch Razorpay order %s: %s", order.order_id, exc)
+        raise BillingUnavailable() from exc
+    if status != "paid":
+        return order
+    fulfil_order(order.order_id, payment_id=captured[0] if captured else order.order_id)
+    raise promo_codes.AlreadyPaid()
+
+
+def _captured_payment_ids(client, order_id: str) -> list[str]:
+    return [
+        str(payment["id"])[:64]
+        for payment in client.fetch_order_payments(order_id)
+        if payment.get("status") == "captured" and payment.get("id")
+    ]
 
 
 def checkout_total_paise(plan: Plan, interval: str, buyer_state_code: str) -> int:
@@ -628,15 +770,7 @@ def verify_razorpay_order_checkout(
     try:
         client = razorpay.get_razorpay_client()
         status = client.fetch_order(order_id).get("status")
-        captured = (
-            [
-                str(payment["id"])[:64]
-                for payment in client.fetch_order_payments(order_id)
-                if payment.get("status") == "captured" and payment.get("id")
-            ]
-            if status == "paid"
-            else []
-        )
+        captured = _captured_payment_ids(client, order_id) if status == "paid" else []
     except razorpay.RazorpayError as exc:
         logger.warning("Could not fetch Razorpay order %s: %s", order_id, exc)
         raise BillingUnavailable() from exc
@@ -656,11 +790,15 @@ def fulfil_order(order_id: str, *, payment_id: str, paid_at: datetime | None = N
     whichever gateway took either payment; anything else starts a new period now. Idempotent:
     the order row is locked and an order that is already paid is left alone. Returns True when
     this call fulfilled it.
+
+    Locks the order, then the subscription, then the order's promo code. Only the order's own
+    row is locked by the first query, not its plan and workspace: a promo checkout holds a code
+    while its new order refers to both, so locking them here could deadlock.
     """
     now = timezone.now()
     with transaction.atomic():
         order = (
-            BillingOrder.objects.select_for_update()
+            BillingOrder.objects.select_for_update(of=("self",))
             .select_related("plan", "workspace")
             .filter(order_id=order_id)
             .first()
@@ -712,6 +850,7 @@ def fulfil_order(order_id: str, *, payment_id: str, paid_at: datetime | None = N
             period_start=period_start,
             period_end=period_end,
             amount_paid_paise=order.amount_paise,
+            discounted_order=order if order.promo_code_id else None,
         )
         order.status = OrderStatus.PAID
         order.paid_at = paid_at or now
@@ -720,6 +859,7 @@ def fulfil_order(order_id: str, *, payment_id: str, paid_at: datetime | None = N
         order.period_end = period_end
         order.payment_session_id = ""
         order.save()
+        promo_codes.record_payment(order, paid_at=order.paid_at)
         if superseded:
             transaction.on_commit(partial(_cancel_quietly, superseded))
     entitlements.clear_cache(order.workspace)
@@ -929,10 +1069,12 @@ def send_renewal_reminders(*, now: datetime | None = None) -> int:
             if not claimed:
                 continue
             for email in renewal_reminder_recipients(subscription):
-                transaction.on_commit(
-                    partial(send_renewal_reminder_email.delay, str(subscription.pk), email, key),
-                    robust=True,
-                )
+                # A named function, not a partial: Django logs a failed robust hook by its
+                # __qualname__, which a partial lacks, so the failure would escape after all.
+                def queue_email(subscription_id=str(subscription.pk), email=email, key=key):
+                    send_renewal_reminder_email.delay(subscription_id, email, key)
+
+                transaction.on_commit(queue_email, robust=True)
         sent += 1
     if sent:
         logger.info("Queued %d renewal reminder(s)", sent)
@@ -1007,13 +1149,15 @@ def create_paid_invoice(
     payment_provider: str = BillingProvider.RAZORPAY,
     razorpay_invoice_id: str = "",
     amount_paid_paise: int | None = None,
+    discounted_order: BillingOrder | None = None,
 ) -> tuple[Invoice, bool]:
     """Issue a paid GST invoice for a gateway payment. Idempotent per ``payment_id``.
 
     The amounts come from ``amount_paid_paise`` (what was actually charged, GST-inclusive when
     GST is on) when it is known, so a subscriber on an older Razorpay plan is invoiced for what
-    they paid; otherwise from the plan's current price. Raises ``BillingUnavailable`` when
-    neither is known (a webhook then fails and Razorpay retries)."""
+    they paid; otherwise from the plan's current price. A ``discounted_order`` (bought with a
+    promo code) also puts its list price, discount and code on the invoice. Raises
+    ``BillingUnavailable`` when no amount is known (a webhook then fails and Razorpay retries)."""
     existing = Invoice.objects.filter(payment_id=payment_id).first()
     if existing is not None:
         return existing, False
@@ -1026,7 +1170,16 @@ def create_paid_invoice(
         "seller_state_code": settings.BILLING_SELLER_STATE_CODE,
         "rate_percent": gst_rate_percent(),
     }
-    if amount_paid_paise is not None and amount_paid_paise >= 0:
+    discount_fields = {}
+    if discounted_order is not None:
+        amounts = promo_codes.invoice_amounts(discounted_order, gst_args=gst_args)
+        gst = amounts.gst
+        discount_fields = {
+            "list_price_paise": amounts.list_price_paise,
+            "discount_paise": amounts.discount_paise,
+            "promo_code": discounted_order.promo_code.code,
+        }
+    elif amount_paid_paise is not None and amount_paid_paise >= 0:
         gst = invoices.breakdown_for_total(amount_paid_paise, **gst_args)
     else:
         price = plan.price_paise(interval)
@@ -1066,5 +1219,6 @@ def create_paid_invoice(
             razorpay_invoice_id=razorpay_invoice_id,
             seller=seller_snapshot(),
             buyer=buyer,
+            **discount_fields,
         )
     return invoice, True

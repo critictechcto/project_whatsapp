@@ -5,6 +5,7 @@ from .views import (
     BillingProfileViewSet,
     InvoiceViewSet,
     PlanViewSet,
+    PromoCodeViewSet,
     PublicPlansView,
     SubscriptionViewSet,
     UsageViewSet,
@@ -18,6 +19,11 @@ router.register("invoices", InvoiceViewSet, basename="invoice")
 
 urlpatterns = [
     path("public-plans/", PublicPlansView.as_view(), name="public-plans"),
+    path(
+        "promo-codes/check/",
+        PromoCodeViewSet.as_view({"post": "check"}),
+        name="promo-code-check",
+    ),
     path("subscription/", SubscriptionViewSet.as_view({"get": "retrieve"}), name="subscription"),
     path(
         "subscription/checkout/",
