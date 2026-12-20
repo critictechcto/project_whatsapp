@@ -1,4 +1,5 @@
 import type { Schemas } from '../../../api/types'
+import { emailNotVerified } from '../../../mocks/emailVerification'
 import { mockRealtime } from '../../../mocks/realtime'
 import {
   authorize,
@@ -88,6 +89,8 @@ function applyTransition(request: Request, id: string, action: Action): { campai
   if (ctx instanceof Response) return { error: ctx }
   const record = findCampaign(ctx.workspace.id, id)
   if (!record) return { error: notFound() }
+  const unverified = action === 'resume' ? emailNotVerified(ctx.user) : null
+  if (unverified) return { error: unverified }
   const rule = transitions[action]
   const campaign = record.campaign
   if (!rule.from.includes(campaign.status)) {
@@ -174,6 +177,8 @@ export const handlers: AreaMockHandlers = [
         errorResponse(409, 'campaign_not_editable', 'Only draft and scheduled campaigns can be changed.', { status: record.campaign.status }),
       )
     }
+    const unverified = record.campaign.status === 'scheduled' ? emailNotVerified(ctx.user) : null
+    if (unverified) return response.untyped(unverified)
     const body = (await request.json()) as WriteBody
     const errors = validateWrite(ctx.workspace.id, body, true)
     if (Object.keys(errors).length) return response.untyped(validationError(errors))
@@ -210,6 +215,8 @@ export const handlers: AreaMockHandlers = [
     if (ctx instanceof Response) return response.untyped(ctx)
     const record = findCampaign(ctx.workspace.id, params.id)
     if (!record) return response.untyped(notFound())
+    const unverified = emailNotVerified(ctx.user)
+    if (unverified) return response.untyped(unverified)
     const campaign = record.campaign
     if (campaign.status !== 'draft' && campaign.status !== 'scheduled') {
       return response.untyped(

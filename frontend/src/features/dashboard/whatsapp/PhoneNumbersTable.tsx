@@ -1,11 +1,14 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { MoreHorizontal, RefreshCw, RotateCcw, Star } from 'lucide-react'
+import { useState } from 'react'
 import { api, unwrap } from '../../../api/client'
 import { queryKeys } from '../../../api/queryKeys'
 import type { PhoneNumber } from '../../../api/types'
 import { DropdownMenu, StatusBadge, Table, useToast, type Column, type MenuEntry } from '../../../components/app'
 import { formatRelative } from '../../../lib/datetime'
 import { useWorkspace } from '../../../lib/workspace'
+import { useEmailVerification } from '../auth/emailVerification'
+import { EmailVerificationDialog } from '../auth/EmailVerificationNotice'
 import { actionErrorMessage } from '../settings/ui/hooks'
 import { nameStatusBadge, qualityExplanations, tierLabel } from './meta'
 
@@ -22,6 +25,8 @@ export function PhoneNumbersTable({ numbers }: { numbers: readonly PhoneNumber[]
   const isAdmin = can('admin')
   const queryClient = useQueryClient()
   const { toast } = useToast()
+  const { handleRejection } = useEmailVerification()
+  const [verifyOpen, setVerifyOpen] = useState(false)
 
   const action = useMutation({
     mutationFn: ({ id, kind }: { id: string; kind: NumberAction }) => {
@@ -38,7 +43,11 @@ export function PhoneNumbersTable({ numbers }: { numbers: readonly PhoneNumber[]
         tone: 'success',
       })
     },
-    onError: (error, { kind }) => toast({ title: actionCopy[kind].failure, description: actionErrorMessage(error), tone: 'error' }),
+    onError: (error, { kind }) => {
+      // Retrying a registration finishes connecting the number, which needs a confirmed email.
+      if (handleRejection(error)) setVerifyOpen(true)
+      else toast({ title: actionCopy[kind].failure, description: actionErrorMessage(error), tone: 'error' })
+    },
   })
 
   const columns: Column<PhoneNumber>[] = [
@@ -145,12 +154,15 @@ export function PhoneNumbersTable({ numbers }: { numbers: readonly PhoneNumber[]
   }
 
   return (
-    <Table
-      caption="Phone numbers"
-      columns={columns}
-      rows={numbers}
-      getRowId={(number) => number.id}
-      empty={<p className="px-1 py-3 text-sm text-muted">No phone numbers on this account yet. Numbers added in Meta appear here after a sync.</p>}
-    />
+    <>
+      <Table
+        caption="Phone numbers"
+        columns={columns}
+        rows={numbers}
+        getRowId={(number) => number.id}
+        empty={<p className="px-1 py-3 text-sm text-muted">No phone numbers on this account yet. Numbers added in Meta appear here after a sync.</p>}
+      />
+      <EmailVerificationDialog action="register this number" open={verifyOpen} onClose={() => setVerifyOpen(false)} />
+    </>
   )
 }

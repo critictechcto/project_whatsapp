@@ -1,6 +1,7 @@
 import { HttpResponse } from 'msw'
 import type { RoleEnum, Schemas } from '../../api/types'
 import { db, type MockInvitation, type MockMembership, type MockWorkspace } from '../db'
+import { emailNotVerified, markEmailVerified } from '../emailVerification'
 import {
   authenticate,
   authorize,
@@ -149,6 +150,8 @@ export const workspaceHandlers = [
     await mockDelay()
     const ctx = authorize(request, 'admin')
     if (ctx instanceof Response) return response.untyped(ctx)
+    const unverified = emailNotVerified(ctx.user)
+    if (unverified) return response.untyped(unverified)
     const body = (await request.json()) as Partial<Schemas['InvitationRequest']>
     const email = String(body.email ?? '').trim()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -192,6 +195,7 @@ export const workspaceHandlers = [
     }
     const workspace = db.workspaces.find((candidate) => candidate.id === invitation.workspace_id)!
     invitation.status = 'accepted'
+    markEmailVerified(user)
     if (!db.memberships.some((m) => m.workspace_id === workspace.id && m.user_id === user.id)) {
       db.memberships.push({ id: uuid(), workspace_id: workspace.id, user_id: user.id, role: invitation.role ?? 'agent', created_at: nowIso() })
     }

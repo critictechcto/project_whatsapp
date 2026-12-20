@@ -85,7 +85,7 @@ export function Dialog({ size = 'md', ...props }: OverlayProps & { size?: keyof 
               </div>
               {dismissible && <CloseButton onClick={() => onOpenChange(false)} />}
             </div>
-            {children && <div className="overflow-y-auto px-5 py-4">{children}</div>}
+            {children && <div className="overflow-y-auto px-5 py-4 empty:hidden">{children}</div>}
             {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line-2 px-5 py-3.5">{footer}</div>}
           </div>
         </FloatingFocusManager>

@@ -36,6 +36,8 @@ export function useResendVerification() {
   return {
     resend: () => mutation.mutate(),
     sending: mutation.isPending,
+    /** True for a minute after a successful send. */
+    coolingDown,
     /** True while sending or during the cooldown. */
     disabled: mutation.isPending || coolingDown,
   }

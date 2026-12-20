@@ -1,6 +1,7 @@
 import { HttpResponse } from 'msw'
 import type { Schemas } from '../../../api/types'
 import { db, type MockInvitation, type MockMembership } from '../../../mocks/db'
+import { emailNotVerified, markEmailVerified } from '../../../mocks/emailVerification'
 import { authenticate, authorize, errorResponse, http, mockDelay, notFound, nowIso, paginate, uuid, validationError } from '../../../mocks/utils'
 import type { AreaMockHandlers } from '../registry/types'
 
@@ -111,6 +112,8 @@ export const handlers: AreaMockHandlers = [
     await mockDelay()
     const ctx = authorize(request, 'admin')
     if (ctx instanceof Response) return response.untyped(ctx)
+    const unverified = emailNotVerified(ctx.user)
+    if (unverified) return response.untyped(unverified)
     const body = (await request.json()) as Partial<Schemas['InvitationRequest']>
     const email = String(body.email ?? '').trim().toLowerCase()
     const role = body.role ?? 'agent'
@@ -168,6 +171,7 @@ export const handlers: AreaMockHandlers = [
     const workspace = db.workspaces.find((candidate) => candidate.id === invitation.workspace_id)
     if (!workspace) return response.untyped(validationError({ token: ['This invitation is invalid or has expired.'] }))
     invitation.status = 'accepted'
+    markEmailVerified(user)
     const role = invitation.role ?? 'agent'
     if (!db.memberships.some((m) => m.workspace_id === workspace.id && m.user_id === user.id)) {
       db.memberships.push({ id: uuid(), workspace_id: workspace.id, user_id: user.id, role, created_at: nowIso() })

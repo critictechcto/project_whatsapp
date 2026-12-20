@@ -9,6 +9,8 @@ import { Button, buttonClasses, Dialog, Spinner } from '../../../components/app'
 import { EmbeddedSignupCancelled, useFacebookSdk } from '../../../lib/integrations/facebook'
 import { cn } from '../../../lib/cn'
 import { useWorkspace } from '../../../lib/workspace'
+import { useEmailVerification } from '../auth/emailVerification'
+import { EmailVerificationNotice } from '../auth/EmailVerificationNotice'
 import { actionErrorMessage } from '../settings/ui/hooks'
 import { Notice } from '../settings/ui/Notice'
 import { setupSteps, type SetupStepState } from './meta'
@@ -26,11 +28,14 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient()
   const [phase, setPhase] = useState<Phase>({ kind: 'intro' })
   const config = useSignupConfig(true)
-  const sdk = useFacebookSdk(config.data)
+  const { blocked, handleRejection } = useEmailVerification()
+  // Meta's script isn't loaded, and its window never opens, while the email must be confirmed first.
+  const sdk = useFacebookSdk(blocked ? undefined : config.data)
+  const noticeRef = useRef<HTMLDivElement>(null)
   const busy = phase.kind === 'meta' || phase.kind === 'saving'
 
   async function start() {
-    if (!config.data) return
+    if (!config.data || blocked) return
     setPhase({ kind: 'meta' })
     let result
     try {
@@ -61,6 +66,10 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
       void queryClient.invalidateQueries({ queryKey: whatsappKeys.custom(workspaceId, 'accounts') })
       setPhase({ kind: 'progress', accountId: account.id })
     } catch (error) {
+      if (handleRejection(error)) {
+        setPhase({ kind: 'intro' })
+        return
+      }
       setPhase({ kind: 'error', message: actionErrorMessage(error), quota: isApiError(error, 'quota_exceeded') })
     }
   }
@@ -72,6 +81,7 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
       dismissible={!busy}
       title="Connect WhatsApp"
       description="Connect a number through Meta's Embedded Signup."
+      initialFocus={blocked ? noticeRef : undefined}
       footer={
         phase.kind === 'intro' || phase.kind === 'error' ? (
           <>
@@ -80,8 +90,8 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
             </Button>
             <Button
               onClick={() => void start()}
-              disabled={!config.data || !sdk.ready}
-              loading={config.isPending || (!sdk.ready && !sdk.error)}
+              disabled={blocked || !config.data || !sdk.ready}
+              loading={!blocked && (config.isPending || (!sdk.ready && !sdk.error))}
             >
               {phase.kind === 'error' ? 'Try again' : 'Continue with Facebook'}
             </Button>
@@ -89,6 +99,10 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
         ) : phase.kind === 'progress' ? null : undefined
       }
     >
+      {/* Stays mounted through Meta's window and saving, so a refusal by the API is announced when it appears. */}
+      {phase.kind !== 'progress' && (
+        <EmailVerificationNotice ref={noticeRef} action="connect a WhatsApp number" className={busy ? 'hidden' : 'mb-4'} />
+      )}
       {phase.kind === 'intro' || phase.kind === 'error' ? (
         <div className="flex flex-col gap-4 text-sm">
           {phase.kind === 'intro' && phase.message && (
@@ -117,7 +131,7 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
               {actionErrorMessage(config.error)}
             </Notice>
           )}
-          {sdk.error && (
+          {sdk.error && !blocked && (
             <Notice tone="danger" role="alert" title="Couldn't load Facebook's signup window">
               Check that your browser or an ad blocker isn't blocking connect.facebook.net, then reload the page.
             </Notice>

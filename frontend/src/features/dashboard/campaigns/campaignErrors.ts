@@ -36,6 +36,9 @@ export function campaignError(error: unknown): FriendlyError {
       billing: true,
     }
   }
+  if (isApiError(error, 'email_not_verified')) {
+    return { message: 'Confirm your email first.' }
+  }
   if (isApiError(error, 'insufficient_role')) {
     return { message: "Your role doesn't allow this. Ask a workspace owner or admin." }
   }

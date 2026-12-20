@@ -23,7 +23,12 @@ function writeDismissed(userId: string) {
   }
 }
 
-/** Reminds a signed-in user with an unconfirmed email to confirm it. Nothing is blocked meanwhile. */
+/**
+ * Reminds a signed-in user with an unconfirmed email to confirm it. When the API sets
+ * `email_verification_required`, connecting a number, launching or resuming a campaign and inviting
+ * teammates are blocked meanwhile; each of those explains it with `auth/EmailVerificationNotice`,
+ * also after this banner was dismissed.
+ */
 export function EmailVerificationBanner() {
   const me = useMe()
   const [dismissedFor, setDismissedFor] = useState(readDismissed)

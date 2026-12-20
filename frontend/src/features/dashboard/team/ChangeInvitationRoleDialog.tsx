@@ -1,11 +1,14 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { api, unwrap } from '../../../api/client'
+import { isApiError } from '../../../api/errors'
 import type { Invitation } from '../../../api/types'
 import { Button, Dialog, useToast } from '../../../components/app'
 import { formatDate } from '../../../lib/datetime'
 import { roleLabels, type Role } from '../../../lib/roles'
 import { useWorkspace } from '../../../lib/workspace'
+import { useEmailVerification } from '../auth/emailVerification'
+import { EmailVerificationNotice } from '../auth/EmailVerificationNotice'
 import { FormError } from '../auth/FormError'
 import { actionErrorMessage } from '../settings/ui/hooks'
 import { teamKeys } from './queries'
@@ -23,6 +26,8 @@ export function ChangeInvitationRoleDialog({ invitation, onClose }: ChangeInvita
   const { toast } = useToast()
   const current: Role = invitation.role ?? 'agent'
   const [role, setRole] = useState<Role>(current)
+  const { blocked, handleRejection } = useEmailVerification()
+  const noticeRef = useRef<HTMLDivElement>(null)
 
   const reinvite = useMutation({
     mutationFn: (next: Role) =>
@@ -36,7 +41,10 @@ export function ChangeInvitationRoleDialog({ invitation, onClose }: ChangeInvita
       })
       onClose()
     },
+    onError: (error) => void handleRejection(error),
   })
+  // The notice explains that one.
+  const error = reinvite.isError && !isApiError(reinvite.error, 'email_not_verified') ? actionErrorMessage(reinvite.error) : undefined
 
   return (
     <Dialog
@@ -46,12 +54,13 @@ export function ChangeInvitationRoleDialog({ invitation, onClose }: ChangeInvita
       size="sm"
       title="Change invited role"
       description={invitation.email}
+      initialFocus={blocked ? noticeRef : undefined}
       footer={
         <>
           <Button variant="secondary" disabled={reinvite.isPending} onClick={onClose}>
             Cancel
           </Button>
-          <Button loading={reinvite.isPending} disabled={role === current} onClick={() => reinvite.mutate(role)}>
+          <Button loading={reinvite.isPending} disabled={role === current || blocked} onClick={() => reinvite.mutate(role)}>
             Send new invitation
           </Button>
         </>
@@ -62,7 +71,8 @@ export function ChangeInvitationRoleDialog({ invitation, onClose }: ChangeInvita
           We'll email {invitation.email} a fresh invitation with the new role. The link in the earlier email will stop
           working.
         </p>
-        <FormError message={reinvite.isError ? actionErrorMessage(reinvite.error) : undefined} />
+        <EmailVerificationNotice ref={noticeRef} action="send a new invitation" />
+        <FormError message={error} />
         <RoleOptions name="invitation-role" value={role} current={current} onChange={setRole} disabled={reinvite.isPending} />
       </div>
     </Dialog>

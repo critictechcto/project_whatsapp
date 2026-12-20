@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { createBrowserRouter, RouterProvider } from 'react-router'
 import { setActiveWorkspaceId } from '../../api/client'
 import { createQueryClient } from '../../api/queryClient'
+import { queryKeys } from '../../api/queryKeys'
 import { ToastProvider } from '../../components/app/Toast'
 import '../../components/app/app.css'
 import { syncSessionAcrossTabs, tokenStore } from '../../lib/auth/tokens'
@@ -13,7 +14,11 @@ import { DemoBanner } from './shell/DemoBanner'
 function useSessionLifecycle(queryClient: QueryClient) {
   useEffect(() => {
     // Another tab logged out: drop everything here too (guards then redirect to login).
-    const stopSync = syncSessionAcrossTabs(() => endSessionLocally(queryClient))
+    // Another tab confirmed the email: re-read the user so blocked actions open up.
+    const stopSync = syncSessionAcrossTabs(
+      () => endSessionLocally(queryClient),
+      () => void queryClient.invalidateQueries({ queryKey: queryKeys.me }),
+    )
     // This tab lost its session (logout, rejected refresh): never keep tenant data around.
     const stopTokens = tokenStore.subscribe(() => {
       if (!tokenStore.hasSession()) {
