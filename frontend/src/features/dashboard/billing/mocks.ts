@@ -19,6 +19,10 @@ import { GST_STATES, GSTIN_PATTERN, normalizePhone, PHONE_PATTERN } from './gst'
  *   extending a prepaid period and adding a GST invoice.
  * Switching: an active auto-pay plan can't buy anything (409 `subscription_active`); an active
  * one-time plan can pay once again (renew or change plan) but can't switch to auto-pay until it ends.
+ *
+ * Promo codes (docs/contracts/billing-promo-codes.md) lower one month paid once on Razorpay, for a
+ * workspace that has never paid. `MOCK_PROMO_CODES` lists the demo codes; they exist only here. Uses are
+ * counted when a discounted order is paid; the 30-minute holds and the throttle aren't simulated.
  */
 
 type Plan = Schemas['Plan']
@@ -46,7 +50,36 @@ const activePlanById = (id: string) => mockPlans.find((plan) => plan.id === id)
 
 type RazorpayCheckout = { provider: 'razorpay'; subscriptionId: string; plan: Plan; interval: Interval }
 /** A one-time payment: a Razorpay order (`order_…`) or a Cashfree order (`upc_…`). */
-type PrepaidOrder = { provider: Provider; orderId: string; plan: Plan; interval: Interval; paid: boolean }
+type PrepaidOrder = { provider: Provider; orderId: string; plan: Plan; interval: Interval; paid: boolean; promo: AppliedPromo | null }
+
+type MockPromoCode = {
+  percentOff: number
+  /** Plan ids; empty = every active plan. */
+  plans: string[]
+  validUntil: string | null
+  maxUses: number | null
+  uses: number
+  active: boolean
+}
+type AppliedPromo = { code: string; listPaise: number; discountPaise: number }
+
+/** Mock-only codes, for trying each outcome in mock mode and in tests. */
+export const MOCK_PROMO_CODES = {
+  allPlans: 'MOCK-ALL',
+  sellerOnly: 'MOCK-SELLER',
+  expired: 'MOCK-EXPIRED',
+  usedUp: 'MOCK-FULL',
+} as const
+
+function buildPromoCodes(): Map<string, MockPromoCode> {
+  const base: MockPromoCode = { percentOff: 20, plans: [], validUntil: null, maxUses: null, uses: 0, active: true }
+  return new Map([
+    [MOCK_PROMO_CODES.allPlans, base],
+    [MOCK_PROMO_CODES.sellerOnly, { ...base, percentOff: 15, plans: ['seller'] }],
+    [MOCK_PROMO_CODES.expired, { ...base, validUntil: daysAgo(1) }],
+    [MOCK_PROMO_CODES.usedUp, { ...base, maxUses: 50, uses: 50 }],
+  ])
+}
 
 type BillingRecord = {
   subscription: Subscription
@@ -55,6 +88,8 @@ type BillingRecord = {
   checkout: RazorpayCheckout | null
   orders: Map<string, PrepaidOrder>
   activateAt: number | null
+  /** A workspace can use one promo code, once. */
+  usedPromoCode: boolean
 }
 
 const emptyProfile: Profile = {
@@ -115,8 +150,17 @@ const subtotalFor = (plan: Plan, interval: Interval) => priceFor(plan, interval)
 
 let invoiceSequence = 142
 
-function makeInvoice(number: number, subtotal: number, stateCode: string, issuedAt: string, periodStart: string, periodEnd: string): Invoice {
+function makeInvoice(
+  number: number,
+  price: number,
+  stateCode: string,
+  issuedAt: string,
+  periodStart: string,
+  periodEnd: string,
+  promo: AppliedPromo | null = null,
+): Invoice {
   const id = uuid()
+  const subtotal = price - (promo?.discountPaise ?? 0)
   return {
     id,
     number: `UPC/2026-27/${String(number).padStart(6, '0')}`,
@@ -124,6 +168,9 @@ function makeInvoice(number: number, subtotal: number, stateCode: string, issued
     issued_at: issuedAt,
     period_start: periodStart,
     period_end: periodEnd,
+    list_price_paise: promo?.listPaise ?? null,
+    discount_paise: promo?.discountPaise ?? 0,
+    promo_code: promo?.code ?? '',
     subtotal_paise: subtotal,
     ...taxes(subtotal, stateCode),
     download_url: `/api/v1/billing/invoices/${id}/pdf/`,
@@ -140,6 +187,7 @@ function build(): Map<string, BillingRecord> {
     checkout: null,
     orders: new Map(),
     activateAt: null,
+    usedPromoCode: false,
   })
   // Kaveri is still on the retired Starter plan, paid once for a year.
   const starter = mockPlanById('starter')!
@@ -176,18 +224,25 @@ function build(): Map<string, BillingRecord> {
     checkout: null,
     orders: new Map(),
     activateAt: null,
+    usedPromoCode: false,
   })
   return records
 }
 
 let snapshot: unknown = null
 let records = build()
+let promoCodes = buildPromoCodes()
+
+/** Starts over whenever the mock database was reset. */
+function syncWithDb() {
+  if (snapshot === db.users) return
+  snapshot = db.users
+  records = build()
+  promoCodes = buildPromoCodes()
+}
 
 function recordFor(workspaceId: string): BillingRecord {
-  if (snapshot !== db.users) {
-    snapshot = db.users
-    records = build()
-  }
+  syncWithDb()
   let record = records.get(workspaceId)
   if (!record) {
     const workspace = db.workspaces.find((candidate) => candidate.id === workspaceId)
@@ -199,6 +254,7 @@ function recordFor(workspaceId: string): BillingRecord {
       checkout: null,
       orders: new Map(),
       activateAt: null,
+      usedPromoCode: false,
     }
     records.set(workspaceId, record)
   }
@@ -211,6 +267,62 @@ export function setMockPlan(workspaceId: string, planId: string) {
   if (!plan) throw new Error(`Unknown mock plan ${planId}`)
   const record = recordFor(workspaceId)
   record.subscription = { ...record.subscription, plan }
+}
+
+/** Test hook: change a mock promo code, e.g. let it expire between applying it and paying. */
+export function setMockPromoCode(code: string, changes: Partial<MockPromoCode>) {
+  syncWithDb()
+  const current = promoCodes.get(code)
+  if (!current) throw new Error(`Unknown mock promo code ${code}`)
+  promoCodes.set(code, { ...current, ...changes })
+}
+
+const promoRefusals = {
+  promo_code_invalid: "This promo code isn't valid.",
+  promo_code_not_applicable: 'Promo codes only work when you pay once for a month.',
+  promo_code_expired: 'This promo code has expired.',
+  promo_code_already_used: 'This workspace has already used a promo code.',
+  promo_code_new_customers_only: 'Promo codes are for new customers.',
+  promo_code_used_up: 'This promo code has been used up.',
+  promo_code_wrong_plan: "This promo code isn't for this plan.",
+} as const
+
+const promoRefused = (code: keyof typeof promoRefusals) => errorResponse(409, code, promoRefusals[code])
+
+/** What a code takes off a month of a plan, rounded half up to the paisa (before GST). */
+function applyPromo(code: string, promo: MockPromoCode, plan: Plan): AppliedPromo {
+  const listPaise = subtotalFor(plan, 'monthly')
+  return { code, listPaise, discountPaise: Math.floor((listPaise * promo.percentOff + 50) / 100) }
+}
+
+const samePromo = (a: AppliedPromo | null, b: AppliedPromo) =>
+  a?.code === b.code && a.listPaise === b.listPaise && a.discountPaise === b.discountPaise
+
+/**
+ * The contract's checks, in its order. `chosen` is what a checkout wants to buy; without it (the check
+ * endpoint) the code must work for at least one plan.
+ */
+function resolvePromo(
+  record: BillingRecord,
+  input: unknown,
+  chosen?: { plan: Plan; interval: Interval; paymentMode: PaymentMode },
+): { code: string; promo: MockPromoCode; plans: Plan[] } | { refused: Response } {
+  const code = String(input ?? '').normalize('NFKC').trim().toUpperCase()
+  const promo = promoCodes.get(code)
+  if (!promo?.active) return { refused: promoRefused('promo_code_invalid') }
+  if (checkoutProvider !== 'razorpay' || (chosen && (chosen.interval !== 'monthly' || chosen.paymentMode !== 'one_time'))) {
+    return { refused: promoRefused('promo_code_not_applicable') }
+  }
+  if (promo.validUntil && new Date(promo.validUntil).getTime() <= Date.now()) return { refused: promoRefused('promo_code_expired') }
+  if (record.usedPromoCode) return { refused: promoRefused('promo_code_already_used') }
+  if (record.subscription.provider !== null || record.invoices.length > 0) {
+    return { refused: promoRefused('promo_code_new_customers_only') }
+  }
+  if (promo.maxUses !== null && promo.uses >= promo.maxUses) return { refused: promoRefused('promo_code_used_up') }
+  const plans = (chosen ? [chosen.plan] : mockPlans).filter(
+    (plan) => (promo.plans.length === 0 || promo.plans.includes(plan.id)) && priceFor(plan, 'monthly') !== null,
+  )
+  return plans.length ? { code, promo, plans } : { refused: promoRefused('promo_code_wrong_plan') }
 }
 
 const ENTITLED_STATUSES: readonly Subscription['status'][] = ['trialing', 'active', 'pending']
@@ -294,9 +406,15 @@ function fulfil(record: BillingRecord, order: PrepaidOrder) {
       now.toISOString(),
       periodStart.toISOString(),
       periodEnd.toISOString(),
+      order.promo,
     ),
   )
   order.paid = true
+  const promo = order.promo && promoCodes.get(order.promo.code)
+  if (order.promo && promo) {
+    record.usedPromoCode = true
+    promoCodes.set(order.promo.code, { ...promo, uses: promo.uses + 1 })
+  }
 }
 
 /** Stores phone numbers as E.164; Indian 10-digit numbers get +91. */
@@ -350,6 +468,33 @@ export const handlers: AreaMockHandlers = [
     return response(200).json(present(record.subscription))
   }),
 
+  http.post('/api/v1/billing/promo-codes/check/', async ({ request, response }) => {
+    await mockDelay()
+    const ctx = authorize(request, 'owner')
+    if (ctx instanceof Response) return response.untyped(ctx)
+    const record = recordFor(ctx.workspace.id)
+    const body = (await request.json()) as Partial<Schemas['PromoCodeCheckRequest']>
+    const result = resolvePromo(record, body.code)
+    if ('refused' in result) return response.untyped(result.refused)
+    return response(200).json({
+      code: result.code,
+      percent_off: result.promo.percentOff,
+      interval: 'monthly',
+      payment_mode: 'one_time',
+      plans: result.plans.map((plan) => {
+        const { listPaise, discountPaise } = applyPromo(result.code, result.promo, plan)
+        const price = listPaise - discountPaise
+        return {
+          plan_id: plan.id,
+          list_price_paise: listPaise,
+          discount_paise: discountPaise,
+          price_paise: price,
+          amount_paise: taxes(price, record.profile.state_code).total_paise,
+        }
+      }),
+    })
+  }),
+
   http.post('/api/v1/billing/subscription/checkout/', async ({ request, response }) => {
     await mockDelay()
     const ctx = authorize(request, 'owner')
@@ -395,15 +540,21 @@ export const handlers: AreaMockHandlers = [
     if (subscription.status === 'active' && paymentMode === 'autopay') {
       return response.untyped(errorResponse(409, 'subscription_active', 'You can switch to auto-pay when your paid period ends.'))
     }
+    let promo: AppliedPromo | null = null
+    if (body.promo_code?.trim()) {
+      const result = resolvePromo(record, body.promo_code, { plan, interval: body.interval, paymentMode })
+      if ('refused' in result) return response.untyped(result.refused)
+      promo = applyPromo(result.code, result.promo, plan)
+    }
     const common = {
       name: site.name,
-      description: `${plan.name} plan, billed ${body.interval}`,
+      description: `${plan.name} plan, ${promo ? `one month with code ${promo.code}` : `billed ${body.interval}`}`,
       prefill: { name: ctx.user.full_name ?? '', email: record.profile.email || ctx.user.email },
     }
-    const amountPaise = taxes(subtotalFor(plan, body.interval), record.profile.state_code).total_paise
+    const amountPaise = taxes(subtotalFor(plan, body.interval) - (promo?.discountPaise ?? 0), record.profile.state_code).total_paise
     if (cashfree) {
       const orderId = `upc_${uuid().replace(/-/g, '')}`
-      record.orders.set(orderId, { provider: 'cashfree', orderId, plan, interval: body.interval, paid: false })
+      record.orders.set(orderId, { provider: 'cashfree', orderId, plan, interval: body.interval, paid: false, promo: null })
       return response(200).json({
         provider: 'cashfree',
         payment_mode: 'one_time',
@@ -417,8 +568,10 @@ export const handlers: AreaMockHandlers = [
       })
     }
     if (paymentMode === 'one_time') {
-      const orderId = `order_mock${uuid().replace(/-/g, '').slice(0, 14)}`
-      record.orders.set(orderId, { provider: 'razorpay', orderId, plan, interval: body.interval, paid: false })
+      const reusable =
+        promo && [...record.orders.values()].find((order) => !order.paid && order.plan.id === plan.id && samePromo(order.promo, promo))
+      const orderId = reusable ? reusable.orderId : `order_mock${uuid().replace(/-/g, '').slice(0, 14)}`
+      record.orders.set(orderId, { provider: 'razorpay', orderId, plan, interval: body.interval, paid: false, promo })
       return response(200).json({
         provider: 'razorpay',
         payment_mode: 'one_time',
