@@ -125,7 +125,7 @@ function TokenVault() {
               <Lock className="size-3.5 text-accent-2" />
               Encrypted at rest
             </span>
-            <span className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted">Your workspace</span>
+            <span className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted md:pointer-coarse:text-[12px]">Your workspace</span>
           </div>
           <p className="px-4 pt-3 text-[12.5px] leading-snug text-muted">
             Decrypted only by our servers to send and receive your messages.
@@ -137,7 +137,7 @@ function TokenVault() {
             {phase === 'sealed' ? <Check className="size-4" /> : <KeyRound className="size-4" />}
           </span>
           <span className="min-w-0">
-            <span className="vault-status block text-[11.5px] font-medium text-muted">{statusLabel[phase]}</span>
+            <span className="vault-status block text-[11.5px] font-medium text-muted md:pointer-coarse:text-[12px]">{statusLabel[phase]}</span>
             <span className="block truncate font-mono text-[13px] tracking-[0.02em] text-ink">{text}…</span>
           </span>
         </div>

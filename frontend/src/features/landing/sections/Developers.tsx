@@ -92,7 +92,7 @@ export function Developers() {
         <Reveal delay={120} className="min-w-0 lg:col-span-7 lg:pt-10">
           <ScrollDepth>
             <div className="overflow-hidden rounded-xl border border-paper/15 bg-[#0a1d17]">
-              <p className="border-b border-paper/10 px-4 py-2 font-mono text-[11.5px] text-paper/60">
+              <p className="border-b border-paper/10 px-4 py-2 font-mono text-[11.5px] text-paper/60 md:pointer-coarse:text-[12px]">
                 Preview of the planned design. Endpoints and fields may change before launch.
               </p>
               <div className="flex items-center gap-1 border-b border-paper/10 px-3 py-2">
@@ -103,7 +103,7 @@ export function Developers() {
                     aria-pressed={active === key}
                     onClick={() => setActive(key)}
                     className={cn(
-                      'rounded-md px-3 py-1.5 font-mono text-[12px] transition-colors max-md:min-h-11',
+                      'rounded-md px-3 py-1.5 font-mono text-[12px] transition-colors touch:min-h-11',
                       active === key ? 'bg-paper/10 text-paper' : 'text-paper/60 hover:text-paper',
                     )}
                   >

@@ -49,10 +49,10 @@ export function OrderTicketStack({ step, animate, className, style }: OrderTicke
 
   return (
     <div aria-hidden="true" className={cn('order-tickets', className)} style={style} data-ticket-count={shown.length}>
-      <p className="text-center font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted">Example order</p>
+      <p className="text-center font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted md:pointer-coarse:text-[12px]">Example order</p>
       <div className="order-ticket-pile">
         {shown.length === 0 && (
-          <div className="order-ticket grid place-items-center rounded-lg border border-dashed border-line text-[11px] text-muted">
+          <div className="order-ticket grid place-items-center rounded-lg border border-dashed border-line text-[11px] text-muted md:pointer-coarse:text-[12px]">
             Waiting for an order
           </div>
         )}

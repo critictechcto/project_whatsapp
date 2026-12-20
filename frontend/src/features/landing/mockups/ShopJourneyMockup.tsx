@@ -346,7 +346,7 @@ export function ShopJourneyMockup({ step, animate, className }: ShopJourneyMocku
         <div className="shop-3d shop-seller-side flex w-full max-w-[290px] flex-col gap-3 md:w-[236px]">
           <OrderTicketStack step={step} animate={animate} className="shop-depth" style={{ '--z': '64px' } as CSSProperties} />
           <div className="shop-depth flex flex-col gap-2" style={{ '--z': '-16px' } as CSSProperties}>
-            <p className="text-center font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted max-md:hidden">
+            <p className="text-center font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted max-md:hidden md:pointer-coarse:text-[12px]">
               Seller’s phone
             </p>
             <Phone

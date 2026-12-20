@@ -26,6 +26,16 @@
   --ease-soft: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
+/*
+ * `touch:` applies on phone widths and on any device whose main pointer is a finger, so tablets get
+ * the same 44 px targets and 12 px minimum text as phones while mouse layouts keep their density.
+ */
+@custom-variant touch {
+  @media (width < 48rem), (pointer: coarse) {
+    @slot;
+  }
+}
+
 @layer base {
   html {
     scroll-behavior: smooth;

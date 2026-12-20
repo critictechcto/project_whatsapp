@@ -73,7 +73,7 @@ export function UseCases() {
                 <div className="group/card flex w-full flex-col overflow-hidden rounded-xl border border-line bg-card transition-[border-color,box-shadow] duration-300 hover:border-ink/25 hover:shadow-[0_20px_40px_-28px_rgba(16,39,31,0.4)]">
                   <div className="flex items-start justify-between gap-3 px-5 pt-5">
                     <div>
-                      <p className="font-mono text-[12px] uppercase tracking-[0.12em] text-muted md:text-[11px]">{useCase.industry}</p>
+                      <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-muted touch:text-[12px]">{useCase.industry}</p>
                       <h3 className="mt-1.5 text-[17px] font-semibold tracking-[-0.01em]">{useCase.title}</h3>
                     </div>
                     <Badge tone={useCase.category === 'Marketing' ? 'amber' : 'green'} className="max-md:text-[12px]">{useCase.category}</Badge>

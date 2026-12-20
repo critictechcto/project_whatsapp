@@ -144,7 +144,7 @@ export function Tabs({ items, label, autoAdvanceMs }: TabsProps) {
               tabIndex={selected ? 0 : -1}
               onClick={() => select(null, i)}
               className={cn(
-                'relative shrink-0 whitespace-nowrap px-4 py-3 text-[14px] font-medium transition-colors max-md:min-h-11',
+                'relative shrink-0 whitespace-nowrap px-4 py-3 text-[14px] font-medium transition-colors touch:min-h-11',
                 'after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:transition-colors',
                 selected && autoAdvance && 'after:opacity-15',
                 selected ? 'text-ink after:bg-ink' : 'text-muted after:bg-transparent hover:text-ink',
