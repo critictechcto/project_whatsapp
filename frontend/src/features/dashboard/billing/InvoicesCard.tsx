@@ -85,6 +85,11 @@ export function InvoicesCard() {
         <div>
           <p className="font-mono text-[13px] font-medium text-ink">{invoice.number}</p>
           <p className="text-[12.5px] text-muted">{formatDate(invoice.issued_at, timeZone)}</p>
+          {invoice.promo_code && (
+            <p className="text-[12.5px] text-muted">
+              Code <span className="break-all">{invoice.promo_code}</span>: {formatPaise(invoice.discount_paise)} off
+            </p>
+          )}
         </div>
       ),
     },

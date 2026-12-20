@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft } from 'lucide-react'
 import { useForm } from 'react-hook-form'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { api, unwrap } from '../../../api/client'
 import { applyApiErrorToForm } from '../../../api/errors'
 import type { Schemas } from '../../../api/types'
@@ -66,6 +66,8 @@ function BillingProfileForm({ profile, phoneRequired }: { profile: Schemas['Bill
   const navigate = useNavigate()
   const { toast } = useToast()
   const [params] = useSearchParams()
+  // Carries an applied promo code back to the plans page (see `promoCodes.ts`).
+  const { state } = useLocation()
   const resumeCheckout = params.get('next') === 'plans'
 
   const {
@@ -103,7 +105,7 @@ function BillingProfileForm({ profile, phoneRequired }: { profile: Schemas['Bill
         const next = new URLSearchParams({ plan: params.get('plan') ?? '', interval: params.get('interval') ?? 'monthly', resume: '1' })
         const paymentMode = params.get('payment_mode')
         if (isPaymentMode(paymentMode)) next.set('payment_mode', paymentMode)
-        navigate(`/app/w/${workspaceId}/billing/plans?${next}`)
+        navigate(`/app/w/${workspaceId}/billing/plans?${next}`, { state })
       } else {
         reset({ ...saved, phone: saved.phone ?? '' })
       }
