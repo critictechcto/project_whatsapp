@@ -553,6 +553,10 @@ def _unpaid_promo_order(
     except razorpay.RazorpayError as exc:
         if exc.status_code in (400, 404):  # an order of other API keys (test or live)
             logger.warning("Razorpay doesn't know order %s; creating another", order.order_id)
+            # Not reused again. Should it be paid after all, fulfil_order still accepts it.
+            BillingOrder.objects.filter(pk=order.pk, status=OrderStatus.CREATED).update(
+                status=OrderStatus.FAILED, updated_at=timezone.now()
+            )
             return None
         logger.error("Could not fetch Razorpay order %s: %s", order.order_id, exc)
         raise BillingUnavailable() from exc

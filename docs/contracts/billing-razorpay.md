@@ -29,6 +29,8 @@ Cashfree stays in the code and works when `BILLING_PROVIDER=cashfree` (pay once 
 4. **Webhook** (`/webhooks/razorpay/`, existing signature check and `RazorpayEvent` idempotency): `order.paid` for a known Razorpay `BillingOrder` whose amount matches fulfils it; unknown orders are ignored. `payment.failed` is logged.
 5. **Fulfil:** as in the Cashfree contract, step 5. The invoice's `payment_provider` is the order's provider.
 
+Promo codes lower the amount of one pay-once month; checkout, fulfilment and the invoice for such an order are in `billing-promo-codes.md`. Auto-pay and annual plans never take a code.
+
 Razorpay's payment capture setting must be **automatic** so a paid order reaches `paid` without a manual capture.
 
 ## Dashboard

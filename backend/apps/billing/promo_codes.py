@@ -13,8 +13,9 @@ from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.conf import settings
-from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db import IntegrityError, models, transaction
+from django.db.models import Case, Count, Exists, F, OuterRef, Q, Subquery, Value, When
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from common.exceptions import Conflict
@@ -444,6 +445,12 @@ class PlanPreview:
     problem: str = ""
 
 
+def load_prices() -> None:
+    """Fetch the monthly prices of the plans on sale that aren't saved yet."""
+    for plan in eligible_plans(()):
+        plan.price_paise(INTERVAL)
+
+
 def preview(percent: int, chosen: Iterable[Plan]) -> list[PlanPreview]:
     """The discounted first month of every plan the code works for. Never raises for a missing
     price or an unreachable Razorpay."""
@@ -465,3 +472,80 @@ def preview(percent: int, chosen: Iterable[Plan]) -> list[PlanPreview]:
         )
         rows.append(PlanPreview(plan, price))
     return rows
+
+
+class PromoStatus(models.TextChoices):
+    """Where a code stands, as the admin shows it."""
+
+    ACTIVE = "active", "Active"
+    SCHEDULED = "scheduled", "Scheduled"
+    EXPIRED = "expired", "Expired"
+    USED_UP = "used_up", "Used up"
+    OFF = "off", "Off"
+
+
+# Orders that can never be paid any more. Razorpay can't cancel an order, so an unpaid one counts.
+DEAD_ORDER_STATUSES = (BillingOrder.Status.FAILED, BillingOrder.Status.EXPIRED)
+
+
+def _count(queryset: models.QuerySet) -> Coalesce:
+    counted = (
+        queryset.filter(promo_code=OuterRef("pk"))
+        .order_by()
+        .values("promo_code")
+        .annotate(total=Count("pk"))
+        .values("total")
+    )
+    return Coalesce(Subquery(counted), 0)
+
+
+def with_admin_state(queryset: models.QuerySet) -> models.QuerySet:
+    """Codes with ``use_count``, ``status``, ``is_locked`` (the code and percentage may not
+    change any more) and ``is_deletable``, all in one query."""
+    now = timezone.now()
+    orders = BillingOrder.objects.filter(promo_code=OuterRef("pk"))
+    holds = PromoHold.objects.filter(promo_code=OuterRef("pk"), expires_at__gt=now)
+    boolean = models.BooleanField()
+    return (
+        queryset.annotate(
+            use_count=_count(PromoRedemption.objects.all()),
+            has_holds=Exists(holds),
+            has_orders=Exists(orders),
+            has_live_orders=Exists(orders.exclude(status__in=DEAD_ORDER_STATUSES)),
+        )
+        .annotate(
+            is_locked=Case(
+                When(Q(use_count__gt=0) | Q(has_holds=True) | Q(has_live_orders=True), then=True),
+                default=False,
+                output_field=boolean,
+            ),
+            status=Case(
+                When(is_active=False, then=Value(PromoStatus.OFF)),
+                When(valid_until__lte=now, then=Value(PromoStatus.EXPIRED)),
+                When(
+                    max_uses__isnull=False,
+                    use_count__gte=F("max_uses"),
+                    then=Value(PromoStatus.USED_UP),
+                ),
+                When(valid_from__gt=now, then=Value(PromoStatus.SCHEDULED)),
+                default=Value(PromoStatus.ACTIVE),
+                output_field=models.CharField(),
+            ),
+        )
+        .annotate(
+            is_deletable=Case(
+                When(is_locked=False, has_orders=False, then=True),
+                default=False,
+                output_field=boolean,
+            )
+        )
+    )
+
+
+def paid_without_use() -> models.QuerySet:
+    """Paid discounted orders that didn't count as a use (:func:`record_payment`)."""
+    return BillingOrder.objects.filter(
+        status=BillingOrder.Status.PAID,
+        promo_code__isnull=False,
+        promo_redemption__isnull=True,
+    )

@@ -414,7 +414,7 @@ PROMO_CODE_PATTERN = r"^[A-Z0-9_-]{3,32}$"
 PROMO_CODE_MESSAGE = "Use 3 to 32 letters, numbers, - or _, without spaces."
 PROMO_PERCENT_MIN, PROMO_PERCENT_MAX = 1, 90
 PROMO_PERCENT_MESSAGE = (
-    f"Enter a whole number from {PROMO_PERCENT_MIN} to {PROMO_PERCENT_MAX}, without the % sign."
+    f"Enter a whole number from {PROMO_PERCENT_MIN} to {PROMO_PERCENT_MAX}, without a percent sign."
 )
 
 

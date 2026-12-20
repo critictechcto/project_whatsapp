@@ -48,6 +48,10 @@ Integer paise. `list` is the plan's price before GST (`Plan.price_paise("monthly
 4. `amount_paise = subtotal + GST` is the Razorpay order amount. It must be at least 100 paise
    (Razorpay's minimum); a smaller amount is refused before anything is created.
 
+The invoice repeats the order's list price, discount and subtotal. If the GST setting changed between
+order and payment, the invoice total is still the amount paid, and the list price and discount are
+scaled so that `list - discount = subtotal` holds (a database constraint).
+
 The client sends a code and a plan, never an amount. The server recomputes everything at checkout.
 A payment is compared with the order's own `amount_paise`, never with a plan price.
 
@@ -60,7 +64,10 @@ A payment is compared with the order's own `amount_paise`, never with a plan pri
 - An abandoned checkout frees its use when the hold expires. Checking out without a code (or with
   auto-pay) releases the hold at once.
 - The same workspace, code, plan and amounts reuse the open Razorpay order while Razorpay says it is
-  unpaid. If Razorpay says it was paid, it is fulfilled and the answer is 409 `already_paid`.
+  unpaid. If Razorpay says it was paid, it is fulfilled and the answer is 409 `already_paid`. An
+  order Razorpay doesn't know is marked failed and replaced.
+- Locks are always taken in this order: billing order, subscription, promo code. After Razorpay has
+  answered, checkout checks the code again under the same locks before it stores the order.
 - The redemption is written in `services.fulfil_order`, in the transaction that marks the order paid,
   so the return page, the webhook and polling record it once between them.
 - **A customer who paid always gets their plan**, even if the code has expired, been turned off or
@@ -94,13 +101,15 @@ nothing. Response 200, `PromoCodeQuote`:
 }
 ```
 
-`plans` holds the eligible plans that can be bought monthly now. `list_price_paise`, `discount_paise`
+`plans` holds the eligible plans that can be bought monthly now. A plan whose discounted amount would
+be under Razorpay's minimum is left out. `list_price_paise`, `discount_paise`
 and `price_paise` are before GST; `amount_paise` is what would be charged, GST included when GST is
 on.
 
 ### `POST /api/v1/billing/subscription/checkout/`
 
-`CheckoutRequest` gains the optional string `promo_code`. The session is unchanged; `amount_paise`
+`CheckoutRequest` gains the optional string `promo_code`; blank means no code (at the check endpoint
+a blank code is `promo_code_invalid`). The session is unchanged; `amount_paise`
 and `description` are those of the discounted order.
 
 ### Invoices
@@ -121,9 +130,20 @@ All 409 in the usual envelope with `details` null, checked in this order:
 | `promo_code_already_used` | the workspace has already used a code |
 | `promo_code_new_customers_only` | the workspace has paid UpChatz before, without using a code |
 | `promo_code_used_up` | `max_uses` reached, holds included |
-| `promo_code_wrong_plan` | not for the chosen plan, or no eligible plan can be bought now |
+| `promo_code_wrong_plan` | not for the chosen plan, no eligible plan can be bought now, or the amount would be under 100 paise |
+
+At checkout these come before the usual 409s about the billing profile and the plan's price.
 
 `already_paid` (409, checkout only): the open discounted order turned out to be paid; the plan is
 active, so the client reloads the subscription.
 
-Checks and checkouts that carry a code share a throttle per user and per workspace (429 as usual).
+Checks and checkouts that carry a code share a throttle per user and per workspace (429 as usual): 10
+a minute and 60 a day, wrong codes included.
+
+## Admin
+
+"Promo codes" and "Promo code uses" under Billing; the owner's steps are in
+`docs/deployment/app-platform.md` ("Creating a promo code"). Once a code has a use, a running hold or
+an order that could still be paid, its code and percentage are read-only; with any order at all it
+can't be deleted, only turned off. A plan that a code is limited to can't be deleted either, because
+an empty plan list means every plan.
