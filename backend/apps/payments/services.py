@@ -22,6 +22,7 @@ Secrets are never logged; ``last_error`` values are scrubbed of the account's se
 import json
 import logging
 import re
+from contextlib import suppress
 from datetime import datetime, timedelta
 from time import monotonic
 from uuid import UUID, uuid4
@@ -45,7 +46,12 @@ from common.events import (
 )
 from common.roles import Role
 
-from .exceptions import PaymentAccountInvalid, PaymentAccountMissing, PaymentProviderError
+from .exceptions import (
+    PaymentAccountChanged,
+    PaymentAccountInvalid,
+    PaymentAccountMissing,
+    PaymentProviderError,
+)
 from .models import CURRENCY, PaymentAccount, PaymentLink, PaymentWebhookEvent
 from .providers import (
     CANCELLED,
@@ -117,6 +123,8 @@ TERMINAL_STATUSES = CLOSED_STATUSES | FINAL_STATUSES
 
 # What a change email names. Values are never included, except the provider and mode.
 ACCOUNT_FIELDS = ("provider", "mode", "key_id", "key_secret", "webhook_secret")
+# What a gateway check is about; the webhook secret plays no part in it.
+CREDENTIAL_FIELDS = ("provider", "mode", "key_id", "key_secret")
 
 
 # --- Accounts --------------------------------------------------------------------------------
@@ -281,40 +289,63 @@ def delete_account(workspace, *, actor=None) -> bool:
     return True
 
 
-def verify_account(account: PaymentAccount) -> PaymentAccount:
-    """One authenticated read on the gateway; marks the account verified or invalid.
+def _save_check(tested: PaymentAccount, **changes) -> PaymentAccount:
+    """Save the result of a gateway call made with the keys of ``tested``, unless the owner
+    replaced them meanwhile: the result says nothing about the new ones.
 
-    Raises ``PaymentAccountMissing``, ``PaymentAccountInvalid`` (after saving ``invalid``) or
-    ``PaymentProviderError`` (after saving ``last_error``; the status is unchanged).
+    Returns the saved account; raises ``PaymentAccountChanged``, or ``PaymentAccountMissing`` when
+    the account was disconnected.
+    """
+    with transaction.atomic():
+        account = PaymentAccount.objects.select_for_update().filter(pk=tested.pk).first()
+        if account is None:
+            raise PaymentAccountMissing()
+        if any(getattr(account, name) != getattr(tested, name) for name in CREDENTIAL_FIELDS):
+            raise PaymentAccountChanged()
+        for name, value in changes.items():
+            setattr(account, name, value)
+        account.save(update_fields=[*changes, "updated_at"])
+    return account
+
+
+def verify_account(account: PaymentAccount) -> PaymentAccount:
+    """One authenticated read on the gateway; marks the account verified or invalid and returns it.
+
+    Raises ``PaymentAccountMissing``, ``PaymentAccountInvalid`` (after saving ``invalid``),
+    ``PaymentProviderError`` (after saving ``last_error``; the status is unchanged) or
+    ``PaymentAccountChanged`` when the keys were replaced during the call (nothing is saved).
     """
     if not account.key_id or not account.key_secret or not account.mode:
         raise PaymentAccountMissing()
     try:
         get_provider(account).verify_credentials()
     except PaymentAccountInvalid:
-        account.status = PaymentAccount.Status.INVALID
-        account.verified_at = None
-        account.last_error = "The gateway rejected these API keys."
-        account.save(update_fields=["status", "verified_at", "last_error", "updated_at"])
+        _save_rejected(account)
         raise
     except PaymentProviderError as exc:
-        account.last_error = _scrub(f"Could not reach the gateway: {exc}", account)
-        account.save(update_fields=["last_error", "updated_at"])
+        _save_check(account, last_error=_scrub(f"Could not reach the gateway: {exc}", account))
         raise
-    account.status = PaymentAccount.Status.VERIFIED
-    account.verified_at = timezone.now()
-    account.last_error = ""
-    account.save(update_fields=["status", "verified_at", "last_error", "updated_at"])
-    return account
+    return _save_check(
+        account,
+        status=PaymentAccount.Status.VERIFIED,
+        verified_at=timezone.now(),
+        last_error="",
+    )
 
 
-def _mark_account_invalid(account: PaymentAccount) -> None:
-    PaymentAccount.objects.filter(pk=account.pk).update(
+def _save_rejected(account: PaymentAccount) -> None:
+    _save_check(
+        account,
         status=PaymentAccount.Status.INVALID,
         verified_at=None,
         last_error="The gateway rejected these API keys.",
-        updated_at=timezone.now(),
     )
+
+
+def _mark_account_invalid(account: PaymentAccount) -> None:
+    """A payment link call was refused; new keys saved meanwhile keep their status."""
+    with suppress(PaymentAccountChanged, PaymentAccountMissing):
+        _save_rejected(account)
 
 
 # --- URLs ------------------------------------------------------------------------------------

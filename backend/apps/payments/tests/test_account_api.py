@@ -4,7 +4,8 @@ import logging
 
 import pytest
 
-from apps.payments.exceptions import PaymentProviderError
+from apps.payments import services
+from apps.payments.exceptions import PaymentAccountInvalid, PaymentProviderError
 from apps.payments.factories import PaymentAccountFactory
 from apps.payments.models import PaymentAccount
 from common.roles import Role
@@ -227,3 +228,88 @@ def test_account_is_isolated_per_workspace(auth_client, workspace, other_workspa
     theirs.refresh_from_db()
     assert theirs.key_id == "rzp_test_Theirs1"
     assert theirs.status == "verified"
+
+
+# --- Keys replaced while the gateway is asked ---------------------------------------------------
+
+NEW_KEYS = {"key_id": "rzp_live_New456", "key_secret": "sk-new"}
+
+
+@pytest.fixture
+def during_the_call(workspace, fake_payments, monkeypatch):
+    """Run something while the gateway checks the old keys, then give its ``answer``."""
+
+    def arrange(method, change, answer):
+        def call(*args):
+            change()
+            if answer is not None:
+                raise answer
+
+        monkeypatch.setattr(fake_payments, method, call)
+
+    return arrange
+
+
+def replace_keys(workspace):
+    return lambda: services.update_account(workspace, NEW_KEYS)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        None,
+        PaymentAccountInvalid(),
+        PaymentProviderError("down", provider="razorpay", status_code=502),
+    ],
+    ids=["accepted", "rejected", "unreachable"],
+)
+def test_verify_says_nothing_about_keys_it_did_not_test(
+    auth_client, workspace, during_the_call, answer
+):
+    PaymentAccountFactory(workspace=workspace, status="unverified")
+    during_the_call("verify_credentials", replace_keys(workspace), answer)
+
+    response = auth_client(Role.ADMIN).post(VERIFY)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "conflict"
+    assert "verify the new keys" in response.json()["error"]["message"]
+    account = PaymentAccount.objects.get(workspace=workspace)
+    assert (account.key_id, account.key_secret) == (NEW_KEYS["key_id"], NEW_KEYS["key_secret"])
+    assert (account.status, account.verified_at, account.last_error) == ("unverified", None, "")
+
+
+def test_verify_an_account_disconnected_meanwhile(auth_client, workspace, during_the_call):
+    PaymentAccountFactory(workspace=workspace, status="unverified")
+    during_the_call("verify_credentials", lambda: services.delete_account(workspace), None)
+
+    response = auth_client(Role.ADMIN).post(VERIFY)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "payment_account_missing"
+    assert not PaymentAccount.objects.filter(workspace=workspace).exists()
+
+
+def test_a_webhook_secret_saved_during_verify_changes_nothing(
+    auth_client, workspace, during_the_call
+):
+    PaymentAccountFactory(workspace=workspace, status="unverified")
+    during_the_call(
+        "verify_credentials",
+        lambda: services.update_account(workspace, {"webhook_secret": "new-hook"}),
+        None,
+    )
+
+    response = auth_client(Role.ADMIN).post(VERIFY)
+
+    assert response.json()["status"] == "verified"
+    assert PaymentAccount.objects.get(workspace=workspace).webhook_secret == "new-hook"
+
+
+def test_a_refused_link_does_not_mark_new_keys_invalid(workspace, make_link, during_the_call):
+    during_the_call("create_link", replace_keys(workspace), PaymentAccountInvalid())
+
+    with pytest.raises(PaymentAccountInvalid):
+        make_link()
+
+    assert PaymentAccount.objects.get(workspace=workspace).status == "unverified"
