@@ -1,5 +1,6 @@
 import { HttpResponse } from 'msw'
 import type { Schemas } from '../../../api/types'
+import { emailNotVerified } from '../../../mocks/emailVerification'
 import { authorize, errorResponse, http, mockDelay, notFound, nowIso, paginate, uuid, validationError } from '../../../mocks/utils'
 import type { AreaMockHandlers } from '../registry/types'
 import { phoneNumbersFor, whatsappState, type MockAccount, type MockPhoneNumber } from './mockState'
@@ -59,6 +60,15 @@ function numberIn(workspaceId: string, id: string) {
   return phoneNumbersFor(workspaceId).find((number) => number.id === id)
 }
 
+/** Resync and retry finish a connection then, so they need a confirmed email; otherwise they only maintain it. */
+function onboardingUnfinished(accountId: string) {
+  const state = whatsappState()
+  return (
+    state.accounts.some((account) => account.id === accountId && account.status === 'pending') ||
+    state.numbers.some((number) => number.waba === accountId && !number.is_coexistence && number.registration_status !== 'registered')
+  )
+}
+
 function randomDigits(length: number) {
   let digits = ''
   for (let i = 0; i < length; i++) digits += Math.floor(Math.random() * 10)
@@ -112,6 +122,8 @@ export const handlers: AreaMockHandlers = [
     if (ctx instanceof Response) return response.untyped(ctx)
     const account = accountIn(ctx.workspace.id, params.id)
     if (!account) return response.untyped(notFound())
+    const unverified = onboardingUnfinished(account.id) ? emailNotVerified(ctx.user) : null
+    if (unverified) return response.untyped(unverified)
     const now = nowIso()
     account.updated_at = now
     for (const number of phoneNumbersFor(ctx.workspace.id).filter((candidate) => candidate.waba === account.id)) {
@@ -124,6 +136,8 @@ export const handlers: AreaMockHandlers = [
     await mockDelay(600)
     const ctx = authorize(request, 'admin')
     if (ctx instanceof Response) return response.untyped(ctx)
+    const unverified = emailNotVerified(ctx.user)
+    if (unverified) return response.untyped(unverified)
     const body = (await request.json()) as Partial<Schemas['EmbeddedSignupRequest']>
     const errors: Record<string, string[]> = {}
     if (!body.code) errors.code = ['This field is required.']
@@ -238,6 +252,8 @@ export const handlers: AreaMockHandlers = [
     if (ctx instanceof Response) return response.untyped(ctx)
     const number = numberIn(ctx.workspace.id, params.id)
     if (!number) return response.untyped(notFound())
+    const unverified = onboardingUnfinished(number.waba) ? emailNotVerified(ctx.user) : null
+    if (unverified) return response.untyped(unverified)
     number.registration_status = 'registered'
     number.last_error = ''
     number.last_synced_at = nowIso()

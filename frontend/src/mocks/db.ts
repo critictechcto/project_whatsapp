@@ -13,7 +13,8 @@ import {
 /** Schema types mark server fields readonly; the mock database mutates them. */
 export type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export type MockUser = Mutable<Schemas['User']> & { password: string }
+/** `email_verification_required` is computed per response (`mocks/emailVerification.ts`). */
+export type MockUser = Mutable<Omit<Schemas['User'], 'email_verification_required'>> & { password: string }
 export type MockWorkspace = Mutable<Omit<Schemas['Workspace'], 'my_role'>>
 export type MockMembership = { id: string; workspace_id: string; user_id: string; role: RoleEnum; created_at: string }
 export type MockInvitation = Mutable<Schemas['Invitation']> & { workspace_id: string; token: string }
@@ -23,6 +24,8 @@ export type MockDb = {
   workspaces: MockWorkspace[]
   memberships: MockMembership[]
   invitations: MockInvitation[]
+  /** The backend's rule that some actions need a confirmed email. Tests set it to false to turn it off. */
+  emailVerificationRule: boolean
   /**
    * A new object on every `resetMockDb()`. Area mock state caches key on its identity to rebuild
    * after a reset. (The mock refresh session lives in `mocks/session.ts`, outside the database.)
@@ -72,6 +75,7 @@ function build(): MockDb {
         created_at: daysAgo(1),
       },
     ],
+    emailVerificationRule: true,
     generation: {},
   }
 }

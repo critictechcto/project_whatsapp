@@ -1,6 +1,7 @@
 import { HttpResponse } from 'msw'
 import type { Schemas } from '../../../api/types'
-import { db, type MockUser, type MockWorkspace } from '../../../mocks/db'
+import { db, type MockWorkspace } from '../../../mocks/db'
+import { meFor } from '../../../mocks/handlers/auth'
 import { authenticate, errorResponse, http, mockDelay, notFound, nowIso, uuid, validationError } from '../../../mocks/utils'
 import type { AreaMockHandlers } from '../registry/types'
 import { isKnownTimeZone } from '../workspaces/timeZones'
@@ -9,24 +10,6 @@ import { isKnownTimeZone } from '../workspaces/timeZones'
  * Profile and workspace-settings handlers with the backend's validation
  * (they override the shared auth/workspace fallbacks).
  */
-
-function meFor(user: MockUser): Schemas['Me'] {
-  return {
-    id: user.id,
-    email: user.email,
-    full_name: user.full_name,
-    date_joined: user.date_joined,
-    email_verified_at: user.email_verified_at,
-    memberships: db.memberships
-      .filter((membership) => membership.user_id === user.id)
-      .flatMap((membership) => {
-        const workspace = db.workspaces.find((candidate) => candidate.id === membership.workspace_id)
-        return workspace
-          ? [{ workspace_id: workspace.id, workspace_name: workspace.name, workspace_slug: workspace.slug, role: membership.role }]
-          : []
-      }),
-  }
-}
 
 const COMMON_PASSWORDS = new Set(['password', 'password1', '12345678', '123456789', 'qwerty123', 'iloveyou', 'india123'])
 

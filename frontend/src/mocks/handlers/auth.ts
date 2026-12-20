@@ -1,6 +1,7 @@
 import { HttpResponse } from 'msw'
-import type { Schemas } from '../../api/types'
+import type { Me, Schemas } from '../../api/types'
 import { db, type MockUser } from '../db'
+import { emailVerificationRequired, markEmailVerified } from '../emailVerification'
 import { endMockSession, readMockSession, rotateMockSession, startMockSession } from '../session'
 import { authenticate, errorResponse, http, issueAccessToken, mockDelay, nowIso, uuid, validationError } from '../utils'
 
@@ -10,11 +11,12 @@ function publicUser(user: MockUser): Schemas['User'] {
     email: user.email,
     full_name: user.full_name,
     date_joined: user.date_joined,
+    email_verification_required: emailVerificationRequired(user),
     email_verified_at: user.email_verified_at,
   }
 }
 
-export function meFor(user: MockUser): Schemas['Me'] {
+export function meFor(user: MockUser): Me {
   return {
     ...publicUser(user),
     memberships: db.memberships
@@ -149,6 +151,8 @@ export const authHandlers = [
   http.post('/api/v1/auth/email/verify/request/', ({ request, response }) => {
     const user = authenticate(request)
     if (user instanceof Response) return response.untyped(user)
+    // No email is sent in mock mode; this is the link it would hold.
+    if (import.meta.env.MODE !== 'test') console.info(`[mock] Confirm the email: /app/verify-email?token=${VERIFY_TOKEN_PREFIX}${user.id}`)
     return response.untyped(new HttpResponse(null, { status: 204 }))
   }),
 
@@ -157,7 +161,7 @@ export const authHandlers = [
     const body = (await request.json()) as { token?: unknown }
     const user = userFromToken(body.token, VERIFY_TOKEN_PREFIX)
     if (!user) return response.untyped(validationError({ token: [INVALID_LINK] }))
-    user.email_verified_at ??= nowIso()
+    markEmailVerified(user)
     return response.untyped(new HttpResponse(null, { status: 204 }))
   }),
 
@@ -179,6 +183,8 @@ export const authHandlers = [
       )
     }
     user.password = password
+    // The reset link reached the inbox, which confirms the address too.
+    markEmailVerified(user)
     // The real API signs the user out everywhere.
     if (readMockSession()?.userId === user.id) endMockSession()
     return response.untyped(new HttpResponse(null, { status: 204 }))
