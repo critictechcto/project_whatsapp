@@ -1,11 +1,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { api, unwrap } from '../../../api/client'
 import { errorMessage, isApiError } from '../../../api/errors'
 import { Button, buttonClasses, EmptyState, PageHeader, PageSpinner, StatusBadge, useToast } from '../../../components/app'
 import { formatDateTime, timeZoneName } from '../../../lib/datetime'
 import { useWorkspace } from '../../../lib/workspace'
+import { useEmailVerification } from '../auth/emailVerification'
+import { EmailVerificationNotice } from '../auth/EmailVerificationNotice'
 import { campaignKeys, storeCampaign, useCampaign, useCampaignProgress, type Campaign } from './api'
 import { campaignError, type FriendlyError } from './campaignErrors'
 import { CampaignFunnel } from './components/CampaignFunnel'
@@ -32,6 +34,10 @@ export function CampaignDetailPage() {
   const campaign = useCampaign(workspaceId, id)
   const [pending, setPending] = useState<CampaignAction | null>(null)
   const [alert, setAlert] = useState<FriendlyError | null>(null)
+  const { blocked, handleRejection } = useEmailVerification()
+  const noticeRef = useRef<HTMLDivElement>(null)
+  // Only resuming sends messages; pausing and cancelling always work.
+  const resumeBlocked = pending === 'resume' && blocked
   const base = `/app/w/${workspaceId}/campaigns`
 
   useCampaignProgress(workspaceId)
@@ -45,6 +51,8 @@ export function CampaignDetailPage() {
       toast({ title: actionCopy[action].success })
     },
     onError: (error) => {
+      // The dialog stays open and explains it.
+      if (handleRejection(error)) return
       setPending(null)
       setAlert(campaignError(error))
       void queryClient.invalidateQueries({ queryKey: campaignKeys.detail(workspaceId, id) })
@@ -176,10 +184,14 @@ export function CampaignDetailPage() {
         confirmLabel={copy?.confirm ?? ''}
         danger={copy?.danger}
         loading={transition.isPending}
+        confirmDisabled={resumeBlocked}
+        initialFocus={resumeBlocked ? noticeRef : undefined}
         onConfirm={() => {
-          if (pending) transition.mutate(pending)
+          if (pending && !resumeBlocked) transition.mutate(pending)
         }}
-      />
+      >
+        {pending === 'resume' && <EmailVerificationNotice ref={noticeRef} action="resume this campaign" />}
+      </ConfirmDialog>
     </div>
   )
 }

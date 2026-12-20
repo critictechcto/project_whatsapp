@@ -6,6 +6,8 @@ import type { Invitation } from '../../../api/types'
 import { Button, DropdownMenu, EmptyState, Table, useToast, type Column } from '../../../components/app'
 import { formatDate } from '../../../lib/datetime'
 import { useWorkspace } from '../../../lib/workspace'
+import { useEmailVerification } from '../auth/emailVerification'
+import { EmailVerificationDialog } from '../auth/EmailVerificationNotice'
 import { FormError } from '../auth/FormError'
 import { ConfirmDialog } from '../settings/ui/ConfirmDialog'
 import { actionErrorMessage } from '../settings/ui/hooks'
@@ -24,6 +26,8 @@ export function InvitationsPanel({ query, onInvite }: InvitationsPanelProps) {
   const { toast } = useToast()
   const [revoking, setRevoking] = useState<Invitation | null>(null)
   const [changingRole, setChangingRole] = useState<Invitation | null>(null)
+  const { blocked, handleRejection } = useEmailVerification()
+  const [verifyOpen, setVerifyOpen] = useState(false)
 
   // There is no resend endpoint: creating an invitation for the same email replaces the open one
   // and sends a fresh link.
@@ -34,7 +38,10 @@ export function InvitationsPanel({ query, onInvite }: InvitationsPanelProps) {
       void queryClient.invalidateQueries({ queryKey: teamKeys.all(workspaceId) })
       toast({ title: `Invitation resent to ${invitation.email}`, description: 'The earlier link no longer works.', tone: 'success' })
     },
-    onError: (error) => toast({ title: "Couldn't resend the invitation", description: actionErrorMessage(error), tone: 'error' }),
+    onError: (error) => {
+      if (handleRejection(error)) setVerifyOpen(true)
+      else toast({ title: "Couldn't resend the invitation", description: actionErrorMessage(error), tone: 'error' })
+    },
   })
 
   const revoke = useMutation({
@@ -111,7 +118,7 @@ export function InvitationsPanel({ query, onInvite }: InvitationsPanelProps) {
               label: 'Resend invitation',
               icon: <RotateCw className="size-4" aria-hidden="true" />,
               disabled: resend.isPending,
-              onSelect: () => resend.mutate(invitation),
+              onSelect: () => (blocked ? setVerifyOpen(true) : resend.mutate(invitation)),
             },
             {
               id: 'revoke',
@@ -178,6 +185,8 @@ export function InvitationsPanel({ query, onInvite }: InvitationsPanelProps) {
           onClose={() => setChangingRole(null)}
         />
       )}
+
+      <EmailVerificationDialog action="resend this invitation" open={verifyOpen} onClose={() => setVerifyOpen(false)} />
 
       <ConfirmDialog
         open={revoking !== null}

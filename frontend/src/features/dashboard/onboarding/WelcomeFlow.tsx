@@ -240,6 +240,7 @@ export function WelcomeFlow({ onboarding }: { onboarding: Onboarding }) {
                       What you'll need to connect WhatsApp
                     </h2>
                     <ul className="mt-2 flex list-disc flex-col gap-1 pl-5 text-[13px] text-ink-2">
+                      {me.data?.email_verification_required && <li>A confirmed email address: open the link in our email to you</li>}
                       <li>A phone number that can receive an SMS or a voice call</li>
                       <li>Access to your business's Facebook account</li>
                       <li>Your business details, such as its name and address</li>

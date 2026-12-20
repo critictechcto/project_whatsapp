@@ -6,6 +6,8 @@ import { queryKeys } from '../../../api/queryKeys'
 import { DropdownMenu, StatusBadge, useToast } from '../../../components/app'
 import { formatRelative } from '../../../lib/datetime'
 import { useWorkspace } from '../../../lib/workspace'
+import { useEmailVerification } from '../auth/emailVerification'
+import { EmailVerificationDialog } from '../auth/EmailVerificationNotice'
 import { FormError } from '../auth/FormError'
 import { ConfirmDialog } from '../settings/ui/ConfirmDialog'
 import { actionErrorMessage } from '../settings/ui/hooks'
@@ -21,6 +23,8 @@ export function AccountCard({ account }: { account: WhatsAppAccount }) {
   const queryClient = useQueryClient()
   const { toast } = useToast()
   const [confirmDisconnect, setConfirmDisconnect] = useState(false)
+  const { handleRejection } = useEmailVerification()
+  const [verifyOpen, setVerifyOpen] = useState(false)
   const name = account.name || 'WhatsApp Business Account'
   const onboarding = onboardingBadges[account.onboarding_status]
 
@@ -32,7 +36,11 @@ export function AccountCard({ account }: { account: WhatsAppAccount }) {
       void refreshWorkspace()
       toast({ title: 'Synced with Meta', description: 'Numbers, quality ratings and limits are up to date.', tone: 'success' })
     },
-    onError: (error) => toast({ title: "Couldn't sync with Meta", description: actionErrorMessage(error), tone: 'error' }),
+    onError: (error) => {
+      // The API refuses only while the account or a number hasn't finished connecting.
+      if (handleRejection(error)) setVerifyOpen(true)
+      else toast({ title: "Couldn't sync with Meta", description: actionErrorMessage(error), tone: 'error' })
+    },
   })
 
   const disconnect = useMutation({
@@ -110,6 +118,8 @@ export function AccountCard({ account }: { account: WhatsAppAccount }) {
         )}
         <PhoneNumbersTable numbers={account.phone_numbers} />
       </div>
+
+      <EmailVerificationDialog action="finish connecting this account" open={verifyOpen} onClose={() => setVerifyOpen(false)} />
 
       <ConfirmDialog
         open={confirmDisconnect}

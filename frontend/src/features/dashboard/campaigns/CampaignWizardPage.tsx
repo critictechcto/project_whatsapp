@@ -9,6 +9,8 @@ import { applyApiErrorToForm, errorMessage, flattenDetails, isApiError } from '.
 import type { MessageTemplate } from '../../../api/types'
 import { Button, buttonClasses, EmptyState, PageHeader, PageSpinner, templateKeys, useToast } from '../../../components/app'
 import { useWorkspace } from '../../../lib/workspace'
+import { useEmailVerification } from '../auth/emailVerification'
+import { EmailVerificationNotice } from '../auth/EmailVerificationNotice'
 import { campaignKeys, storeCampaign, useCampaign, type Campaign } from './api'
 import { campaignError, type FriendlyError } from './campaignErrors'
 import { Notice } from './components/Notice'
@@ -83,6 +85,9 @@ function CampaignWizard({ campaign }: { campaign: Campaign | null }) {
   const firstRender = useRef(true)
   const [busy, setBusy] = useState<'save' | 'launch' | null>(null)
   const [alert, setAlert] = useState<FriendlyError | null>(null)
+  const { blocked, handleRejection } = useEmailVerification()
+  const noticeRef = useRef<HTMLDivElement>(null)
+  const isScheduled = campaign?.status === 'scheduled'
 
   const requested = wizardSteps.findIndex((step) => step.id === searchParams.get('step'))
   const current = campaignId && requested > 0 ? requested : 0
@@ -145,7 +150,13 @@ function CampaignWizard({ campaign }: { campaign: Campaign | null }) {
       void queryClient.invalidateQueries({ queryKey: campaignKeys.lists(workspaceId) })
       return saved.id
     } catch (error) {
-      showError(error)
+      if (handleRejection(error)) {
+        // Only a scheduled campaign is refused here; re-read it in case we still hold a draft.
+        if (campaignId) void queryClient.invalidateQueries({ queryKey: campaignKeys.detail(workspaceId, campaignId) })
+        noticeRef.current?.focus()
+      } else {
+        showError(error)
+      }
       return null
     } finally {
       setBusy(null)
@@ -183,7 +194,7 @@ function CampaignWizard({ campaign }: { campaign: Campaign | null }) {
   }
 
   async function launch() {
-    if (!campaignId || busy) return
+    if (!campaignId || busy || blocked) return
     setAlert(null)
     clearErrors('root')
     syncMapping()
@@ -215,7 +226,7 @@ function CampaignWizard({ campaign }: { campaign: Campaign | null }) {
         description: launched.status === 'scheduled' ? 'It starts sending at the time you chose.' : 'Delivery updates appear on this page as Meta reports them.',
       })
     } catch (error) {
-      showError(error)
+      if (!handleRejection(error)) showError(error)
       setBusy(null)
     }
   }
@@ -278,6 +289,17 @@ function CampaignWizard({ campaign }: { campaign: Campaign | null }) {
             {step.id === 'review' && <ReviewStep campaignId={campaignId} />}
           </div>
 
+          {/* Drafts save without a confirmed email; every change to a scheduled campaign needs one. */}
+          {(isReview || isScheduled) && (
+            <EmailVerificationNotice
+              ref={noticeRef}
+              action={isScheduled ? 'change this scheduled campaign' : scheduleMode === 'later' ? 'schedule this campaign' : 'launch this campaign'}
+              className="mt-6"
+            >
+              {!isScheduled && 'Your draft is saved.'}
+            </EmailVerificationNotice>
+          )}
+
           <div className="mt-6 flex flex-col-reverse gap-2 border-t border-line-2 pt-4 sm:flex-row sm:items-center sm:justify-between">
             {current > 0 ? (
               <Button variant="secondary" icon={<ArrowLeft className="size-4" aria-hidden="true" />} onClick={() => void goTo(current - 1)} disabled={busy !== null}>
@@ -289,7 +311,7 @@ function CampaignWizard({ campaign }: { campaign: Campaign | null }) {
               </Link>
             )}
             {isReview ? (
-              <Button type="submit" loading={busy === 'launch'} disabled={busy === 'save'}>
+              <Button type="submit" loading={busy === 'launch'} disabled={busy === 'save' || blocked}>
                 {scheduleMode === 'later' ? 'Schedule campaign' : 'Launch campaign'}
               </Button>
             ) : (
