@@ -136,6 +136,10 @@ export function PrivacyPage() {
             <strong className="font-semibold">Resend</strong> — to deliver service emails such as sign-up
             verification, password resets and invitations.
           </li>
+          <li>
+            <strong className="font-semibold">Google</strong> — Google Analytics and Google Tag Manager, for statistics
+            about visits to our public website ({site.domain}) only. They are not used in the {name} dashboard.
+          </li>
         </BulletList>
         <p>
           We may also disclose data when the law requires it, for example to comply with a valid order from a court or
@@ -145,10 +149,24 @@ export function PrivacyPage() {
 
       <ProseSection id="cookies" title="Cookies and local storage">
         <p>
-          The marketing site does not use advertising or tracking cookies. When you sign in to the dashboard, we set
-          one essential cookie that keeps you signed in; it cannot be read by page scripts and signing out removes it.
-          The dashboard also keeps a small marker in your browser’s local storage that records that you are signed in,
-          with no personal data in it. The short-lived access token stays in memory only.
+          Our public website ({site.domain}) uses Google Analytics, loaded through Google Tag Manager, to understand
+          how visitors use the site, for example which pages they visit, their approximate location, and their device
+          and browser. Google may set cookies such as <code className="font-mono text-[0.9em]">_ga</code> for this. We
+          do not use advertising or remarketing cookies. The {name} dashboard (app.{site.domain}) does not load Google
+          Analytics or Tag Manager.
+        </p>
+        <p>
+          You can block these cookies in your browser settings, or install Google’s{' '}
+          <TextLink href="https://tools.google.com/dlpage/gaoptout" external>
+            Google Analytics opt-out browser add-on
+          </TextLink>
+          .
+        </p>
+        <p>
+          When you sign in to the dashboard, we set one essential cookie that keeps you signed in; it cannot be read
+          by page scripts and signing out removes it. The dashboard also keeps a small marker in your browser’s local
+          storage that records that you are signed in, with no personal data in it. The short-lived access token stays
+          in memory only.
         </p>
       </ProseSection>
 

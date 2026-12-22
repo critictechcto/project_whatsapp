@@ -79,6 +79,21 @@ describe('site pages', () => {
     expect(await screen.findByRole('heading', { name: 'Deleting data received from Meta' })).toBeInTheDocument()
   })
 
+  it('privacy says the public website uses Google Analytics and the dashboard does not', async () => {
+    visit('/privacy/')
+    const cookies = (await screen.findByRole('heading', { name: 'Cookies and local storage' })).closest('section')!
+    expect(cookies).toHaveTextContent(`Our public website (${site.domain}) uses Google Analytics, loaded through Google Tag Manager`)
+    expect(cookies).toHaveTextContent('We do not use advertising or remarketing cookies.')
+    expect(cookies).toHaveTextContent(`dashboard (app.${site.domain}) does not load Google Analytics or Tag Manager`)
+    expect(cookies).not.toHaveTextContent('does not use advertising or tracking cookies')
+    expect(screen.getByRole('link', { name: 'Google Analytics opt-out browser add-on' })).toHaveAttribute(
+      'href',
+      'https://tools.google.com/dlpage/gaoptout',
+    )
+    const sharing = screen.getByRole('heading', { name: 'Who we share data with' }).closest('section')!
+    expect(sharing).toHaveTextContent('Google — Google Analytics and Google Tag Manager, for statistics about visits to our public website')
+  })
+
   it('sets the document title and restores it on unmount', async () => {
     document.title = 'Landing'
     const view = visit('/privacy/')
