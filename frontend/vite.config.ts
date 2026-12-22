@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { gtmId, LOADER_FILE, loaderSource } from './scripts/gtm.mjs'
 
 /** Normalises VITE_BASE to an absolute path with leading and trailing slashes. */
 function resolveBase(raw: string | undefined) {
@@ -50,6 +51,28 @@ function preloadFonts(): Plugin {
   }
 }
 
+/**
+ * Google Tag Manager on the public site when VITE_GTM_ID is set (scripts/gtm.mjs): emits the loader
+ * and adds it to index.html, which every built page starts from. Off in dev and app-only builds.
+ */
+function googleTagManager(env: Record<string, string>): Plugin {
+  const id = gtmId(env)
+  let base = '/'
+  return {
+    name: 'upchatz:gtm',
+    apply: (_config, { command, isSsrBuild }) => command === 'build' && !isSsrBuild && id !== '',
+    configResolved(config) {
+      base = config.base
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: LOADER_FILE, source: loaderSource(id, base) })
+    },
+    transformIndexHtml: () => [
+      { tag: 'script', attrs: { async: true, src: `${base}${LOADER_FILE}` }, injectTo: 'head' as const },
+    ],
+  }
+}
+
 export default defineConfig(({ mode, isSsrBuild }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_')
 
@@ -57,7 +80,7 @@ export default defineConfig(({ mode, isSsrBuild }) => {
     // Absolute base so deep links like /app/w/<id>/inbox resolve assets correctly.
     // GitHub Pages (project site) builds with VITE_BASE=/<repo>/; a custom domain uses '/'.
     base: resolveBase(env.VITE_BASE ?? process.env.VITE_BASE),
-    plugins: [react(), tailwindcss(), preloadFonts()],
+    plugins: [react(), tailwindcss(), preloadFonts(), googleTagManager(env)],
     // No manualChunks: grouping recharts/msw pulled shared deps (React) into those groups and made
     // the landing entry import them. Dynamic imports alone keep the dashboard, charts
     // (components/app/charts/LazyTrendChart) and MSW (App.tsx, mock mode only) out of the landing bundle.

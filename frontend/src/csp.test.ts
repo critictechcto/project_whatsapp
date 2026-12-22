@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { buildDirectives, injectCsp, inlineScriptHashes, verifyCsp } from '../scripts/csp.mjs'
+import { gtmId, loaderSource } from '../scripts/gtm.mjs'
 
 // index.html as vite build emits it for VITE_BASE=/ (the only build-time substitution in it).
 const template = readFileSync(path.resolve(__dirname, '../index.html'), 'utf8').replaceAll('%BASE_URL%', '/')
@@ -89,6 +90,52 @@ describe('build CSP', () => {
     expect(() => buildDirectives({ VITE_MEDIA_ORIGINS: "'unsafe-inline'" }, [])).toThrow(/VITE_MEDIA_ORIGINS/)
     expect(() => buildDirectives({ VITE_CSP_EXTRA_CONNECT: 'https://x.com/path' }, [])).toThrow(/VITE_CSP_EXTRA_CONNECT/)
     expect(() => buildDirectives({ VITE_API_URL: 'not a url' }, [])).toThrow(/VITE_API_URL/)
+  })
+
+  it('allows Google Tag Manager and GA4 only when VITE_GTM_ID is set and the build is not app-only', () => {
+    const off = buildDirectives({ VITE_API_MODE: 'mock' }, [])
+    const on = buildDirectives({ VITE_API_MODE: 'mock', VITE_GTM_ID: 'GTM-PD8CNKTR' }, [])
+    const appOnly = buildDirectives({ VITE_API_MODE: 'live', VITE_APP_ONLY: 'true', VITE_GTM_ID: 'GTM-PD8CNKTR' }, [])
+    expect(off['script-src']).toEqual(["'self'"])
+    expect(on['script-src']).toEqual(["'self'", 'https://www.googletagmanager.com'])
+    expect(on['connect-src']).toEqual(["'self'", 'https://www.googletagmanager.com', 'https://*.google-analytics.com', 'https://*.analytics.google.com', 'https://www.google.com'])
+    expect(on['img-src']).toEqual(["'self'", 'data:', 'blob:', 'https://www.googletagmanager.com', 'https://*.google-analytics.com', 'https://www.google.com'])
+    expect(on['frame-src']).toEqual(["'none'"])
+    expect(on['script-src']).not.toContain("'unsafe-eval'")
+    for (const directive of ['script-src', 'connect-src', 'img-src']) {
+      expect(appOnly[directive].join(' ')).not.toMatch(/google/)
+    }
+    expect(() => buildDirectives({ VITE_GTM_ID: 'GTM-1"><script>' }, [])).toThrow(/VITE_GTM_ID/)
+  })
+
+  it('loads GTM after the page, never on /app paths', () => {
+    expect(gtmId({ VITE_GTM_ID: ' GTM-PD8CNKTR ' })).toBe('GTM-PD8CNKTR')
+    expect(gtmId({ VITE_GTM_ID: '' })).toBe('')
+    expect(gtmId({ VITE_GTM_ID: 'GTM-PD8CNKTR', VITE_APP_ONLY: 'true' })).toBe('')
+
+    const run = (pathname: string, readyState = 'loading') => {
+      const appended: { src: string; async: boolean }[] = []
+      const listeners: Record<string, () => void> = {}
+      const w = { location: { pathname }, dataLayer: undefined as unknown[] | undefined, addEventListener: (type: string, fn: () => void) => (listeners[type] = fn) }
+      const d = { readyState, createElement: () => ({ src: '', async: false }), head: { appendChild: (s: { src: string; async: boolean }) => appended.push(s) } }
+      new Function('window', 'document', loaderSource('GTM-PD8CNKTR', '/'))(w, d)
+      return { w, appended, listeners }
+    }
+
+    for (const pathname of ['/app', '/app/', '/app/w/1/inbox']) {
+      const { w, appended, listeners } = run(pathname, 'complete')
+      expect(w.dataLayer).toBeUndefined()
+      expect(appended).toEqual([])
+      expect(listeners).toEqual({})
+    }
+
+    const page = run('/privacy/')
+    expect(page.w.dataLayer).toEqual([expect.objectContaining({ event: 'gtm.js', 'gtm.start': expect.any(Number) })])
+    expect(page.appended).toEqual([])
+    page.listeners.load()
+    expect(page.appended).toEqual([{ src: 'https://www.googletagmanager.com/gtm.js?id=GTM-PD8CNKTR', async: true }])
+
+    expect(run('/apps', 'complete').appended).toHaveLength(1)
   })
 
   it('skips external scripts when hashing', () => {

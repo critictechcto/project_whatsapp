@@ -34,6 +34,8 @@ jobs:
       VITE_API_MODE: mock
       VITE_APP_URL: https://app.upchatz.com
       VITE_PRICING_API_URL: https://app.upchatz.com
+      # Google Tag Manager on the public pages only (scripts/gtm.mjs); the dashboard build never sets it.
+      VITE_GTM_ID: GTM-PD8CNKTR
     steps:
       - uses: actions/checkout@v7
 

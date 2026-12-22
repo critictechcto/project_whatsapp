@@ -14,6 +14,7 @@
 //   cannot cover them. Injected CSS cannot run script, and what it could load or leak through
 //   url() is limited by img-src, font-src and connect-src below.
 import { createHash } from 'node:crypto'
+import { GTM_HOSTS, gtmId } from './gtm.mjs'
 
 /** Third parties the live dashboard loads (lib/integrations). Mock builds load none of them. */
 export const THIRD_PARTY = {
@@ -101,10 +102,12 @@ const unique = (items) => [...new Set(items)]
  *   that the landing pricing section calls; allowed in mock builds too.
  * - VITE_MEDIA_ORIGINS: hosts of product images (PUBLIC_MEDIA_BASE_URL, Spaces), for img-src.
  * - VITE_CSP_EXTRA_CONNECT: any other origin the dashboard must call.
+ * - VITE_GTM_ID: Google Tag Manager on the public site (scripts/gtm.mjs), in mock and live builds
+ *   alike; never in app-only builds.
  */
 export function buildDirectives(env, scriptHashes) {
   const mock = env.VITE_API_MODE === 'mock'
-  const parties = mock ? [] : Object.values(THIRD_PARTY)
+  const parties = [...(mock ? [] : Object.values(THIRD_PARTY)), ...(gtmId(env) ? [GTM_HOSTS] : [])]
   const pick = (key) => parties.flatMap((party) => party[key] ?? [])
   const api = originOf(env.VITE_API_URL, 'VITE_API_URL')
   const ws = originOf(env.VITE_WS_URL, 'VITE_WS_URL')
