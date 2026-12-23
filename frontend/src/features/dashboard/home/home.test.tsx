@@ -178,6 +178,8 @@ function useHomeMocks({
         can_send: true,
         trial_offer: { can_buy_trial: false, trial_unavailable_reason: 'not_needed', trial: null, purchased: false, trial_ends_at: null, offer: null, offer_used: false },
         next_charge: null,
+        offer_month: null,
+        scheduled_plan: null,
       } as Schemas['Subscription'])
     }),
     http.get('/api/v1/workspaces/invitations/', ({ response }) =>

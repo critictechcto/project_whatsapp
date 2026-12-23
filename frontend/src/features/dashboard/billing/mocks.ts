@@ -35,7 +35,7 @@ type CheckoutTerms = Schemas['CheckoutTerms']
 type FirstMonthOffer = Schemas['FirstMonthOffer']
 
 /** What the mock stores; the API adds the derived fields (`present`). */
-type StoredSubscription = Omit<Subscription, 'auto_renews' | 'gst_rate_percent' | 'checkout_provider' | 'can_send' | 'trial_offer' | 'next_charge'>
+type StoredSubscription = Omit<Subscription, 'auto_renews' | 'gst_rate_percent' | 'checkout_provider' | 'can_send' | 'trial_offer' | 'next_charge' | 'offer_month' | 'scheduled_plan'>
 
 /** Mock supplier state (Karnataka): same-state customers get CGST + SGST, others IGST. */
 const SUPPLIER_STATE = '29'
@@ -103,6 +103,8 @@ type BillingRecord = {
   recurringPaise: number | null
   /** End of the discounted first month while it runs (no full charge yet). */
   offerPeriodEnd: string | null
+  /** Discount and amount of the confirmed discounted first month. */
+  offerPaid: { percent: number; paidPaise: number } | null
 }
 
 const emptyProfile: Profile = {
@@ -148,6 +150,7 @@ function newRecord(subscription: StoredSubscription): BillingRecord {
     trialUsedElsewhere: false,
     recurringPaise: null,
     offerPeriodEnd: null,
+    offerPaid: null,
   }
 }
 
@@ -361,6 +364,13 @@ function trialOffer(record: BillingRecord): Schemas['TrialOffer'] {
   }
 }
 
+function offerMonth(record: BillingRecord): Subscription['offer_month'] {
+  const { subscription } = record
+  const current = subscription.status === 'active' && subscription.payment_mode === 'autopay'
+  if (!current || !record.offerPaid || record.offerPeriodEnd !== subscription.current_period_end) return null
+  return { discount_percent: record.offerPaid.percent, paid_paise: record.offerPaid.paidPaise }
+}
+
 function nextCharge(record: BillingRecord): Subscription['next_charge'] {
   if (record.scheduled?.startsAt) return { at: record.scheduled.startsAt, amount_paise: record.scheduled.recurringPaise }
   const { subscription } = record
@@ -381,6 +391,10 @@ function present(record: BillingRecord): Subscription {
     can_send: subscription.status !== 'awaiting_payment',
     trial_offer: trialOffer(record),
     next_charge: nextCharge(record),
+    offer_month: offerMonth(record),
+    scheduled_plan: record.scheduled?.startsAt
+      ? { plan_id: record.scheduled.plan.id, interval: record.scheduled.interval, starts_at: record.scheduled.startsAt }
+      : null,
   }
 }
 
@@ -434,6 +448,7 @@ function confirmOffer(record: BillingRecord, checkout: AutopayCheckout) {
   addInvoice(record, checkout.listPaise, now, end, { listPaise: checkout.listPaise, discountPaise })
   if (record.trial) record.trial.offerUsedAt = now.toISOString()
   record.offerPeriodEnd = end.toISOString()
+  record.offerPaid = { percent: checkout.discountPercent ?? 0, paidPaise: checkout.firstChargePaise }
   record.checkout = null
 }
 

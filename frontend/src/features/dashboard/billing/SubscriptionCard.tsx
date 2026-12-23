@@ -10,7 +10,7 @@ import { SectionCard } from '../settings/ui/SectionCard'
 import { CancelSubscriptionDialog } from './CancelSubscriptionDialog'
 import { formatPaise, formatPlanPrice, gstSuffix } from './money'
 import { daysUntil, intervalLabels, isFutureDate, isRetiredPlan, planPricePaise, type Subscription } from './plans'
-import { useInvoices, usePlans, useSubscription } from './queries'
+import { usePlans, useSubscription } from './queries'
 import { trialHeadline } from './sendGate'
 import { isAwaitingPayment, offerMonthOf, trialUnavailableText } from './trial'
 import { StartTrialButton } from './TrialGate'
@@ -73,9 +73,7 @@ function SubscriptionDetails({ subscription }: { subscription: Subscription }) {
   // Null when the plan's interval can't be bought right now (no Razorpay plan, or Razorpay unreachable).
   const planPrice = planPricePaise(plan, interval)
   const daysLeft = prepaid && status === 'active' && !subscription.cancel_at_period_end ? daysUntil(subscription.current_period_end) : null
-  // The discounted first month shows what was paid; invoices are readable by admins and owners.
-  const invoices = useInvoices({ enabled: can('admin') && Boolean(subscription.trial_offer?.offer_used) })
-  const offerMonth = offerMonthOf(subscription, invoices.items)
+  const offerMonth = offerMonthOf(subscription)
   const awaiting = isAwaitingPayment(subscription)
   const paidTrial = status === 'trialing' && Boolean(subscription.trial_offer?.purchased)
   const offer = subscription.trial_offer?.offer ?? null

@@ -328,6 +328,8 @@ describe('billing', () => {
             offer_used: false,
           },
           next_charge: null,
+          offer_month: null,
+          scheduled_plan: null,
         } satisfies Schemas['Subscription']),
       ),
     )

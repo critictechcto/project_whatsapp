@@ -63,23 +63,11 @@ export function addDays(days: number, from: number = Date.now()): string {
   return new Date(from + days * 86_400_000).toISOString()
 }
 
-/** The first month of an offer checkout: what was paid and at what discount (from its invoice). */
-export type OfferMonth = { percent: number; paidPaise: number; listPaise: number }
+/** The discounted first month of an offer checkout: what was paid and at what discount. */
+export type OfferMonth = { percent: number; paidPaise: number }
 
-/**
- * The running period is a discounted first month when the workspace used its offer and an invoice
- * with a discount covers the current period. Null otherwise (and for roles that can't read invoices).
- */
-export function offerMonthOf(subscription: Subscription, invoices: readonly Schemas['Invoice'][]): OfferMonth | null {
-  if (subscription.status !== 'active' || subscription.payment_mode !== 'autopay' || !subscription.trial_offer?.offer_used) return null
-  const end = subscription.current_period_end
-  if (!end) return null
-  const sameDay = (iso: string | null) => Boolean(iso) && Math.abs(new Date(iso as string).getTime() - new Date(end).getTime()) < 86_400_000
-  const invoice = invoices.find((item) => item.discount_paise > 0 && item.list_price_paise && sameDay(item.period_end))
-  if (!invoice || !invoice.list_price_paise) return null
-  return {
-    percent: Math.round((invoice.discount_paise * 100) / invoice.list_price_paise),
-    paidPaise: invoice.total_paise,
-    listPaise: invoice.list_price_paise,
-  }
+/** The running period is the discounted first month (`Subscription.offer_month`); null otherwise. */
+export function offerMonthOf(subscription: Subscription): OfferMonth | null {
+  const offer = subscription.offer_month
+  return offer ? { percent: offer.discount_percent, paidPaise: offer.paid_paise } : null
 }
