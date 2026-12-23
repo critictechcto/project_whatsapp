@@ -692,7 +692,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description What a promo code takes off one month paid once, per plan. Changes and reserves nothing. 409 promo_code_invalid, promo_code_not_applicable, promo_code_expired, promo_code_already_used, promo_code_new_customers_only, promo_code_used_up or promo_code_wrong_plan. Throttled per user and workspace, together with checkouts that carry a code. */
+        /** @description Promo codes are switched off for customers: always 400 promo_codes_unavailable. (Before: what a promo code takes off one month paid once, per plan. Changes and reserves nothing. 409 promo_code_invalid, promo_code_not_applicable, promo_code_expired, promo_code_already_used, promo_code_new_customers_only, promo_code_used_up or promo_code_wrong_plan. Throttled per user and workspace, together with checkouts that carry a code. */
         post: operations["billing_promo_codes_check_create"];
         delete?: never;
         options?: never;
@@ -760,7 +760,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Start a checkout on the configured gateway. payment_mode autopay (the Razorpay default) creates a Razorpay subscription; one_time (the only mode on Cashfree) creates an order for one prepaid period, on Razorpay or Cashfree. 409 subscription_active while an auto-pay subscription is active, or for auto-pay while a prepaid period runs; an active prepaid plan may pay once again to renew or change plan. With promo_code, a new customer pays less for one month (monthly, one_time, Razorpay); the promo_code_* errors are those of promo-codes/check, and 409 already_paid means an earlier payment with the code has just been confirmed. */
+        /** @description Start an auto-pay checkout (a Razorpay subscription). Plans are paid by auto-pay only: payment_mode one_time gives 400 invalid ("Plans are paid by auto-pay."), a non-empty promo_code gives 400 promo_codes_unavailable. Monthly with an available first-month offer creates an offer checkout; terms says what is charged today and next. 409 subscription_active while an auto-pay plan is active and not cancelled (cancel first; the new plan starts at the old period end). 409 billing_profile_required, plan_unavailable. */
         post: operations["billing_subscription_checkout_create"];
         delete?: never;
         options?: never;
@@ -779,6 +779,23 @@ export interface paths {
         put?: never;
         /** @description One-time payments (Cashfree order_id, or Razorpay razorpay_order_id with the payment id and signature): ask the gateway for the order and activate the prepaid plan once it is paid; 409 payment_not_completed otherwise. Razorpay auto-pay (razorpay_subscription_id): verify the Checkout signature; the status may stay pending until the webhook. */
         post: operations["billing_subscription_verify_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/trial/checkout/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Owner only. Start the paid trial: a Razorpay order for the trial price (order mode); verify it through subscription/verify/ with razorpay_order_id. 409 billing_profile_required, trial_already_used, trial_not_available (not on sale, or the status isn't awaiting_payment) or already_paid (an earlier payment of the open order was confirmed); 503 upstream_unavailable. */
+        post: operations["billing_trial_checkout_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3187,6 +3204,23 @@ export interface components {
             readonly mode: (components["schemas"]["CashfreeModeEnum"] | components["schemas"]["NullEnum"]) | null;
             /** @description One-time payments: the amount charged (GST-inclusive when GST is on). */
             readonly amount_paise: number | null;
+            /** @description Razorpay auto-pay plan checkouts: what is charged today and next; null for orders (the trial). */
+            readonly terms: components["schemas"]["CheckoutTerms"] | null;
+        };
+        /** @description What a plan checkout charges, shown before Razorpay Checkout opens. */
+        CheckoutTerms: {
+            /** @description Charged when the mandate is approved (GST-inclusive): the offer price for an offer checkout, the plan amount otherwise; 0 when the new plan starts after the current one ends. */
+            readonly amount_today_paise: number;
+            /** Format: date-time */
+            readonly next_charge_at: string;
+            /** @description The full plan amount (GST-inclusive), charged by auto-pay from next_charge_at. */
+            readonly next_charge_paise: number;
+            readonly interval: components["schemas"]["BillingIntervalEnum"];
+            /** @description The first-month discount, or null without an offer. */
+            readonly discount_percent: number | null;
+            readonly cancel_hint: string;
+            /** @description Extra information, e.g. that Razorpay may place a small refundable check to approve the mandate. */
+            readonly note?: string | null;
         };
         /**
          * @description One of: ``order_id`` (Cashfree); ``razorpay_payment_id`` + ``razorpay_order_id`` +
@@ -5482,6 +5516,8 @@ export interface components {
             /** @description null means unlimited. */
             readonly limits: components["schemas"]["PlanLimits"];
             readonly features: string[];
+            /** @description The calling workspace's first-month offer on this plan (monthly only); null otherwise and on public-plans. */
+            readonly first_month_offer: components["schemas"]["FirstMonthOffer"] | null;
         };
         PlanLimits: {
             readonly whatsapp_numbers: number | null;
@@ -5688,6 +5724,17 @@ export interface components {
             readonly plans: components["schemas"]["Plan"][];
             /** @description Meta's message rates, for the landing page cost calculator. */
             readonly meta_rates: components["schemas"]["MetaRates"];
+            /** @description The paid trial on sale now; null when it isn't on sale. */
+            readonly trial: components["schemas"]["PublicTrial"] | null;
+        };
+        PublicTrial: {
+            /** @description Before GST. */
+            readonly price_paise: number;
+            /** @description Charged with GST at the seller's own state (display only). */
+            readonly amount_paise: number;
+            readonly days: number;
+            readonly first_month_discount_percent: number;
+            readonly offer_days_after_trial: number;
         };
         /**
          * @description * `pending` - pending
@@ -5868,9 +5915,68 @@ export interface components {
             readonly gst_rate_percent: number;
             /** @description The gateway a new checkout uses. */
             readonly checkout_provider: components["schemas"]["PaymentProviderEnum"];
+            /** @description False only while awaiting_payment: nothing can be sent until the trial or a plan is paid. */
+            readonly can_send: boolean;
+            readonly trial_offer: components["schemas"]["TrialOffer"];
+            /** @description The next auto-pay charge (auto-pay plans and offer months); null otherwise. */
+            readonly next_charge: components["schemas"]["NextCharge"] | null;
+        };
+        NextCharge: {
+            /** Format: date-time */
+            readonly at: string;
+            /** @description GST-inclusive. */
+            readonly amount_paise: number;
+        };
+        TrialOffer: {
+            /** @description Status awaiting_payment, trial on sale, not used by this business. */
+            readonly can_buy_trial: boolean;
+            readonly trial_unavailable_reason: (components["schemas"]["TrialUnavailableReasonEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** @description What buying the trial now costs; null when it can't be bought. */
+            readonly trial: components["schemas"]["TrialPrice"] | null;
+            readonly purchased: boolean;
+            /** Format: date-time */
+            readonly trial_ends_at: string | null;
+            /** @description Present while the first-month offer can be used. */
+            readonly offer: components["schemas"]["TrialOfferWindow"] | null;
+            readonly offer_used: boolean;
+        };
+        TrialPrice: {
+            /** @description Before GST. */
+            readonly price_paise: number;
+            /** @description Charged, GST-inclusive. */
+            readonly amount_paise: number;
+            readonly days: number;
+        };
+        TrialOfferWindow: {
+            readonly discount_percent: number;
+            /** Format: date-time */
+            readonly ends_at: string;
+            /** Format: date-time */
+            readonly first_period_end_if_bought_now: string;
         };
         /**
-         * @description * `trialing` - trialing
+         * @description * `already_used` - already_used
+         *     * `not_on_sale` - not_on_sale
+         *     * `not_needed` - not_needed
+         * @enum {string}
+         */
+        TrialUnavailableReasonEnum: "already_used" | "not_on_sale" | "not_needed";
+        FirstMonthOffer: {
+            readonly discount_percent: number;
+            /** @description The monthly plan price before GST. */
+            readonly list_price_paise: number;
+            /** @description List price minus the discount, before GST. */
+            readonly subtotal_paise: number;
+            /** @description Charged at approval, GST-inclusive. */
+            readonly first_charge_paise: number;
+            /** Format: date-time */
+            readonly first_period_end: string;
+            /** @description The Razorpay plan amount (GST-inclusive), charged by auto-pay from first_period_end. */
+            readonly recurring_charge_paise: number;
+        };
+        /**
+         * @description * `awaiting_payment` - awaiting_payment
+         *     * `trialing` - trialing
          *     * `pending` - pending
          *     * `active` - active
          *     * `halted` - halted
@@ -5878,7 +5984,7 @@ export interface components {
          *     * `expired` - expired
          * @enum {string}
          */
-        SubscriptionStatusEnum: "trialing" | "pending" | "active" | "halted" | "cancelled" | "expired";
+        SubscriptionStatusEnum: "awaiting_payment" | "trialing" | "pending" | "active" | "halted" | "cancelled" | "expired";
         SyncQueued: {
             queued: string[];
         };
@@ -7612,6 +7718,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Subscription"];
+                };
+            };
+        };
+    };
+    billing_trial_checkout_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckoutSession"];
                 };
             };
         };
