@@ -4,6 +4,7 @@ from django.contrib import admin
 from . import prices, promo_codes
 from .invoices import format_inr
 from .models import (
+    AutopayCheckout,
     BillingOrder,
     BillingProfile,
     Invoice,
@@ -11,6 +12,8 @@ from .models import (
     RazorpayEvent,
     RazorpayPlan,
     Subscription,
+    TrialPurchase,
+    TrialSettings,
     UsageRecord,
 )
 from .promo_admin import rupees
@@ -236,6 +239,7 @@ class PromoCodeUseFilter(admin.SimpleListFilter):
 class BillingOrderAdmin(RupeeAmountsMixin, admin.ModelAdmin):
     list_display = (
         "order_id",
+        "kind",
         "workspace",
         "plan",
         "interval",
@@ -247,7 +251,7 @@ class BillingOrderAdmin(RupeeAmountsMixin, admin.ModelAdmin):
         "paid_at",
         "created_at",
     )
-    list_filter = ("status", PromoCodeUseFilter, "provider", "plan", "interval")
+    list_filter = ("status", "kind", PromoCodeUseFilter, "provider", "plan", "interval")
     list_select_related = ("workspace", "plan", "promo_code")
     search_fields = ("order_id", "payment_id", "promo_code__code")
     raw_id_fields = ("workspace",)
@@ -291,3 +295,102 @@ class RazorpayEventAdmin(admin.ModelAdmin):
 class UsageRecordAdmin(admin.ModelAdmin):
     list_display = ("workspace", "metric", "amount", "key", "created_at")
     raw_id_fields = ("workspace",)
+
+
+@admin.register(TrialSettings)
+class TrialSettingsAdmin(admin.ModelAdmin):
+    """One row: the trial's price, length and first-month offer. Changes apply to new purchases
+    only; every purchase keeps the values it was sold with."""
+
+    list_display = (
+        "__str__",
+        "trial_price",
+        "trial_days",
+        "first_month_discount_percent",
+        "offer_days_after_trial",
+        "trial_on_sale",
+        "updated_at",
+    )
+    fields = (
+        "trial_on_sale",
+        "trial_price_paise",
+        "trial_price",
+        "trial_days",
+        "first_month_discount_percent",
+        "offer_days_after_trial",
+    )
+    readonly_fields = ("trial_price",)
+    trial_price = rupees("trial_price_paise", "Trial price (before GST)")
+
+    def has_add_permission(self, request) -> bool:
+        return not TrialSettings.objects.exists() and super().has_add_permission(request)
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False
+
+    def changelist_view(self, request, extra_context=None):
+        from . import trial
+
+        trial.trial_settings()  # the row always exists, with the defaults
+        return super().changelist_view(request, extra_context)
+
+
+@admin.register(TrialPurchase)
+class TrialPurchaseAdmin(admin.ModelAdmin):
+    list_display = (
+        "trial_started_at",
+        "workspace",
+        "owner_email",
+        "amount",
+        "trial_days",
+        "trial_ends_at",
+        "discount_percent",
+        "offer_ends_at",
+        "offer_used_at",
+    )
+    list_select_related = ("workspace",)
+    search_fields = ("owner_email", "workspace__name", "billing_order__order_id")
+    amount = rupees("amount_paise", "Amount paid")
+
+    def get_readonly_fields(self, request, obj=None):
+        return [field.name for field in self.model._meta.fields] + ["amount"]
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False
+
+
+@admin.register(AutopayCheckout)
+class AutopayCheckoutAdmin(admin.ModelAdmin):
+    list_display = (
+        "razorpay_subscription_id",
+        "workspace",
+        "plan",
+        "interval",
+        "discount_percent",
+        "first_charge",
+        "recurring_charge",
+        "starts_at",
+        "status",
+        "problem",
+        "created_at",
+    )
+    list_filter = ("status", "mechanism", "plan", "interval")
+    list_select_related = ("workspace", "plan")
+    search_fields = ("razorpay_subscription_id", "first_payment_id", "refund_id")
+    first_charge = rupees("first_charge_paise", "Charged at approval")
+    recurring_charge = rupees("recurring_charge_paise", "Charged each period")
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False

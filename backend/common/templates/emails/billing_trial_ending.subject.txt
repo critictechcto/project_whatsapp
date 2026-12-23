@@ -1,0 +1,1 @@
+{% autoescape off %}Your {{ brand }} trial ends {% if ends_tomorrow %}soon{% else %}on {{ trial_ends_on }}{% endif %}{% endautoescape %}

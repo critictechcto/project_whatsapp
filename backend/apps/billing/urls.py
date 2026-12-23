@@ -36,6 +36,11 @@ urlpatterns = [
         name="subscription-verify",
     ),
     path(
+        "trial/checkout/",
+        SubscriptionViewSet.as_view({"post": "trial_checkout"}),
+        name="trial-checkout",
+    ),
+    path(
         "subscription/cancel/",
         SubscriptionViewSet.as_view({"post": "cancel"}),
         name="subscription-cancel",

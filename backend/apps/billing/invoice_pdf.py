@@ -155,7 +155,8 @@ def render(invoice: Invoice) -> bytes:
     totals = []
     taxed = invoice.cgst_paise or invoice.sgst_paise or invoice.igst_paise
     if invoice.discount_paise:
-        totals.append((f"Discount ({invoice.promo_code})", -invoice.discount_paise))
+        label = f"Discount ({invoice.promo_code})" if invoice.promo_code else "Discount"
+        totals.append((label, -invoice.discount_paise))
         if not taxed:
             totals.append(("Subtotal", invoice.subtotal_paise))
     if taxed:

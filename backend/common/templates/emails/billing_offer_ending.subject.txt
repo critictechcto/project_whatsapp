@@ -1,0 +1,1 @@
+{% autoescape off %}Your first-month discount on {{ brand }} ends on {{ offer_ends_on }}{% endautoescape %}

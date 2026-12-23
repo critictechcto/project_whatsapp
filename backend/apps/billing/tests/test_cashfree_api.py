@@ -88,6 +88,7 @@ def test_checkout_creates_a_gst_inclusive_cashfree_order(
         "payment_session_id": "session_fake000001",
         "mode": "sandbox",
         "amount_paise": COMPLETE_MONTHLY_TOTAL,
+        "terms": None,
     }
     [call] = fake_cashfree.calls_to("create_order")
     body = call["body"]

@@ -139,6 +139,8 @@ class Subscription(UUIDTimeStampedModel):
     """A workspace's plan and billing state. Every workspace has one (``services``)."""
 
     class Status(models.TextChoices):
+        # A new workspace before its trial (or a plan) is paid: nothing can be sent.
+        AWAITING_PAYMENT = "awaiting_payment", "Awaiting payment"
         TRIALING = "trialing", "Trialing"
         PENDING = "pending", "Pending"
         ACTIVE = "active", "Active"
@@ -349,7 +351,7 @@ class Invoice(TenantScopedModel):
 
 
 class BillingOrder(TenantScopedModel):
-    """A prepaid plan purchase: one Razorpay or Cashfree order, fulfilled once
+    """A prepaid plan purchase or a paid trial: one Razorpay or Cashfree order, fulfilled once
     (``services.fulfil_order``)."""
 
     class Status(models.TextChoices):
@@ -358,6 +360,13 @@ class BillingOrder(TenantScopedModel):
         FAILED = "failed", "Failed"
         EXPIRED = "expired", "Expired"
 
+    class Kind(models.TextChoices):
+        PLAN = "plan", "Plan"
+        TRIAL = "trial", "Trial"
+
+    kind = models.CharField(
+        max_length=8, choices=Kind.choices, default=Kind.PLAN, db_default=Kind.PLAN
+    )
     provider = models.CharField(max_length=16, choices=BillingProvider.choices)
     # Razorpay's ``order_...`` id, or UpChatz's own Cashfree order id (``upc_...``).
     order_id = models.CharField(max_length=64, unique=True)
@@ -379,9 +388,34 @@ class BillingOrder(TenantScopedModel):
     discount_percent = models.PositiveSmallIntegerField(null=True, blank=True)
     list_price_paise = models.PositiveBigIntegerField(null=True, blank=True)
     discount_paise = models.PositiveBigIntegerField(default=0, db_default=0)
+    # A trial order's snapshot of the trial settings at checkout (null on plan orders).
+    trial_price_paise = models.PositiveIntegerField(null=True, blank=True)
+    trial_days = models.PositiveSmallIntegerField(null=True, blank=True)
+    trial_discount_percent = models.PositiveSmallIntegerField(null=True, blank=True)
+    trial_offer_days_after_trial = models.PositiveSmallIntegerField(null=True, blank=True)
+    # Razorpay ``rfnd_...`` of a full refund (a second trial payment); blank otherwise.
+    refund_id = models.CharField(max_length=64, blank=True, default="", db_default="")
 
     class Meta(TenantScopedModel.Meta):
         constraints = [
+            models.CheckConstraint(
+                condition=Q(
+                    kind="plan",
+                    trial_price_paise__isnull=True,
+                    trial_days__isnull=True,
+                    trial_discount_percent__isnull=True,
+                    trial_offer_days_after_trial__isnull=True,
+                )
+                | Q(
+                    kind="trial",
+                    trial_price_paise__isnull=False,
+                    trial_days__isnull=False,
+                    trial_discount_percent__isnull=False,
+                    trial_offer_days_after_trial__isnull=False,
+                    promo_code__isnull=True,
+                ),
+                name="billing_order_trial_snapshot_complete",
+            ),
             models.CheckConstraint(
                 condition=Q(
                     promo_code__isnull=True,
@@ -561,6 +595,225 @@ class PromoHold(UUIDTimeStampedModel):
 
     def __str__(self) -> str:
         return f"Hold on {self.promo_code_id} for workspace {self.workspace_id}"
+
+
+TRIAL_PRICE_MIN, TRIAL_PRICE_MAX = 100, 99_900
+TRIAL_DAYS_MIN, TRIAL_DAYS_MAX = 1, 30
+OFFER_PERCENT_MIN, OFFER_PERCENT_MAX = 1, 90
+OFFER_DAYS_MIN, OFFER_DAYS_MAX = 0, 30
+
+
+def _between(low: int, high: int, message: str) -> list:
+    return [MinValueValidator(low, message), MaxValueValidator(high, message)]
+
+
+class TrialSettings(models.Model):
+    """The paid trial and the first-month offer (docs/contracts/billing-paid-trial.md). One row
+    (pk 1, :func:`apps.billing.trial.trial_settings`). Every purchase copies these values, so
+    an edit never changes what an earlier customer bought."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    trial_price_paise = models.PositiveIntegerField(
+        "trial price in paise",
+        default=9900,
+        validators=_between(
+            TRIAL_PRICE_MIN, TRIAL_PRICE_MAX, "Enter 100 to 99900 paise (₹1 to ₹999)."
+        ),
+        help_text="What the trial costs before GST, in paise: 9900 is ₹99. Allowed: ₹1 to ₹999.",
+    )
+    trial_days = models.PositiveSmallIntegerField(
+        "trial length in days",
+        default=14,
+        validators=_between(TRIAL_DAYS_MIN, TRIAL_DAYS_MAX, "Enter 1 to 30 days."),
+        help_text="How many days the trial lasts, counted from the payment. 1 to 30.",
+    )
+    first_month_discount_percent = models.PositiveSmallIntegerField(
+        "first-month discount (%)",
+        default=50,
+        validators=_between(
+            OFFER_PERCENT_MIN, OFFER_PERCENT_MAX, "Enter a whole number from 1 to 90."
+        ),
+        help_text="How much is taken off the first month of a monthly plan for businesses that "
+        "bought the trial. A whole number from 1 to 90, without a percent sign.",
+    )
+    offer_days_after_trial = models.PositiveSmallIntegerField(
+        "offer stays open (days after the trial)",
+        default=7,
+        validators=_between(OFFER_DAYS_MIN, OFFER_DAYS_MAX, "Enter 0 to 30 days."),
+        help_text="How long after the trial ends the first-month discount can still be used. "
+        "0 to 30.",
+    )
+    trial_on_sale = models.BooleanField(
+        "trial on sale",
+        default=True,
+        help_text="Untick to stop selling the trial. Businesses that already bought it keep it.",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "trial settings"
+        verbose_name_plural = "trial settings"
+        constraints = [
+            models.CheckConstraint(condition=Q(id=1), name="billing_trial_settings_singleton"),
+            models.CheckConstraint(
+                condition=Q(
+                    trial_price_paise__gte=TRIAL_PRICE_MIN, trial_price_paise__lte=TRIAL_PRICE_MAX
+                ),
+                name="billing_trial_price_range",
+            ),
+            models.CheckConstraint(
+                condition=Q(trial_days__gte=TRIAL_DAYS_MIN, trial_days__lte=TRIAL_DAYS_MAX),
+                name="billing_trial_days_range",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    first_month_discount_percent__gte=OFFER_PERCENT_MIN,
+                    first_month_discount_percent__lte=OFFER_PERCENT_MAX,
+                ),
+                name="billing_trial_discount_range",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    offer_days_after_trial__gte=OFFER_DAYS_MIN,
+                    offer_days_after_trial__lte=OFFER_DAYS_MAX,
+                ),
+                name="billing_trial_offer_days_range",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return "Trial settings"
+
+
+class TrialPurchase(UUIDTimeStampedModel):
+    """A paid trial: one per workspace, with a copy of what was promised. Kept when the
+    workspace is deleted, for the once-per-business check."""
+
+    workspace = models.OneToOneField(
+        "tenants.Workspace",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="billing_trial_purchase",
+    )
+    workspace_id_copy = models.UUIDField(db_index=True)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    owner_email = models.CharField(max_length=254, blank=True, db_index=True)
+    # SET_NULL, not PROTECT: a workspace's orders go when it is deleted, and the purchase must
+    # stay for the once-per-business check.
+    billing_order = models.OneToOneField(
+        BillingOrder,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="trial_purchase",
+    )
+    price_paise = models.PositiveIntegerField(help_text="Before GST.")
+    amount_paise = models.PositiveIntegerField(help_text="Charged, GST-inclusive when GST is on.")
+    trial_days = models.PositiveSmallIntegerField()
+    discount_percent = models.PositiveSmallIntegerField()
+    offer_days_after_trial = models.PositiveSmallIntegerField()
+    trial_started_at = models.DateTimeField()
+    trial_ends_at = models.DateTimeField()
+    offer_ends_at = models.DateTimeField()
+    offer_used_at = models.DateTimeField(null=True, blank=True)
+    offer_checkout = models.ForeignKey(
+        "AutopayCheckout", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    whatsapp_numbers = models.JSONField(default=list, blank=True)
+    # Emails sent once each (``trial.send_trial_emails``).
+    started_email_sent_at = models.DateTimeField(null=True, blank=True)
+    trial_ending_key = models.CharField(max_length=16, blank=True)
+    offer_ending_sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta(UUIDTimeStampedModel.Meta):
+        verbose_name = "trial purchase"
+        verbose_name_plural = "trial purchases"
+        indexes = [
+            models.Index(fields=["trial_ends_at"], name="billing_trial_ends_idx"),
+            models.Index(fields=["offer_ends_at"], name="billing_trial_offer_ends_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"Trial bought {self.trial_started_at:%d %b %Y}"
+
+
+class AutopayCheckout(TenantScopedModel):
+    """One Razorpay subscription created by a plan checkout, with what the customer saw."""
+
+    class Status(models.TextChoices):
+        CREATED = "created", "Created"
+        AUTHENTICATED = "authenticated", "Approved"
+        ABANDONED = "abandoned", "Abandoned"
+        REFUNDED = "refunded", "Refunded"
+
+    class Mechanism(models.TextChoices):
+        NONE = "none", "Full price"
+        ADDON = "addon", "Add-on and later start"
+        OFFER_ID = "offer_id", "Razorpay offer"
+
+    razorpay_subscription_id = models.CharField(max_length=64, unique=True)
+    plan = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name="+")
+    interval = models.CharField(max_length=16, choices=Subscription.Interval.choices)
+    list_price_paise = models.PositiveBigIntegerField(help_text="Before GST.")
+    discount_percent = models.PositiveSmallIntegerField(null=True, blank=True)
+    first_charge_paise = models.PositiveBigIntegerField(
+        default=0, help_text="Charged at approval, GST-inclusive; 0 when Razorpay charges the plan."
+    )
+    recurring_charge_paise = models.PositiveBigIntegerField(
+        help_text="The Razorpay plan amount, GST-inclusive."
+    )
+    first_period_end = models.DateTimeField(
+        null=True, blank=True, help_text="Offer: when the first full charge happens."
+    )
+    # A plan change: the subscription starts (and is first charged) at this moment, the end of
+    # the current paid period. Null for a checkout that starts now.
+    starts_at = models.DateTimeField(null=True, blank=True)
+    replaces_razorpay_subscription_id = models.CharField(max_length=64, blank=True)
+    applied_at = models.DateTimeField(null=True, blank=True)
+    mechanism = models.CharField(max_length=16, choices=Mechanism.choices, default=Mechanism.NONE)
+    razorpay_offer_id = models.CharField(max_length=64, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.CREATED)
+    first_payment_id = models.CharField(max_length=64, unique=True, null=True, blank=True)
+    authenticated_at = models.DateTimeField(null=True, blank=True)
+    trial_purchase = models.ForeignKey(
+        TrialPurchase, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    refund_id = models.CharField(max_length=64, blank=True)
+    # Why a captured payment wasn't accepted (e.g. an amount mismatch), for the owner to check.
+    problem = models.CharField(max_length=255, blank=True)
+    first_charge_email_sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta(TenantScopedModel.Meta):
+        verbose_name = "auto-pay checkout"
+        verbose_name_plural = "auto-pay checkouts"
+        indexes = [
+            models.Index(fields=["status", "created_at"], name="billing_autopay_status_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.razorpay_subscription_id} ({self.status})"
+
+    @property
+    def is_offer(self) -> bool:
+        return self.discount_percent is not None
+
+    @property
+    def is_scheduled(self) -> bool:
+        """A plan change that starts at the end of the current paid period."""
+        return self.starts_at is not None
+
+    @property
+    def discount_paise(self) -> int:
+        from .promo_codes import discount_for
+
+        return discount_for(self.list_price_paise, self.discount_percent or 0)
 
 
 class RazorpayEvent(UUIDTimeStampedModel):

@@ -19,7 +19,7 @@ from django.utils import timezone
 
 from . import entitlements, services
 from .invoices import INDIA_TZ
-from .models import BillingOrder, BillingProvider, RazorpayEvent, Subscription
+from .models import AutopayCheckout, BillingOrder, BillingProvider, RazorpayEvent, Subscription
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +80,15 @@ def process_event(event_type: str, payload: Mapping[str, Any]) -> str:
     if not isinstance(razorpay_id, str) or not razorpay_id:
         logger.warning("Razorpay %s event without a subscription id", event_type)
         return "ignored"
+    checkout = (
+        AutopayCheckout.objects.select_related("plan", "workspace")
+        .filter(razorpay_subscription_id=razorpay_id)
+        .first()
+    )
+    if checkout is not None:
+        outcome = _checkout_event(event_type, checkout, entity, payload)
+        if outcome is not None:
+            return outcome
     subscription = (
         Subscription.objects.select_for_update(of=("self",))
         .select_related("plan", "workspace")
@@ -92,6 +101,66 @@ def process_event(event_type: str, payload: Mapping[str, Any]) -> str:
     handler(subscription, entity, payload)
     entitlements.clear_cache(subscription.workspace)
     return "processed"
+
+
+GRANTING_EVENTS = frozenset(
+    {"subscription.authenticated", "subscription.activated", "subscription.charged"}
+)
+
+
+def _checkout_event(
+    event_type: str, checkout: AutopayCheckout, entity: dict, payload: Mapping[str, Any]
+) -> str | None:
+    """A Razorpay subscription created by a recorded checkout. Returns the outcome when the
+    event is fully handled here, or None to go on with the usual handler.
+
+    An offer is granted only by :func:`autopay.confirm` (approved *and* its first payment
+    captured for the snapshot amount), never by the usual handler. A plan change waits until
+    its start; its first ``activated``/``charged`` makes it the workspace's subscription."""
+    from . import autopay
+
+    if event_type in GRANTING_EVENTS:
+        if checkout.status == AutopayCheckout.Status.CREATED:
+            charged = _entity(payload, "payment") if event_type == "subscription.charged" else None
+            # Network calls (the first payment) before the row locks; a failure raises and
+            # Razorpay retries the delivery.
+            outcome = autopay.confirm(checkout, entity, charged_payment=charged)
+            checkout.refresh_from_db()
+            if checkout.status != AutopayCheckout.Status.AUTHENTICATED:
+                return outcome
+            if checkout.is_offer and event_type != "subscription.charged":
+                return outcome
+            if checkout.is_scheduled and event_type == "subscription.authenticated":
+                return outcome
+        elif checkout.status != AutopayCheckout.Status.AUTHENTICATED:
+            logger.info(
+                "Razorpay %s for %s checkout %s ignored",
+                event_type,
+                checkout.status,
+                checkout.razorpay_subscription_id,
+            )
+            return "ignored"
+        if checkout.is_scheduled and checkout.applied_at is None:
+            if event_type == "subscription.authenticated":
+                return "duplicate"
+            autopay.take_over(checkout.pk)
+        if checkout.is_offer and event_type == "subscription.authenticated":
+            return "duplicate"
+        return None
+    if checkout.is_scheduled and checkout.applied_at is None:
+        if event_type in ("subscription.cancelled", "subscription.completed"):
+            AutopayCheckout.objects.filter(
+                pk=checkout.pk, applied_at__isnull=True, status__in=("created", "authenticated")
+            ).update(status=AutopayCheckout.Status.ABANDONED, updated_at=timezone.now())
+            logger.warning(
+                "Plan change %s of workspace %s ended at Razorpay before it started",
+                checkout.razorpay_subscription_id,
+                checkout.workspace_id,
+            )
+            return "processed"
+        logger.info("Razorpay %s for a plan change that hasn't started ignored", event_type)
+        return "ignored"
+    return None
 
 
 def _entity(payload: Mapping[str, Any], name: str) -> dict:
@@ -181,14 +250,40 @@ def _set_status(status: str) -> Handler:
 
 
 def _ended(subscription: Subscription, entity: dict, payload: Mapping[str, Any]) -> None:
+    """``subscription.cancelled``/``completed``. A plan cancelled at period end (for example in
+    the first-month offer, which is cancelled at Razorpay at once) keeps its access until its
+    paid period ends, and a plan with an approved change keeps it until the change starts;
+    ``autopay.end_cancelled_autopay`` finishes both."""
+    from . import autopay
+
     now = timezone.now()
     if subscription.checkout_in_progress:
         services.abandon_checkout(subscription, keep_trial=True, now=now)
-    else:
-        services.apply_period(subscription, entity)
-        period_end = subscription.current_period_end
-        ended = period_end is None or period_end <= now
-        subscription.status = Status.EXPIRED if ended else Status.CANCELLED
+        subscription.cancel_at_period_end = False
+        subscription.save()
+        return
+    services.apply_period(subscription, entity)
+    period_end = subscription.current_period_end
+    paid_ahead = (
+        subscription.status == Status.ACTIVE
+        and subscription.cancel_at_period_end
+        and period_end is not None
+        and period_end > now
+    )
+    if subscription.status == Status.ACTIVE and (
+        paid_ahead or autopay.pending_change(subscription.workspace) is not None
+    ):
+        logger.info(
+            "Razorpay ended %s; workspace %s keeps its plan until %s",
+            subscription.razorpay_subscription_id,
+            subscription.workspace_id,
+            period_end,
+        )
+        subscription.cancel_at_period_end = True
+        subscription.save()
+        return
+    ended = period_end is None or period_end <= now
+    subscription.status = Status.EXPIRED if ended else Status.CANCELLED
     subscription.cancel_at_period_end = False
     subscription.save()
 

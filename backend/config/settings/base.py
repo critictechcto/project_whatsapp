@@ -433,6 +433,17 @@ RAZORPAY_WEBHOOK_SECRET = env("RAZORPAY_WEBHOOK_SECRET", default="")
 # Razorpay plan ids by plan slug and interval, as JSON:
 #   {"seller": {"monthly": "plan_...", "annual": "plan_..."}, "marketer": {...}, "complete": {...}}
 RAZORPAY_PLAN_IDS = env.json("RAZORPAY_PLAN_IDS", default={})
+# How the paid trial's first-month discount is charged (docs/contracts/billing-paid-trial.md):
+# "addon" (a subscription that starts after the discounted month, with the discounted month as an
+# upfront add-on) or "offer_id" (a Razorpay Offer per plan, RAZORPAY_FIRST_MONTH_OFFER_IDS).
+BILLING_OFFER_MECHANISM = env("BILLING_OFFER_MECHANISM", default="addon").strip().lower()
+if BILLING_OFFER_MECHANISM not in ("addon", "offer_id"):
+    raise ImproperlyConfigured(
+        f"BILLING_OFFER_MECHANISM must be addon or offer_id, not {BILLING_OFFER_MECHANISM!r}."
+    )
+# Razorpay Offer ids (offer_...) by plan slug, as JSON, for BILLING_OFFER_MECHANISM=offer_id:
+#   {"seller": "offer_...", "marketer": "offer_...", "complete": "offer_..."}
+RAZORPAY_FIRST_MONTH_OFFER_IDS = env.json("RAZORPAY_FIRST_MONTH_OFFER_IDS", default={})
 
 # Seller details printed on GST tax invoices. The seller state code decides CGST+SGST vs IGST.
 BILLING_SELLER_LEGAL_NAME = env("BILLING_SELLER_LEGAL_NAME", default="")

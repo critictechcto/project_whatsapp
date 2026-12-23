@@ -49,7 +49,14 @@ VERIFY = f"{BASE}/subscription/verify/"
 CANCEL = f"{BASE}/subscription/cancel/"
 
 COMPLETE_MONTHLY_TOTAL = 235882  # 199900 + 18% GST (IGST for a Maharashtra buyer)
-PREPAID_MESSAGE = "You can switch to auto-pay when your paid period ends."
+
+
+@pytest.fixture(autouse=True)
+def _pay_once_and_promo_codes_on(settings):
+    """Pay once and promo codes are off for customers (billing-paid-trial.md); their kept code is
+    tested with both switched back on."""
+    settings.BILLING_PAY_ONCE_ENABLED = True
+    settings.BILLING_PROMO_CODES_ENABLED = True
 
 
 @pytest.fixture(autouse=True)
@@ -121,6 +128,7 @@ def test_one_time_checkout_creates_a_razorpay_order(auth_client, workspace, prof
         "payment_session_id": None,
         "mode": None,
         "amount_paise": COMPLETE_MONTHLY_TOTAL,
+        "terms": None,
     }
     [call] = fake_razorpay.calls_to("create_order")
     assert (call["amount"], call["currency"]) == (COMPLETE_MONTHLY_TOTAL, "INR")
@@ -327,18 +335,22 @@ def test_one_time_is_refused_while_autopay_is_active(
 
 
 @pytest.mark.parametrize("make_prepaid", [make_razorpay_prepaid_active, make_cashfree_active])
-def test_autopay_waits_for_the_prepaid_period_to_end(
+def test_autopay_during_a_prepaid_period_starts_when_it_ends(
     auth_client, workspace, profile, fake_razorpay, make_prepaid
 ):
-    make_prepaid(workspace)
+    """billing-paid-trial.md: a prepaid customer renews by auto-pay, with no gap."""
+    subscription = make_prepaid(workspace)
 
     response = auth_client().post(
         CHECKOUT, {"plan_id": "complete", "interval": "monthly", "payment_mode": "autopay"}
     )
 
-    body = error(response, 409)
-    assert (body["code"], body["message"]) == ("subscription_active", PREPAID_MESSAGE)
-    assert fake_razorpay.calls == []
+    assert response.status_code == 200, response.content
+    assert response.json()["terms"]["amount_today_paise"] == 0
+    [call] = fake_razorpay.calls_to("create_subscription")
+    assert call["start_at"] == int(subscription.current_period_end.timestamp())
+    subscription.refresh_from_db()
+    assert subscription.razorpay_subscription_id is None  # nothing changes yet
 
 
 @pytest.mark.parametrize("make_prepaid", [make_razorpay_prepaid_active, make_cashfree_active])

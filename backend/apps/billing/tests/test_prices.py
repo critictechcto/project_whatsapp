@@ -332,6 +332,24 @@ def test_admin_form_rejects_the_wrong_period_and_currency(fake_razorpay):
     assert "USD" in form.errors["razorpay_plan_id_annual"][0]
 
 
+def test_admin_form_rejects_a_monthly_plan_set_as_annual_and_a_yearly_one_as_monthly(
+    fake_razorpay,
+):
+    """Step 0 found a test plan named "Complete - Annual" that bills monthly x 1."""
+    fake_razorpay.add_plan(
+        "plan_U6J2HjLh8pr3zl", amount=1_919_000, period="monthly", name="Complete - Annual"
+    )
+    fake_razorpay.add_plan("plan_Yearly02", amount=1_919_000, period="yearly")
+
+    form = admin_form(
+        razorpay_plan_id_monthly="plan_Yearly02", razorpay_plan_id_annual="plan_U6J2HjLh8pr3zl"
+    )
+
+    assert not form.is_valid()
+    assert "needs one that bills every year" in form.errors["razorpay_plan_id_annual"][0]
+    assert "needs one that bills every month" in form.errors["razorpay_plan_id_monthly"][0]
+
+
 def test_admin_form_asks_to_try_again_when_razorpay_is_unreachable(fake_razorpay):
     fake_razorpay.fail_with = UNREACHABLE
 

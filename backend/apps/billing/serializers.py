@@ -7,7 +7,7 @@ from rest_framework import serializers
 
 from common.phone import InvalidPhoneNumber, normalize_e164
 
-from . import gst, services
+from . import autopay, gst, services, trial
 from .schema_enums import (
     BILLING_INTERVALS,
     BILLING_PROVIDERS,
@@ -15,6 +15,7 @@ from .schema_enums import (
     INVOICE_STATUSES,
     PAYMENT_MODES,
     SUBSCRIPTION_STATUSES,
+    TRIAL_UNAVAILABLE_REASONS,
 )
 
 GSTIN_PATTERN = r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$"
@@ -28,6 +29,28 @@ class PlanLimitsSerializer(serializers.Serializer):
     whatsapp_numbers = serializers.IntegerField(read_only=True, allow_null=True)
     members = serializers.IntegerField(read_only=True, allow_null=True)
     contacts = serializers.IntegerField(read_only=True, allow_null=True)
+
+
+class FirstMonthOfferSerializer(serializers.Serializer):
+    """The discounted first month of a monthly plan for a workspace that bought the trial."""
+
+    discount_percent = serializers.IntegerField(read_only=True)
+    list_price_paise = serializers.IntegerField(
+        read_only=True, help_text="A month at the full price, before GST."
+    )
+    subtotal_paise = serializers.IntegerField(
+        read_only=True, help_text="The first month after the discount, before GST."
+    )
+    first_charge_paise = serializers.IntegerField(
+        read_only=True,
+        help_text="Charged when auto-pay is approved (GST-inclusive when GST is on).",
+    )
+    first_period_end = serializers.DateTimeField(
+        read_only=True, help_text="When the discounted month ends and the first full charge is."
+    )
+    recurring_charge_paise = serializers.IntegerField(
+        read_only=True, help_text="Charged each month after that (the Razorpay plan amount)."
+    )
 
 
 class PlanSerializer(serializers.Serializer):
@@ -49,6 +72,27 @@ class PlanSerializer(serializers.Serializer):
     )
     limits = PlanLimitsSerializer(read_only=True, help_text="null means unlimited.")
     features = serializers.ListField(child=serializers.CharField(), read_only=True)
+    first_month_offer = serializers.SerializerMethodField(
+        help_text=(
+            "The calling workspace's discounted first month of this plan (monthly, auto-pay) "
+            "after buying the trial; null otherwise and on public-plans."
+        )
+    )
+
+    @extend_schema_field(FirstMonthOfferSerializer(allow_null=True))
+    def get_first_month_offer(self, obj) -> dict | None:
+        workspace = self.context.get("workspace")
+        if workspace is None:
+            return None
+        quote = trial.offer_quote(
+            workspace,
+            obj,
+            "monthly",
+            now=self.context.get("now"),
+            purchase=self.context.get("trial_purchase"),
+            buyer_state_code=self.context.get("buyer_state_code"),
+        )
+        return trial.first_month_offer_data(quote)
 
     @extend_schema_field(serializers.IntegerField(allow_null=True))
     def get_monthly_price_paise(self, obj) -> int | None:
@@ -85,6 +129,18 @@ class MetaRatesSerializer(serializers.Serializer):
     )
 
 
+class PublicTrialSerializer(serializers.Serializer):
+    price_paise = serializers.IntegerField(read_only=True, help_text="Before GST.")
+    amount_paise = serializers.IntegerField(
+        read_only=True,
+        help_text="Charged with GST at the seller's own state (display only; the checkout uses "
+        "the buyer's state).",
+    )
+    days = serializers.IntegerField(read_only=True)
+    first_month_discount_percent = serializers.IntegerField(read_only=True)
+    offer_days_after_trial = serializers.IntegerField(read_only=True)
+
+
 class PublicPlansSerializer(serializers.Serializer):
     gst_rate_percent = serializers.IntegerField(
         read_only=True, help_text="GST added to plan prices at checkout; 0 while not charged."
@@ -92,6 +148,59 @@ class PublicPlansSerializer(serializers.Serializer):
     plans = PlanSerializer(many=True, read_only=True, help_text="Active plans in display order.")
     meta_rates = MetaRatesSerializer(
         read_only=True, help_text="Meta's message rates, for the landing page cost calculator."
+    )
+    trial = PublicTrialSerializer(
+        read_only=True, allow_null=True, help_text="The paid trial; null when it isn't on sale."
+    )
+
+
+class TrialPriceSerializer(serializers.Serializer):
+    price_paise = serializers.IntegerField(read_only=True, help_text="Before GST.")
+    amount_paise = serializers.IntegerField(
+        read_only=True, help_text="Charged (GST-inclusive when GST is on)."
+    )
+    days = serializers.IntegerField(read_only=True)
+
+
+class TrialOfferWindowSerializer(serializers.Serializer):
+    discount_percent = serializers.IntegerField(read_only=True)
+    ends_at = serializers.DateTimeField(read_only=True, help_text="Last moment to use it.")
+    first_period_end_if_bought_now = serializers.DateTimeField(read_only=True)
+
+
+class TrialOfferSerializer(serializers.Serializer):
+    can_buy_trial = serializers.BooleanField(read_only=True)
+    trial_unavailable_reason = serializers.ChoiceField(
+        choices=TRIAL_UNAVAILABLE_REASONS, read_only=True, allow_null=True
+    )
+    trial = TrialPriceSerializer(
+        read_only=True, allow_null=True, help_text="What buying the trial now costs."
+    )
+    purchased = serializers.BooleanField(read_only=True)
+    trial_ends_at = serializers.DateTimeField(read_only=True, allow_null=True)
+    offer = TrialOfferWindowSerializer(
+        read_only=True, allow_null=True, help_text="Present while the first-month offer is open."
+    )
+    offer_used = serializers.BooleanField(read_only=True)
+
+
+class NextChargeSerializer(serializers.Serializer):
+    at = serializers.DateTimeField(read_only=True)
+    amount_paise = serializers.IntegerField(read_only=True, help_text="GST-inclusive.")
+
+
+class OfferMonthSerializer(serializers.Serializer):
+    discount_percent = serializers.IntegerField(read_only=True)
+    paid_paise = serializers.IntegerField(
+        read_only=True, help_text="Paid for the discounted month (GST-inclusive when GST is on)."
+    )
+
+
+class ScheduledPlanSerializer(serializers.Serializer):
+    plan_id = serializers.CharField(read_only=True, help_text="Plan slug.")
+    interval = serializers.ChoiceField(choices=BILLING_INTERVALS, read_only=True)
+    starts_at = serializers.DateTimeField(
+        read_only=True, help_text="The end of the current paid period; first charged then."
     )
 
 
@@ -129,9 +238,45 @@ class SubscriptionSerializer(serializers.Serializer):
     checkout_provider = serializers.SerializerMethodField(
         help_text="The gateway a new checkout uses."
     )
+    can_send = serializers.SerializerMethodField(
+        help_text="False while the workspace awaits payment: nothing can be sent."
+    )
+    trial_offer = serializers.SerializerMethodField()
+    next_charge = serializers.SerializerMethodField(
+        help_text="The next automatic charge of an auto-pay plan (or of an approved plan "
+        "change, at its start); null when nothing will be charged."
+    )
+    offer_month = serializers.SerializerMethodField(
+        help_text="While the current period is the discounted first month; null otherwise."
+    )
+    scheduled_plan = serializers.SerializerMethodField(
+        help_text="An approved plan change that starts when the current paid period ends."
+    )
 
     def get_gst_rate_percent(self, obj) -> int:
         return services.gst_rate_percent()
+
+    def get_can_send(self, obj) -> bool:
+        return obj.status != "awaiting_payment"
+
+    @extend_schema_field(TrialOfferSerializer)
+    def get_trial_offer(self, obj) -> dict:
+        return TrialOfferSerializer(trial.trial_offer(obj)).data
+
+    @extend_schema_field(NextChargeSerializer(allow_null=True))
+    def get_next_charge(self, obj) -> dict | None:
+        charge = autopay.next_charge(obj)
+        return NextChargeSerializer(charge).data if charge else None
+
+    @extend_schema_field(OfferMonthSerializer(allow_null=True))
+    def get_offer_month(self, obj) -> dict | None:
+        month = autopay.offer_month(obj)
+        return OfferMonthSerializer(month).data if month else None
+
+    @extend_schema_field(ScheduledPlanSerializer(allow_null=True))
+    def get_scheduled_plan(self, obj) -> dict | None:
+        change = autopay.scheduled_plan(obj)
+        return ScheduledPlanSerializer(change).data if change else None
 
     @extend_schema_field(serializers.ChoiceField(choices=BILLING_PROVIDERS))
     def get_checkout_provider(self, obj) -> str:
@@ -148,17 +293,14 @@ class CheckoutSerializer(serializers.Serializer):
         choices=PAYMENT_MODES,
         required=False,
         help_text=(
-            "autopay (a Razorpay subscription) or one_time (one prepaid period). Defaults to "
-            "autopay on Razorpay and one_time on Cashfree, which has no auto-pay."
+            "Optional. Razorpay plans are paid by auto-pay only (one_time is refused); Cashfree "
+            "has no auto-pay and sells one prepaid period."
         ),
     )
     promo_code = serializers.CharField(
         required=False,
         allow_blank=True,
-        help_text=(
-            "A promo code for new customers: lowers the price of one month paid once "
-            "(interval monthly, payment_mode one_time). Blank means no code."
-        ),
+        help_text="Promo codes are switched off: a non-blank code is 400 promo_codes_unavailable.",
     )
 
 
@@ -199,6 +341,26 @@ class PromoCodeQuoteSerializer(serializers.Serializer):
     )
 
 
+class CheckoutTermsSerializer(serializers.Serializer):
+    """What an auto-pay checkout charges, for the terms shown before paying."""
+
+    amount_today_paise = serializers.IntegerField(
+        read_only=True,
+        help_text="Charged when the mandate is approved: the discounted month, the plan amount, "
+        "or 0 for a plan change that starts later.",
+    )
+    next_charge_at = serializers.DateTimeField(read_only=True)
+    next_charge_paise = serializers.IntegerField(read_only=True)
+    interval = serializers.ChoiceField(choices=BILLING_INTERVALS, read_only=True)
+    discount_percent = serializers.IntegerField(read_only=True, allow_null=True)
+    cancel_hint = serializers.CharField(read_only=True)
+    note = serializers.CharField(
+        read_only=True,
+        allow_null=True,
+        help_text="A plan change: Razorpay may place a small refundable check on approval.",
+    )
+
+
 class CheckoutPrefillSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True)
     email = serializers.EmailField(read_only=True)
@@ -236,6 +398,9 @@ class CheckoutSessionSerializer(serializers.Serializer):
         read_only=True,
         allow_null=True,
         help_text="One-time payments: the amount charged (GST-inclusive when GST is on).",
+    )
+    terms = CheckoutTermsSerializer(
+        read_only=True, allow_null=True, help_text="Razorpay auto-pay only."
     )
 
 

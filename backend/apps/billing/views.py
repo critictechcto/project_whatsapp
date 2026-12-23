@@ -29,6 +29,7 @@ from . import (
     promo_codes,
     razorpay,
     services,
+    trial,
     webhooks,
 )
 from .models import Invoice, Plan
@@ -80,7 +81,12 @@ class PlanViewSet(BillingViewSet):
 
     @extend_schema(operation_id="billing_plans_list", responses=PlanSerializer(many=True))
     def list(self, request):
-        return Response(PlanSerializer(active_plans(), many=True).data)
+        context = {
+            "workspace": self.workspace,
+            "trial_purchase": trial.purchase_for(self.workspace),
+            "buyer_state_code": services.get_billing_profile(self.workspace).state_code,
+        }
+        return Response(PlanSerializer(active_plans(), many=True, context=context).data)
 
 
 def active_plans() -> list[Plan]:
@@ -117,8 +123,9 @@ class PublicPlansView(APIView):
         auth=[],
         description=(
             "Active plans with prices before GST (null when an interval can't be bought right "
-            "now), the GST rate added at checkout and Meta's current message rates (billed by "
-            "Meta to the business's own WhatsApp account). Public: no authentication or workspace "
+            "now), the GST rate added at checkout, the paid trial (null when not on sale) and "
+            "Meta's current message rates (billed by Meta to the business's own WhatsApp "
+            "account). Public: no authentication or workspace "
             "header; throttled per IP. Sent with an ETag and no-cache, so browsers revalidate "
             "on every load."
         ),
@@ -129,6 +136,7 @@ class PublicPlansView(APIView):
                 "gst_rate_percent": services.gst_rate_percent(),
                 "plans": active_plans(),
                 "meta_rates": meta_rates(),
+                "trial": trial.public_trial(),
             }
         ).data
         body = json.dumps(data, sort_keys=True, separators=(",", ":"), default=str)
@@ -197,15 +205,14 @@ class PromoCodeViewSet(BillingViewSet):
         request=PromoCodeCheckSerializer,
         responses=PromoCodeQuoteSerializer,
         description=(
-            "What a promo code takes off one month paid once, per plan. Changes and reserves "
-            "nothing. 409 promo_code_invalid, promo_code_not_applicable, promo_code_expired, "
-            "promo_code_already_used, promo_code_new_customers_only, promo_code_used_up or "
-            "promo_code_wrong_plan. Throttled per user and workspace, together with checkouts "
-            "that carry a code."
+            "Promo codes are switched off for customers: always 400 promo_codes_unavailable "
+            "(docs/contracts/billing-paid-trial.md)."
         ),
     )
     def check(self, request):
         data = self.validated(PromoCodeCheckSerializer)
+        if not services.promo_codes_enabled():
+            raise services.PromoCodesUnavailable()
         quote = promo_codes.quote(data["code"], workspace=self.workspace)
         return Response(PromoCodeQuoteSerializer(quote).data)
 
@@ -229,14 +236,13 @@ class SubscriptionViewSet(BillingViewSet):
         request=CheckoutSerializer,
         responses=CheckoutSessionSerializer,
         description=(
-            "Start a checkout on the configured gateway. payment_mode autopay (the Razorpay "
-            "default) creates a Razorpay subscription; one_time (the only mode on Cashfree) "
-            "creates an order for one prepaid period, on Razorpay or Cashfree. 409 "
-            "subscription_active while an auto-pay subscription is active, or for auto-pay "
-            "while a prepaid period runs; an active prepaid plan may pay once again to renew or "
-            "change plan. With promo_code, a new customer pays less for one month (monthly, "
-            "one_time, Razorpay); the promo_code_* errors are those of promo-codes/check, and "
-            "409 already_paid means an earlier payment with the code has just been confirmed."
+            "Start a checkout. On Razorpay plans are paid by auto-pay (a Razorpay subscription; "
+            "payment_mode one_time is 400 invalid). A workspace that bought the trial gets its "
+            "first-month offer on a monthly plan (terms.discount_percent). While an active plan "
+            "is paid until a date (auto-pay cancelled at period end, or prepaid), the new "
+            "subscription starts at that date (a plan change, terms.amount_today_paise 0); an "
+            "auto-pay plan that still renews is 409 subscription_active. promo_code is 400 "
+            "promo_codes_unavailable. Cashfree (dormant) sells one prepaid period."
         ),
     )
     def checkout(self, request):
@@ -268,9 +274,29 @@ class SubscriptionViewSet(BillingViewSet):
         return Response(SubscriptionSerializer(subscription).data)
 
     @extend_schema(
+        operation_id="billing_trial_checkout_create",
+        request=None,
+        responses=CheckoutSessionSerializer,
+        description=(
+            "Buy the trial: a one-time Razorpay order at the current trial settings (reused "
+            "across tabs while unpaid). Verify through subscription/verify/ with "
+            "razorpay_order_id. 409 billing_profile_required, trial_already_used, "
+            "trial_not_available or already_paid; 503 upstream_unavailable."
+        ),
+    )
+    def trial_checkout(self, request):
+        session = trial.start_trial_checkout(workspace=self.workspace)
+        return Response(CheckoutSessionSerializer(session).data)
+
+    @extend_schema(
         operation_id="billing_subscription_cancel_create",
         request=CancelSubscriptionSerializer,
         responses=SubscriptionSerializer,
+        description=(
+            "Cancel at period end (default) or now. During the first-month offer the Razorpay "
+            "subscription is cancelled at once and access lasts to the end of the paid month. "
+            "A plan change waiting to start is dropped."
+        ),
     )
     def cancel(self, request):
         data = self.validated(CancelSubscriptionSerializer)

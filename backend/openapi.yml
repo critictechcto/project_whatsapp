@@ -1577,11 +1577,8 @@ paths:
   /api/v1/billing/promo-codes/check/:
     post:
       operationId: billing_promo_codes_check_create
-      description: What a promo code takes off one month paid once, per plan. Changes
-        and reserves nothing. 409 promo_code_invalid, promo_code_not_applicable, promo_code_expired,
-        promo_code_already_used, promo_code_new_customers_only, promo_code_used_up
-        or promo_code_wrong_plan. Throttled per user and workspace, together with
-        checkouts that carry a code.
+      description: 'Promo codes are switched off for customers: always 400 promo_codes_unavailable
+        (docs/contracts/billing-paid-trial.md).'
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -1617,10 +1614,11 @@ paths:
     get:
       operationId: billing_public_plans_list
       description: 'Active plans with prices before GST (null when an interval can''t
-        be bought right now), the GST rate added at checkout and Meta''s current message
-        rates (billed by Meta to the business''s own WhatsApp account). Public: no
-        authentication or workspace header; throttled per IP. Sent with an ETag and
-        no-cache, so browsers revalidate on every load.'
+        be bought right now), the GST rate added at checkout, the paid trial (null
+        when not on sale) and Meta''s current message rates (billed by Meta to the
+        business''s own WhatsApp account). Public: no authentication or workspace
+        header; throttled per IP. Sent with an ETag and no-cache, so browsers revalidate
+        on every load.'
       tags:
       - billing
       responses:
@@ -1656,7 +1654,9 @@ paths:
   /api/v1/billing/subscription/cancel/:
     post:
       operationId: billing_subscription_cancel_create
-      description: The workspace's subscription; changes are owner-only.
+      description: Cancel at period end (default) or now. During the first-month offer
+        the Razorpay subscription is cancelled at once and access lasts to the end
+        of the paid month. A plan change waiting to start is dropped.
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -1690,15 +1690,13 @@ paths:
   /api/v1/billing/subscription/checkout/:
     post:
       operationId: billing_subscription_checkout_create
-      description: Start a checkout on the configured gateway. payment_mode autopay
-        (the Razorpay default) creates a Razorpay subscription; one_time (the only
-        mode on Cashfree) creates an order for one prepaid period, on Razorpay or
-        Cashfree. 409 subscription_active while an auto-pay subscription is active,
-        or for auto-pay while a prepaid period runs; an active prepaid plan may pay
-        once again to renew or change plan. With promo_code, a new customer pays less
-        for one month (monthly, one_time, Razorpay); the promo_code_* errors are those
-        of promo-codes/check, and 409 already_paid means an earlier payment with the
-        code has just been confirmed.
+      description: Start a checkout. On Razorpay plans are paid by auto-pay (a Razorpay
+        subscription; payment_mode one_time is 400 invalid). A workspace that bought
+        the trial gets its first-month offer on a monthly plan (terms.discount_percent).
+        While an active plan is paid until a date (auto-pay cancelled at period end,
+        or prepaid), the new subscription starts at that date (a plan change, terms.amount_today_paise
+        0); an auto-pay plan that still renews is 409 subscription_active. promo_code
+        is 400 promo_codes_unavailable. Cashfree (dormant) sells one prepaid period.
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -1767,6 +1765,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Subscription'
+          description: ''
+  /api/v1/billing/trial/checkout/:
+    post:
+      operationId: billing_trial_checkout_create
+      description: 'Buy the trial: a one-time Razorpay order at the current trial
+        settings (reused across tabs while unpaid). Verify through subscription/verify/
+        with razorpay_order_id. 409 billing_profile_required, trial_already_used,
+        trial_not_available or already_paid; 503 upstream_unavailable.'
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      tags:
+      - billing
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutSession'
           description: ''
   /api/v1/billing/usage/:
     get:
@@ -8243,14 +8267,13 @@ components:
           allOf:
           - $ref: '#/components/schemas/BillingPaymentModeEnum'
           description: |-
-            autopay (a Razorpay subscription) or one_time (one prepaid period). Defaults to autopay on Razorpay and one_time on Cashfree, which has no auto-pay.
+            Optional. Razorpay plans are paid by auto-pay only (one_time is refused); Cashfree has no auto-pay and sells one prepaid period.
 
             * `autopay` - autopay
             * `one_time` - one_time
         promo_code:
           type: string
-          description: 'A promo code for new customers: lowers the price of one month
-            paid once (interval monthly, payment_mode one_time). Blank means no code.'
+          description: 'Promo codes are switched off: a non-blank code is 400 promo_codes_unavailable.'
       required:
       - interval
       - plan_id
@@ -8321,6 +8344,12 @@ components:
           nullable: true
           description: 'One-time payments: the amount charged (GST-inclusive when
             GST is on).'
+        terms:
+          allOf:
+          - $ref: '#/components/schemas/CheckoutTerms'
+          readOnly: true
+          nullable: true
+          description: Razorpay auto-pay only.
       required:
       - amount_paise
       - description
@@ -8333,6 +8362,48 @@ components:
       - prefill
       - provider
       - subscription_id
+      - terms
+    CheckoutTerms:
+      type: object
+      description: What an auto-pay checkout charges, for the terms shown before paying.
+      properties:
+        amount_today_paise:
+          type: integer
+          readOnly: true
+          description: 'Charged when the mandate is approved: the discounted month,
+            the plan amount, or 0 for a plan change that starts later.'
+        next_charge_at:
+          type: string
+          format: date-time
+          readOnly: true
+        next_charge_paise:
+          type: integer
+          readOnly: true
+        interval:
+          allOf:
+          - $ref: '#/components/schemas/BillingIntervalEnum'
+          readOnly: true
+        discount_percent:
+          type: integer
+          readOnly: true
+          nullable: true
+        cancel_hint:
+          type: string
+          readOnly: true
+        note:
+          type: string
+          readOnly: true
+          nullable: true
+          description: 'A plan change: Razorpay may place a small refundable check
+            on approval.'
+      required:
+      - amount_today_paise
+      - cancel_hint
+      - discount_percent
+      - interval
+      - next_charge_at
+      - next_charge_paise
+      - note
     CheckoutVerifyRequest:
       type: object
       description: |-
@@ -9063,6 +9134,43 @@ components:
       required:
       - code
       - waba_id
+    FirstMonthOffer:
+      type: object
+      description: The discounted first month of a monthly plan for a workspace that
+        bought the trial.
+      properties:
+        discount_percent:
+          type: integer
+          readOnly: true
+        list_price_paise:
+          type: integer
+          readOnly: true
+          description: A month at the full price, before GST.
+        subtotal_paise:
+          type: integer
+          readOnly: true
+          description: The first month after the discount, before GST.
+        first_charge_paise:
+          type: integer
+          readOnly: true
+          description: Charged when auto-pay is approved (GST-inclusive when GST is
+            on).
+        first_period_end:
+          type: string
+          format: date-time
+          readOnly: true
+          description: When the discounted month ends and the first full charge is.
+        recurring_charge_paise:
+          type: integer
+          readOnly: true
+          description: Charged each month after that (the Razorpay plan amount).
+      required:
+      - discount_percent
+      - first_charge_paise
+      - first_period_end
+      - list_price_paise
+      - recurring_charge_paise
+      - subtotal_paise
     Flow:
       type: object
       properties:
@@ -10758,6 +10866,20 @@ components:
         * `approved` - approved
         * `rejected` - rejected
         * `outdated` - outdated
+    NextCharge:
+      type: object
+      properties:
+        at:
+          type: string
+          format: date-time
+          readOnly: true
+        amount_paise:
+          type: integer
+          readOnly: true
+          description: GST-inclusive.
+      required:
+      - amount_paise
+      - at
     NullEnum:
       enum:
       - null
@@ -11056,6 +11178,19 @@ components:
       - kind
       - name
       - price_paise
+    OfferMonth:
+      type: object
+      properties:
+        discount_percent:
+          type: integer
+          readOnly: true
+        paid_paise:
+          type: integer
+          readOnly: true
+          description: Paid for the discounted month (GST-inclusive when GST is on).
+      required:
+      - discount_percent
+      - paid_paise
     OfferStats:
       type: object
       properties:
@@ -13487,9 +13622,17 @@ components:
           items:
             type: string
           readOnly: true
+        first_month_offer:
+          allOf:
+          - $ref: '#/components/schemas/FirstMonthOffer'
+          nullable: true
+          readOnly: true
+          description: The calling workspace's discounted first month of this plan
+            (monthly, auto-pay) after buying the trial; null otherwise and on public-plans.
       required:
       - annual_price_paise
       - features
+      - first_month_offer
       - id
       - limits
       - monthly_price_paise
@@ -13982,10 +14125,44 @@ components:
           - $ref: '#/components/schemas/MetaRates'
           readOnly: true
           description: Meta's message rates, for the landing page cost calculator.
+        trial:
+          allOf:
+          - $ref: '#/components/schemas/PublicTrial'
+          readOnly: true
+          nullable: true
+          description: The paid trial; null when it isn't on sale.
       required:
       - gst_rate_percent
       - meta_rates
       - plans
+      - trial
+    PublicTrial:
+      type: object
+      properties:
+        price_paise:
+          type: integer
+          readOnly: true
+          description: Before GST.
+        amount_paise:
+          type: integer
+          readOnly: true
+          description: Charged with GST at the seller's own state (display only; the
+            checkout uses the buyer's state).
+        days:
+          type: integer
+          readOnly: true
+        first_month_discount_percent:
+          type: integer
+          readOnly: true
+        offer_days_after_trial:
+          type: integer
+          readOnly: true
+      required:
+      - amount_paise
+      - days
+      - first_month_discount_percent
+      - offer_days_after_trial
+      - price_paise
     RecipientStatusEnum:
       enum:
       - pending
@@ -14064,6 +14241,26 @@ components:
         * `admin` - Admin
         * `agent` - Agent
         * `viewer` - Viewer
+    ScheduledPlan:
+      type: object
+      properties:
+        plan_id:
+          type: string
+          readOnly: true
+          description: Plan slug.
+        interval:
+          allOf:
+          - $ref: '#/components/schemas/BillingIntervalEnum'
+          readOnly: true
+        starts_at:
+          type: string
+          format: date-time
+          readOnly: true
+          description: The end of the current paid period; first charged then.
+      required:
+      - interval
+      - plan_id
+      - starts_at
     SendMessageRequest:
       type: object
       description: Body of ``POST conversations/{id}/messages/``; required fields
@@ -14390,21 +14587,56 @@ components:
           - $ref: '#/components/schemas/PaymentProviderEnum'
           description: The gateway a new checkout uses.
           readOnly: true
+        can_send:
+          type: boolean
+          readOnly: true
+          description: 'False while the workspace awaits payment: nothing can be sent.'
+        trial_offer:
+          allOf:
+          - $ref: '#/components/schemas/TrialOffer'
+          readOnly: true
+        next_charge:
+          allOf:
+          - $ref: '#/components/schemas/NextCharge'
+          nullable: true
+          readOnly: true
+          description: The next automatic charge of an auto-pay plan (or of an approved
+            plan change, at its start); null when nothing will be charged.
+        offer_month:
+          allOf:
+          - $ref: '#/components/schemas/OfferMonth'
+          nullable: true
+          readOnly: true
+          description: While the current period is the discounted first month; null
+            otherwise.
+        scheduled_plan:
+          allOf:
+          - $ref: '#/components/schemas/ScheduledPlan'
+          nullable: true
+          readOnly: true
+          description: An approved plan change that starts when the current paid period
+            ends.
       required:
       - auto_renews
+      - can_send
       - cancel_at_period_end
       - checkout_provider
       - current_period_end
       - current_period_start
       - gst_rate_percent
       - interval
+      - next_charge
+      - offer_month
       - payment_mode
       - plan
       - provider
+      - scheduled_plan
       - status
       - trial_ends_at
+      - trial_offer
     SubscriptionStatusEnum:
       enum:
+      - awaiting_payment
       - trialing
       - pending
       - active
@@ -14413,6 +14645,7 @@ components:
       - expired
       type: string
       description: |-
+        * `awaiting_payment` - awaiting_payment
         * `trialing` - trialing
         * `pending` - pending
         * `active` - active
@@ -14504,6 +14737,96 @@ components:
       required:
       - email
       - password
+    TrialOffer:
+      type: object
+      properties:
+        can_buy_trial:
+          type: boolean
+          readOnly: true
+        trial_unavailable_reason:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/TrialUnavailableReasonEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        trial:
+          allOf:
+          - $ref: '#/components/schemas/TrialPrice'
+          readOnly: true
+          nullable: true
+          description: What buying the trial now costs.
+        purchased:
+          type: boolean
+          readOnly: true
+        trial_ends_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        offer:
+          allOf:
+          - $ref: '#/components/schemas/TrialOfferWindow'
+          readOnly: true
+          nullable: true
+          description: Present while the first-month offer is open.
+        offer_used:
+          type: boolean
+          readOnly: true
+      required:
+      - can_buy_trial
+      - offer
+      - offer_used
+      - purchased
+      - trial
+      - trial_ends_at
+      - trial_unavailable_reason
+    TrialOfferWindow:
+      type: object
+      properties:
+        discount_percent:
+          type: integer
+          readOnly: true
+        ends_at:
+          type: string
+          format: date-time
+          readOnly: true
+          description: Last moment to use it.
+        first_period_end_if_bought_now:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - discount_percent
+      - ends_at
+      - first_period_end_if_bought_now
+    TrialPrice:
+      type: object
+      properties:
+        price_paise:
+          type: integer
+          readOnly: true
+          description: Before GST.
+        amount_paise:
+          type: integer
+          readOnly: true
+          description: Charged (GST-inclusive when GST is on).
+        days:
+          type: integer
+          readOnly: true
+      required:
+      - amount_paise
+      - days
+      - price_paise
+    TrialUnavailableReasonEnum:
+      enum:
+      - already_used
+      - not_on_sale
+      - not_needed
+      type: string
+      description: |-
+        * `already_used` - already_used
+        * `not_on_sale` - not_on_sale
+        * `not_needed` - not_needed
     Usage:
       type: object
       properties:

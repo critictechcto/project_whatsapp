@@ -314,10 +314,32 @@ def test_payment_retry_states(client, workspace, event, status):
     assert reload(subscription).status == status
 
 
-def test_cancellation_during_the_paid_period_is_cancelled(client, workspace):
+def test_cancellation_during_the_paid_period_keeps_access_until_it_ends(client, workspace):
+    """Cancelled at period end by the owner: Razorpay's webhook doesn't end the paid period
+    early; ``billing.end_cancelled_autopay`` ends it (billing-paid-trial.md)."""
+    from apps.billing import autopay
+
     subscription = make_active(workspace)
     subscription.cancel_at_period_end = True
     subscription.save()
+    payload = subscription_event(
+        "subscription.cancelled",
+        subscription.razorpay_subscription_id,
+        status="cancelled",
+        current_end=ts(subscription.current_period_end),
+    )
+
+    post_webhook(client, payload)
+
+    subscription = reload(subscription)
+    assert (subscription.status, subscription.cancel_at_period_end) == ("active", True)
+    autopay.end_cancelled_autopay(now=subscription.current_period_end + timedelta(minutes=1))
+    assert reload(subscription).status == "cancelled"
+
+
+def test_cancellation_in_razorpay_during_the_paid_period_is_cancelled(client, workspace):
+    """Cancelled at Razorpay without the owner cancelling here: the old behaviour."""
+    subscription = make_active(workspace)
     payload = subscription_event(
         "subscription.cancelled",
         subscription.razorpay_subscription_id,
