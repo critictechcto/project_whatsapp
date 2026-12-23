@@ -1,0 +1,12 @@
+{% extends "emails/base.html" %}
+{% block title %}Your first-month discount ends on {{ offer_ends_on }}{% endblock %}
+{% block preheader %}{{ discount_percent }}% off the first month of a monthly plan until {{ offer_ends_on }}.{% endblock %}
+{% block content %}
+<h1 style="margin:0 0 16px 0;font-size:22px;line-height:30px;color:#16181d;">Your first-month discount ends on {{ offer_ends_on }}</h1>
+<p style="margin:0 0 16px 0;">Your <strong>{{ discount_percent }}%</strong> discount on the first month of a monthly plan for <strong>{{ workspace }}</strong> can be used until <strong>{{ offer_ends_on }}</strong>.</p>
+{% if offers %}<ul style="margin:0 0 16px 0;padding-left:20px;">
+{% for row in offers %}<li style="margin:0 0 4px 0;"><strong>{{ row.plan }}</strong>: {{ row.first_month }} for the first month, then {{ row.monthly }} a month by auto-pay</li>
+{% endfor %}</ul>{% endif %}
+{% include "emails/_button.html" with url=link label="Choose a plan" %}
+{% endblock %}
+{% block reason %}{{ email }} is an owner or billing contact of a {{ brand }} workspace{% endblock %}

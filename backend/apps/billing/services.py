@@ -1,4 +1,5 @@
-"""Billing workflows: the trial, checkout (Razorpay auto-pay subscriptions, or prepaid one-time
+"""Billing workflows: the subscription (new ones await payment; ``trial`` sells the paid trial,
+``autopay`` the auto-pay checkouts), checkout (Razorpay auto-pay subscriptions, or prepaid one-time
 orders on Razorpay or Cashfree), cancellation, prepaid expiry and renewal reminders, billing
 profiles, GST invoices and usage counts. Views and the webhooks call these; other apps use
 ``entitlements``.
@@ -40,7 +41,7 @@ from .models import (
     Plan,
     Subscription,
 )
-from .plans import TRIAL_DAYS, TRIAL_PLAN_SLUG, ensure_default_plans
+from .plans import TRIAL_PLAN_SLUG, ensure_default_plans
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,6 @@ class SubscriptionAlreadyActive(Conflict):
     default_detail = (
         "This workspace already has an active subscription. Cancel it before choosing a plan."
     )
-    prepaid_detail = "You can switch to auto-pay when your paid period ends."
 
 
 class PaymentVerificationFailed(exceptions.APIException):
@@ -98,6 +98,14 @@ class PaymentVerificationFailed(exceptions.APIException):
 
 class BillingUnavailable(UpstreamUnavailable):
     default_detail = "The payment provider is unavailable. Try again shortly."
+
+
+class PromoCodesUnavailable(exceptions.APIException):
+    """Promo codes are switched off for customers (the paid trial's offer replaced them)."""
+
+    status_code = 400
+    default_code = "promo_codes_unavailable"
+    default_detail = "Promo codes aren't available."
 
 
 class PlanUnavailable(Conflict):
@@ -120,7 +128,11 @@ def trial_plan() -> Plan:
 
 
 def get_subscription(workspace, *, for_update: bool = False) -> Subscription:
-    """The workspace's subscription, created on first use as a 14-day Complete trial (no card)."""
+    """The workspace's subscription, created on first use as ``awaiting_payment`` on the trial
+    plan: nothing can be sent until the trial (or a plan) is paid
+    (docs/contracts/billing-paid-trial.md). Existing rows are never changed here."""
+    from .trial import new_subscription_defaults
+
     queryset = Subscription.objects.select_related("plan")
     if for_update:
         queryset = queryset.select_for_update(of=("self",))
@@ -130,9 +142,8 @@ def get_subscription(workspace, *, for_update: bool = False) -> Subscription:
             workspace=workspace,
             defaults={
                 "plan": trial_plan,
-                "status": Status.TRIALING,
                 "interval": Interval.MONTHLY,
-                "trial_ends_at": lambda: timezone.now() + timedelta(days=TRIAL_DAYS),
+                **new_subscription_defaults(),
             },
         )
         if for_update:
@@ -202,7 +213,8 @@ def abandon_checkout(subscription: Subscription, *, keep_trial: bool, now: datet
     """Forget an unactivated Razorpay subscription. Doesn't save.
 
     During a trial the workspace returns to ``trialing`` when ``keep_trial`` (``expired`` if the
-    trial is over), otherwise it is ``cancelled``. A halted workspace becomes ``cancelled``.
+    trial is over), otherwise it is ``cancelled``. A halted workspace becomes ``cancelled``. A
+    workspace awaiting payment stays so.
     """
     subscription.razorpay_subscription_id = None
     subscription.checkout_plan = None
@@ -294,7 +306,14 @@ def _checkout_session(
         "payment_session_id": None,
         "mode": None,
         "amount_paise": None,
+        "terms": None,
     }
+
+
+def promo_codes_enabled() -> bool:
+    """Promo codes are off for customers (billing-paid-trial.md); the setting exists so their
+    kept code stays tested."""
+    return bool(getattr(settings, "BILLING_PROMO_CODES_ENABLED", False))
 
 
 def default_payment_mode() -> str:
@@ -314,17 +333,26 @@ def start_checkout(
 ) -> dict:
     """Start a checkout on ``settings.BILLING_PROVIDER`` and return the ``CheckoutSession``.
 
-    ``payment_mode`` is ``autopay`` (a Razorpay subscription) or ``one_time`` (a prepaid order);
-    it defaults to auto-pay on Razorpay and one-time on Cashfree, which has no auto-pay. A
-    ``promo_code`` goes through :func:`start_promo_checkout`; without one, a use held by an
-    earlier checkout is freed.
+    On Razorpay plans are paid by auto-pay only (docs/contracts/billing-paid-trial.md):
+    ``one_time`` is refused, and so is any ``promo_code``. The code of both stays
+    (:func:`start_razorpay_order_checkout`, :func:`start_promo_checkout`) behind
+    ``BILLING_PAY_ONCE_ENABLED`` and ``BILLING_PROMO_CODES_ENABLED`` (off unless set; only their
+    own tests turn them on). Cashfree, which has no auto-pay, still sells one prepaid period.
     """
+    if promo_code.strip() and not promo_codes_enabled():
+        raise PromoCodesUnavailable()
     payment_mode = payment_mode or default_payment_mode()
     cashfree_checkout = settings.BILLING_PROVIDER == BillingProvider.CASHFREE
     if cashfree_checkout and payment_mode != PaymentMode.ONE_TIME:
         raise exceptions.ValidationError(
             {"payment_mode": ["Auto-pay isn't available; choose one_time."]}
         )
+    if (
+        not cashfree_checkout
+        and payment_mode != PaymentMode.AUTOPAY
+        and not getattr(settings, "BILLING_PAY_ONCE_ENABLED", False)
+    ):
+        raise exceptions.ValidationError({"payment_mode": ["Plans are paid by auto-pay."]})
     plan = Plan.objects.filter(slug=plan_slug, is_active=True).first()
     if plan is None:
         raise exceptions.ValidationError({"plan_id": ["This plan is not available."]})
@@ -345,68 +373,13 @@ def start_checkout(
     return start_razorpay_checkout(workspace=workspace, plan=plan, interval=interval)
 
 
-def _refuse_autopay_while_active(subscription: Subscription) -> None:
-    if subscription.status == Status.ACTIVE:
-        if subscription.is_prepaid:
-            raise SubscriptionAlreadyActive(SubscriptionAlreadyActive.prepaid_detail)
-        raise SubscriptionAlreadyActive()
-
-
 def start_razorpay_checkout(*, workspace, plan: Plan, interval: str) -> dict:
-    """Create (or reuse) a Razorpay auto-pay subscription and return Razorpay Checkout options.
+    """Create (or reuse) a Razorpay auto-pay subscription and return Razorpay Checkout options
+    (:func:`apps.billing.autopay.start_autopay_checkout`: full price, the first-month offer, or
+    a plan change that starts when the current paid period ends)."""
+    from .autopay import start_autopay_checkout
 
-    The Subscription keeps its current plan (and trial) until Razorpay activates it; a trialing
-    workspace shows ``pending`` meanwhile. An active plan blocks it: an auto-pay one must be
-    cancelled first, a prepaid one must run out first.
-    """
-    profile = get_billing_profile(workspace)
-    if not profile.is_complete:
-        raise BillingProfileRequired()
-    subscription = get_subscription(workspace)
-    _refuse_autopay_while_active(subscription)
-    razorpay_plan_id = require_razorpay_plan(plan, interval).pk
-
-    try:
-        client = razorpay.get_razorpay_client()
-        subscription_id = _reusable_checkout(client, subscription, plan, interval)
-        if subscription_id is None:
-            entity = client.create_subscription(
-                plan_id=razorpay_plan_id,
-                total_count=razorpay.TOTAL_COUNT[interval],
-                notes={"workspace_id": str(workspace.pk), "plan": plan.slug, "interval": interval},
-            )
-            subscription_id = entity.get("id")
-            if not isinstance(subscription_id, str) or not subscription_id:
-                raise razorpay.RazorpayError("Razorpay did not return a subscription id.")
-    except razorpay.RazorpayError as exc:
-        logger.error("Razorpay checkout failed for workspace %s: %s", workspace.pk, exc)
-        raise BillingUnavailable() from exc
-
-    superseded = None
-    with transaction.atomic():
-        subscription = get_subscription(workspace, for_update=True)
-        _refuse_autopay_while_active(subscription)
-        if subscription.razorpay_subscription_id != subscription_id:
-            superseded = subscription.razorpay_subscription_id
-            subscription.razorpay_subscription_id = subscription_id
-            subscription.activated_at = None
-        subscription.checkout_plan = plan
-        subscription.checkout_interval = interval
-        if subscription.status == Status.TRIALING:
-            subscription.status = Status.PENDING
-        subscription.save()
-    if superseded:
-        _cancel_quietly(superseded)
-    entitlements.clear_cache(workspace)
-    session = _checkout_session(
-        BillingProvider.RAZORPAY,
-        payment_mode=PaymentMode.AUTOPAY,
-        plan=plan,
-        interval=interval,
-        profile=profile,
-    )
-    session.update(key_id=settings.RAZORPAY_KEY_ID, subscription_id=subscription_id)
-    return session
+    return start_autopay_checkout(workspace=workspace, plan=plan, interval=interval)
 
 
 def _refuse_prepaid_while_autopay_active(subscription: Subscription) -> None:
@@ -691,18 +664,6 @@ def start_cashfree_checkout(*, workspace, plan: Plan, interval: str) -> dict:
     return session
 
 
-def _reusable_checkout(client, subscription: Subscription, plan: Plan, interval: str) -> str | None:
-    """The open checkout's Razorpay id when it is for the same plan and still unpaid."""
-    if not (
-        subscription.checkout_in_progress
-        and subscription.checkout_plan_id == plan.slug
-        and subscription.checkout_interval == interval
-    ):
-        return None
-    entity = client.fetch_subscription(subscription.razorpay_subscription_id)
-    return subscription.razorpay_subscription_id if entity.get("status") == "created" else None
-
-
 def verify_cashfree_checkout(*, workspace, order_id: str) -> Subscription:
     """Ask Cashfree whether the workspace's order is paid; fulfil it when it is.
 
@@ -809,6 +770,13 @@ def fulfil_order(order_id: str, *, payment_id: str, paid_at: datetime | None = N
         )
         if order is None or order.status == OrderStatus.PAID:
             return False
+        if order.kind == BillingOrder.Kind.TRIAL:
+            from .trial import fulfil_trial_order
+
+            fulfil_trial_order(order, payment_id=payment_id, paid_at=paid_at)
+            entitlements.clear_cache(order.workspace)
+            logger.info("Fulfilled trial order %s for workspace %s", order_id, order.workspace_id)
+            return True
         subscription = get_subscription(order.workspace, for_update=True)
         renewal = (
             subscription.status == Status.ACTIVE
@@ -901,8 +869,18 @@ def verify_razorpay_checkout(
 
     The webhook stays the source of truth, so the subscription may still be ``pending``.
     """
+    from . import autopay
+    from .models import AutopayCheckout
+
     subscription = get_subscription(workspace)
-    expected_id = (subscription.razorpay_subscription_id or "").encode()
+    checkout = AutopayCheckout.objects.filter(
+        workspace=workspace, razorpay_subscription_id=subscription_id
+    ).first()
+    expected_id = (
+        checkout.razorpay_subscription_id
+        if checkout is not None
+        else subscription.razorpay_subscription_id or ""
+    ).encode()
     valid = (
         bool(expected_id)
         and hmac.compare_digest(expected_id, subscription_id.encode())
@@ -919,6 +897,10 @@ def verify_razorpay_checkout(
 
     try:
         entity = razorpay.get_razorpay_client().fetch_subscription(subscription_id)
+        if checkout is not None:
+            # Offer, full price or plan change: granted once, only as the checkout allows.
+            autopay.confirm(checkout, entity)
+            return get_subscription(workspace)
     except razorpay.RazorpayError as exc:
         logger.warning("Could not fetch Razorpay subscription %s: %s", subscription_id, exc)
         return subscription
@@ -935,11 +917,19 @@ def cancel_subscription(*, workspace, at_period_end: bool) -> Subscription:
     """Cancel at the end of the paid period (or trial) or immediately. Idempotent once ended.
 
     A prepaid plan (any gateway) has nothing to cancel at the gateway; only an open auto-pay
-    checkout started after it ended is cancelled at Razorpay.
+    checkout started after it ended is cancelled at Razorpay. During the first-month offer the
+    Razorpay subscription is cancelled at once (so nothing more is charged) while access lasts
+    to the end of the paid month. A plan change waiting to start is dropped. A workspace
+    awaiting payment has nothing to cancel but an open checkout.
     """
+    from . import autopay
+
     subscription = get_subscription(workspace)
     in_checkout = subscription.checkout_in_progress
+    autopay.cancel_pending_changes(workspace)
     if subscription.status in (Status.CANCELLED, Status.EXPIRED) and not in_checkout:
+        return subscription
+    if subscription.status == Status.AWAITING_PAYMENT and not in_checkout:
         return subscription
 
     razorpay_id = (
@@ -948,12 +938,13 @@ def cancel_subscription(*, workspace, at_period_end: bool) -> Subscription:
         else None
     )
     at_cycle_end = at_period_end and subscription.status == Status.ACTIVE and not in_checkout
+    offer_month = at_cycle_end and autopay.in_offer_month(subscription, timezone.now())
     if razorpay_id and in_checkout:
         _cancel_quietly(razorpay_id)  # nothing was charged; don't block the local change
     elif razorpay_id:
         try:
             razorpay.get_razorpay_client().cancel_subscription(
-                razorpay_id, at_cycle_end=at_cycle_end
+                razorpay_id, at_cycle_end=at_cycle_end and not offer_month
             )
         except razorpay.RazorpayError as exc:
             logger.error("Razorpay cancellation failed for workspace %s: %s", workspace.pk, exc)
@@ -997,8 +988,19 @@ def expire_trials(*, now: datetime | None = None) -> int:
 def expire_prepaid(*, now: datetime | None = None) -> int:
     """End prepaid plans whose paid period is over: ``cancelled`` when the owner cancelled at
     period end, otherwise ``expired``. Returns how many changed."""
+    from .models import AutopayCheckout
+
     now = now or timezone.now()
-    ended = Subscription.objects.filter(PREPAID, status=Status.ACTIVE, current_period_end__lte=now)
+    # A prepaid plan followed by an approved auto-pay plan change is handed over by
+    # ``autopay.end_cancelled_autopay`` instead.
+    changing = AutopayCheckout.objects.filter(
+        status=AutopayCheckout.Status.AUTHENTICATED,
+        starts_at__isnull=False,
+        applied_at__isnull=True,
+    ).values("workspace_id")
+    ended = Subscription.objects.filter(
+        PREPAID, status=Status.ACTIVE, current_period_end__lte=now
+    ).exclude(workspace_id__in=changing)
     cancelled = ended.filter(cancel_at_period_end=True).update(
         status=Status.CANCELLED, cancel_at_period_end=False, updated_at=now
     )
@@ -1154,13 +1156,17 @@ def create_paid_invoice(
     razorpay_invoice_id: str = "",
     amount_paid_paise: int | None = None,
     discounted_order: BillingOrder | None = None,
+    description: str | None = None,
+    offer_amounts: tuple[int, int] | None = None,
 ) -> tuple[Invoice, bool]:
     """Issue a paid GST invoice for a gateway payment. Idempotent per ``payment_id``.
 
     The amounts come from ``amount_paid_paise`` (what was actually charged, GST-inclusive when
     GST is on) when it is known, so a subscriber on an older Razorpay plan is invoiced for what
     they paid; otherwise from the plan's current price. A ``discounted_order`` (bought with a
-    promo code) also puts its list price, discount and code on the invoice. Raises
+    promo code) also puts its list price, discount and code on the invoice; ``offer_amounts``
+    (list price, discount, both before GST) does the same for the first-month offer, without a
+    code. ``description`` replaces the plan's. Raises
     ``BillingUnavailable`` when no amount is known (a webhook then fails and Razorpay retries)."""
     existing = Invoice.objects.filter(payment_id=payment_id).first()
     if existing is not None:
@@ -1182,6 +1188,16 @@ def create_paid_invoice(
             "list_price_paise": amounts.list_price_paise,
             "discount_paise": amounts.discount_paise,
             "promo_code": discounted_order.promo_code.code,
+        }
+    elif offer_amounts is not None and amount_paid_paise is not None:
+        amounts = discounted_invoice_amounts(
+            *offer_amounts, amount_paid_paise=amount_paid_paise, gst_args=gst_args
+        )
+        gst = amounts.gst
+        discount_fields = {
+            "list_price_paise": amounts.list_price_paise,
+            "discount_paise": amounts.discount_paise,
+            "promo_code": "",
         }
     elif amount_paid_paise is not None and amount_paid_paise >= 0:
         gst = invoices.breakdown_for_total(amount_paid_paise, **gst_args)
@@ -1208,7 +1224,7 @@ def create_paid_invoice(
             issued_at=issued_at,
             period_start=period_start,
             period_end=period_end,
-            description=f"UpChatz {plan.name} plan ({interval})",
+            description=description or f"UpChatz {plan.name} plan ({interval})",
             plan_slug=plan.slug,
             interval=interval,
             sac_code=settings.BILLING_SAC_CODE,
@@ -1226,3 +1242,24 @@ def create_paid_invoice(
             **discount_fields,
         )
     return invoice, True
+
+
+def discounted_invoice_amounts(
+    list_price_paise: int, discount_paise: int, *, amount_paid_paise: int, gst_args: dict
+) -> "promo_codes.InvoiceAmounts":
+    """Invoice amounts for a discounted payment (list price and discount before GST): the
+    total is always what was paid and list price - discount = subtotal. When GST no longer adds
+    up to the amount paid, the subtotal is worked back from it and the discount keeps its share
+    (as for promo codes)."""
+    from decimal import ROUND_HALF_UP
+
+    subtotal = list_price_paise - discount_paise
+    gst = invoices.compute_gst(subtotal, **gst_args)
+    if gst.total_paise == amount_paid_paise:
+        return promo_codes.InvoiceAmounts(gst, list_price_paise, discount_paise)
+    gst = invoices.breakdown_for_total(amount_paid_paise, **gst_args)
+    if subtotal <= 0:
+        return promo_codes.InvoiceAmounts(gst, gst.subtotal_paise, 0)
+    share = Decimal(gst.subtotal_paise) * discount_paise / subtotal
+    discount = int(share.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return promo_codes.InvoiceAmounts(gst, gst.subtotal_paise + discount, discount)

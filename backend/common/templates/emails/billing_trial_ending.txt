@@ -1,0 +1,13 @@
+{% autoescape off %}Your {{ plan }} trial for {{ workspace }} ends on {{ trial_ends_on }}. Nothing is charged automatically after it.
+{% if offers %}
+Choose a monthly plan before {{ offer_ends_on }} and your first month is {{ discount_percent }}% off:
+{% for row in offers %}
+- {{ row.plan }}: {{ row.first_month }} for the first month, then {{ row.monthly }} a month by auto-pay{% endfor %}
+
+Your first month starts when your trial ends, so you don't lose any trial days.
+{% endif %}
+{{ link }}
+
+If you don't choose a plan, your data stays, but sending and your plan's features stop when the trial ends.
+
+{{ brand }} · {{ support_email }}{% endautoescape %}

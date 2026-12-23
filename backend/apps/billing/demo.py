@@ -1,13 +1,13 @@
-"""Demo billing data for ``manage.py seed_demo``: a Complete trial, a billing profile and two
-paid invoices. Idempotent."""
+"""Demo billing data for ``manage.py seed_demo``: a paid Complete trial (so the demo workspace can
+send and shows the first-month offer), a billing profile and two paid invoices. Idempotent."""
 
 from datetime import timedelta
 
 from django.conf import settings
 from django.utils import timezone
 
-from . import invoices, services
-from .models import Invoice
+from . import invoices, services, trial
+from .models import BillingOrder, BillingProvider, Invoice, Subscription, TrialPurchase
 
 # Sample Maharashtra GSTIN with a valid check character (not a real business of ours).
 DEMO_GSTIN = "27AAPFU0939F1ZV"
@@ -45,6 +45,7 @@ def seed(workspace) -> None:
         profile.save()
 
     now = timezone.now()
+    _seed_paid_trial(workspace, subscription, profile.state_code, now)
     amount_paid = None
     for index, months_ago in enumerate((2, 1), start=1):
         payment_id = f"pay_demo{workspace.pk.hex[:12]}{index}"
@@ -61,3 +62,49 @@ def seed(workspace) -> None:
             period_end=period_start + timedelta(days=30),
             amount_paid_paise=amount_paid,
         )
+
+
+def _seed_paid_trial(workspace, subscription, state_code: str, now) -> None:
+    """A new workspace awaits payment; the demo one gets a paid trial (no Razorpay, no email)."""
+    if subscription.status != Subscription.Status.AWAITING_PAYMENT:
+        return
+    if TrialPurchase.objects.filter(workspace=workspace).exists():
+        return
+    row = trial.trial_settings()
+    order = BillingOrder.objects.create(
+        workspace=workspace,
+        kind=BillingOrder.Kind.TRIAL,
+        provider=BillingProvider.RAZORPAY,
+        order_id=f"order_demotrial{workspace.pk.hex[:12]}",
+        plan=subscription.plan,
+        interval=Subscription.Interval.MONTHLY,
+        amount_paise=trial.trial_amount_paise(row.trial_price_paise, state_code),
+        status=BillingOrder.Status.PAID,
+        payment_id=f"pay_demotrial{workspace.pk.hex[:12]}",
+        paid_at=now,
+        period_start=now,
+        period_end=now + timedelta(days=row.trial_days),
+        trial_price_paise=row.trial_price_paise,
+        trial_days=row.trial_days,
+        trial_discount_percent=row.first_month_discount_percent,
+        trial_offer_days_after_trial=row.offer_days_after_trial,
+    )
+    trial_ends_at = now + timedelta(days=row.trial_days)
+    TrialPurchase.objects.create(
+        workspace=workspace,
+        workspace_id_copy=workspace.pk,
+        billing_order=order,
+        price_paise=row.trial_price_paise,
+        amount_paise=order.amount_paise,
+        trial_days=row.trial_days,
+        discount_percent=row.first_month_discount_percent,
+        offer_days_after_trial=row.offer_days_after_trial,
+        trial_started_at=now,
+        trial_ends_at=trial_ends_at,
+        offer_ends_at=trial_ends_at + timedelta(days=row.offer_days_after_trial),
+        started_email_sent_at=now,
+    )
+    subscription.status = Subscription.Status.TRIALING
+    subscription.trial_ends_at = trial_ends_at
+    subscription.current_period_start = now
+    subscription.save()

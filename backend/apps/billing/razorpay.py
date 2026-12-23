@@ -12,8 +12,12 @@ the plan amount as is, while UpChatz prices exclude GST and invoices add it on t
 """
 
 import itertools
-from collections.abc import Iterator, Mapping
+import logging
+import time
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Protocol
 
 from django.conf import settings
@@ -37,10 +41,15 @@ __all__ = (
     "TOTAL_COUNT",
     "FakeRazorpayClient",
     "HttpRazorpayClient",
+    "OfferMismatch",
+    "OfferNotConfigured",
+    "OfferSubscription",
     "RazorpayClient",
     "RazorpayError",
     "RazorpayNotConfigured",
     "checkout_signature_is_valid",
+    "create_first_month_offer_subscription",
+    "first_paid_invoice",
     "get_razorpay_client",
     "order_signature_is_valid",
     "override_razorpay_client",
@@ -49,16 +58,32 @@ __all__ = (
     "webhook_signature_is_valid",
 )
 
+logger = logging.getLogger(__name__)
+
 # Billing cycles before a Razorpay subscription completes (10 years either way).
 TOTAL_COUNT = {"monthly": 120, "annual": 10}
 
 
 class RazorpayClient(Protocol):
     def create_subscription(
-        self, *, plan_id: str, total_count: int, notes: Mapping[str, str]
+        self,
+        *,
+        plan_id: str,
+        total_count: int,
+        notes: Mapping[str, str],
+        start_at: int | None = None,
+        addons: Sequence[Mapping[str, Any]] | None = None,
+        offer_id: str | None = None,
+        customer_notify: bool = True,
     ) -> JSON: ...
 
     def fetch_subscription(self, subscription_id: str) -> JSON: ...
+
+    def fetch_subscription_invoices(self, subscription_id: str) -> list[JSON]: ...
+
+    def fetch_payment(self, payment_id: str) -> JSON: ...
+
+    def refund_payment(self, payment_id: str, *, amount: int, notes: Mapping[str, str]) -> JSON: ...
 
     def cancel_subscription(self, subscription_id: str, *, at_cycle_end: bool) -> JSON: ...
 
@@ -86,19 +111,57 @@ class HttpRazorpayClient(RazorpayTransport):
     keys)."""
 
     def create_subscription(
-        self, *, plan_id: str, total_count: int, notes: Mapping[str, str]
+        self,
+        *,
+        plan_id: str,
+        total_count: int,
+        notes: Mapping[str, str],
+        start_at: int | None = None,
+        addons: Sequence[Mapping[str, Any]] | None = None,
+        offer_id: str | None = None,
+        customer_notify: bool = True,
     ) -> JSON:
-        body = {
+        """``POST /v1/subscriptions``. ``start_at`` (unix seconds) delays the first plan charge;
+        ``addons`` are charged when the customer approves the mandate; ``offer_id`` applies a
+        Razorpay Offer."""
+        body: dict[str, Any] = {
             "plan_id": plan_id,
             "total_count": total_count,
             "quantity": 1,
-            "customer_notify": 1,
+            "customer_notify": 1 if customer_notify else 0,
             "notes": dict(notes),
         }
+        if start_at is not None:
+            body["start_at"] = int(start_at)
+        if addons:
+            body["addons"] = [dict(addon) for addon in addons]
+        if offer_id:
+            body["offer_id"] = offer_id
         return self.request("POST", "/subscriptions", json=body)
 
     def fetch_subscription(self, subscription_id: str) -> JSON:
         return self.request("GET", f"/subscriptions/{_checked_id(subscription_id)}")
+
+    def fetch_subscription_invoices(self, subscription_id: str) -> list[JSON]:
+        """``GET /v1/invoices?subscription_id=``: the subscription's invoices (the add-on's
+        authorisation invoice, then one per charge)."""
+        data = self.request("GET", f"/invoices?subscription_id={_checked_id(subscription_id)}")
+        items = data.get("items")
+        return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+    def fetch_payment(self, payment_id: str) -> JSON:
+        """``GET /v1/payments/{id}``."""
+        return self.request(
+            "GET", f"/payments/{checked_id(payment_id, label='Razorpay payment id')}"
+        )
+
+    def refund_payment(self, payment_id: str, *, amount: int, notes: Mapping[str, str]) -> JSON:
+        """``POST /v1/payments/{id}/refund``: refund ``amount`` paise of a captured payment."""
+        return self.request(
+            "POST",
+            f"/payments/{checked_id(payment_id, label='Razorpay payment id')}/refund",
+            json={"amount": amount, "notes": dict(notes)},
+        )
 
     def cancel_subscription(self, subscription_id: str, *, at_cycle_end: bool) -> JSON:
         return self.request(
@@ -193,6 +256,11 @@ class FakeRazorpayClient:
         self.orders: dict[str, JSON] = {}
         self.payments: dict[str, list[JSON]] = {}
         self.plans: dict[str, JSON] = {}
+        self.invoices: dict[str, list[JSON]] = {}
+        self.payment_by_id: dict[str, JSON] = {}
+        self.refunds: list[JSON] = []
+        # Razorpay Offers: first-cycle amount (paise, as charged) per offer id.
+        self.offer_first_amounts: dict[str, int] = {}
         self.calls: list[tuple[str, dict]] = []
         self.fail_with: RazorpayError | None = None
         self._ids = itertools.count(1)
@@ -234,9 +302,26 @@ class FakeRazorpayClient:
         return None
 
     def create_subscription(
-        self, *, plan_id: str, total_count: int, notes: Mapping[str, str]
+        self,
+        *,
+        plan_id: str,
+        total_count: int,
+        notes: Mapping[str, str],
+        start_at: int | None = None,
+        addons: Sequence[Mapping[str, Any]] | None = None,
+        offer_id: str | None = None,
+        customer_notify: bool = True,
     ) -> JSON:
-        self._record("create_subscription", plan_id=plan_id, total_count=total_count, notes=notes)
+        self._record(
+            "create_subscription",
+            plan_id=plan_id,
+            total_count=total_count,
+            notes=notes,
+            start_at=start_at,
+            addons=[dict(addon) for addon in addons or ()],
+            offer_id=offer_id,
+            customer_notify=customer_notify,
+        )
         subscription_id = f"sub_fake{next(self._ids):06d}"
         entity = {
             "id": subscription_id,
@@ -245,15 +330,134 @@ class FakeRazorpayClient:
             "status": "created",
             "total_count": total_count,
             "paid_count": 0,
+            "current_start": None,
+            "current_end": None,
+            "start_at": start_at,
+            "charge_at": start_at,
+            "offer_id": offer_id,
+            "customer_id": None,
             "notes": dict(notes),
             "short_url": f"https://rzp.io/i/{subscription_id}",
         }
         self.subscriptions[subscription_id] = entity
+        # The amount Razorpay asks for at approval: the add-ons; with an offer, the plan amount
+        # less the offer (``offer_first_amounts``); otherwise the plan amount.
+        if addons:
+            first = sum(int(addon["item"]["amount"]) for addon in addons)
+        elif offer_id:
+            # Unknown offers show no amount before approval (as Razorpay may not).
+            first = self.offer_first_amounts.get(offer_id, 0)
+        else:
+            first = self._plan_amount(plan_id) if start_at is None else 0
+        self.invoices[subscription_id] = []
+        if first:
+            self.invoices[subscription_id].append(
+                {
+                    "id": f"inv_fake{next(self._ids):06d}",
+                    "entity": "invoice",
+                    "subscription_id": subscription_id,
+                    "status": "issued",
+                    "amount": first,
+                    "amount_paid": 0,
+                    "amount_due": first,
+                    "payment_id": None,
+                    "created_at": int(time.time()),
+                    "paid_at": None,
+                }
+            )
         return dict(entity)
+
+    def _plan_amount(self, plan_id: str) -> int:
+        entity = self.plans.get(plan_id) or self._default_plan(plan_id)
+        return int(entity["item"]["amount"]) if entity else 0
 
     def fetch_subscription(self, subscription_id: str) -> JSON:
         self._record("fetch_subscription", subscription_id=subscription_id)
         return dict(self._get(subscription_id))
+
+    def fetch_subscription_invoices(self, subscription_id: str) -> list[JSON]:
+        self._record("fetch_subscription_invoices", subscription_id=subscription_id)
+        self._get(subscription_id)
+        return [dict(invoice) for invoice in self.invoices.get(subscription_id, [])]
+
+    def fetch_payment(self, payment_id: str) -> JSON:
+        self._record("fetch_payment", payment_id=payment_id)
+        payment = self.payment_by_id.get(payment_id)
+        if payment is None:
+            raise RazorpayError(
+                "The id provided does not exist", status_code=400, code="BAD_REQUEST_ERROR"
+            )
+        return dict(payment)
+
+    def refund_payment(self, payment_id: str, *, amount: int, notes: Mapping[str, str]) -> JSON:
+        self._record("refund_payment", payment_id=payment_id, amount=amount, notes=dict(notes))
+        payment = self.payment_by_id.get(payment_id)
+        if payment is None:
+            raise RazorpayError(
+                "The id provided does not exist", status_code=400, code="BAD_REQUEST_ERROR"
+            )
+        if payment.get("amount_refunded", 0) + amount > payment["amount"]:
+            raise RazorpayError(
+                "The payment has been fully refunded already",
+                status_code=400,
+                code="BAD_REQUEST_ERROR",
+            )
+        payment["amount_refunded"] = payment.get("amount_refunded", 0) + amount
+        payment["refund_status"] = (
+            "full" if payment["amount_refunded"] == payment["amount"] else "partial"
+        )
+        refund = {
+            "id": f"rfnd_fake{next(self._ids):06d}",
+            "entity": "refund",
+            "payment_id": payment_id,
+            "amount": amount,
+            "notes": dict(notes),
+            "status": "processed",
+        }
+        self.refunds.append(refund)
+        return dict(refund)
+
+    def authenticate_subscription(
+        self,
+        subscription_id: str,
+        *,
+        payment_id: str = "pay_auth000001",
+        status: str = "authenticated",
+        paid: bool = True,
+        amount: int | None = None,
+        customer_id: str | None = None,
+    ) -> JSON:
+        """The customer approves the mandate: the subscription becomes ``status`` and, with
+        ``paid``, the approval invoice is paid by a captured ``payment_id`` (of ``amount``, by
+        default the invoice amount). Without ``paid`` the payment is captured but the mandate
+        isn't valid when ``status`` isn't authenticated or active."""
+        entity = self._get(subscription_id)
+        entity["status"] = status
+        if customer_id is not None:
+            entity["customer_id"] = customer_id
+        invoices = self.invoices.get(subscription_id) or []
+        if invoices:
+            invoice = invoices[0]
+            charged = invoice["amount"] if amount is None else amount
+            self.payment_by_id[payment_id] = {
+                "id": payment_id,
+                "entity": "payment",
+                "amount": charged,
+                "currency": "INR",
+                "status": "captured",
+                "captured": True,
+                "invoice_id": invoice["id"],
+                "amount_refunded": 0,
+            }
+            invoice["payment_id"] = payment_id
+            if paid:
+                invoice.update(
+                    status="paid",
+                    amount_paid=charged,
+                    amount_due=0,
+                    paid_at=int(time.time()),
+                )
+        return dict(entity)
 
     def cancel_subscription(self, subscription_id: str, *, at_cycle_end: bool) -> JSON:
         self._record(
@@ -308,6 +512,7 @@ class FakeRazorpayClient:
             "captured": True,
         }
         self.payments.setdefault(order_id, []).append(payment)
+        self.payment_by_id[payment_id] = {**payment, "amount_refunded": 0}
         return dict(payment)
 
     def fail_order_payment(self, order_id: str, *, payment_id: str = "pay_failed01") -> JSON:
@@ -441,3 +646,170 @@ def order_signature_is_valid(
         return False
     expected = hmac_sha256_hex(secret, f"{order_id}|{payment_id}".encode())
     return signature_matches(expected, signature)
+
+
+# --- The discounted first month (docs/contracts/billing-paid-trial.md) ---------------------
+#
+# Everything that depends on how Razorpay charges the discounted month is here and in
+# :func:`first_paid_invoice`; the rest of the flow only sees :class:`OfferSubscription`.
+
+MECHANISM_ADDON = "addon"
+MECHANISM_OFFER_ID = "offer_id"
+
+
+class OfferNotConfigured(RazorpayNotConfigured):
+    """``offer_id``: no Razorpay Offer is set for the plan."""
+
+
+class OfferMismatch(RazorpayError):
+    """``offer_id``: Razorpay would charge another amount than the one shown; the subscription
+    was cancelled."""
+
+
+@dataclass(frozen=True, slots=True)
+class OfferSubscription:
+    entity: JSON
+    mechanism: str
+    first_charge_paise: int
+    razorpay_offer_id: str
+
+
+def offer_mechanism() -> str:
+    return getattr(settings, "BILLING_OFFER_MECHANISM", MECHANISM_ADDON) or MECHANISM_ADDON
+
+
+def offer_id_for(plan_slug: str) -> str:
+    value = (getattr(settings, "RAZORPAY_FIRST_MONTH_OFFER_IDS", None) or {}).get(plan_slug)
+    return value if isinstance(value, str) else ""
+
+
+def offer_available_for(plan_slug: str) -> bool:
+    """Whether the configured mechanism can sell ``plan_slug`` at a discount."""
+    return offer_mechanism() == MECHANISM_ADDON or bool(offer_id_for(plan_slug))
+
+
+def offer_starts_later() -> bool:
+    """``addon`` starts the plan after the discounted month; ``offer_id`` starts it now."""
+    return offer_mechanism() == MECHANISM_ADDON
+
+
+def create_first_month_offer_subscription(
+    *,
+    plan_id: str,
+    plan_slug: str,
+    total_count: int,
+    notes: Mapping[str, str],
+    list_price_paise: int,
+    discount_percent: int,
+    first_charge_paise: int,
+    first_period_end: datetime,
+    recurring_charge_paise: int,
+) -> OfferSubscription:
+    """Create a Razorpay subscription whose approval charges ``first_charge_paise`` (the
+    discounted first month, GST-inclusive) and whose plan amount is charged from
+    ``first_period_end`` (``addon``) or from the second cycle (``offer_id``).
+
+    Razorpay's own emails are off (``customer_notify`` 0): its hosted page and emails describe
+    the approval as the plan amount "billed for this month", which isn't what the customer pays.
+    UpChatz's own dialog and emails state the amounts."""
+    client = get_razorpay_client()
+    mechanism = offer_mechanism()
+    if mechanism == MECHANISM_OFFER_ID:
+        offer_id = offer_id_for(plan_slug)
+        if not offer_id:
+            raise OfferNotConfigured(f"No Razorpay offer is set for {plan_slug}.")
+        entity = client.create_subscription(
+            plan_id=plan_id,
+            total_count=total_count,
+            notes=notes,
+            offer_id=offer_id,
+            customer_notify=False,
+        )
+        subscription_id = entity.get("id")
+        charged = _first_cycle_amount(client, entity)
+        if charged is not None and charged != first_charge_paise:
+            logger.error(
+                "Razorpay offer %s for %s charges %s paise, expected %s; subscription cancelled",
+                offer_id,
+                plan_slug,
+                charged,
+                first_charge_paise,
+            )
+            if isinstance(subscription_id, str) and subscription_id:
+                try:
+                    client.cancel_subscription(subscription_id, at_cycle_end=False)
+                except RazorpayError as exc:
+                    logger.warning("Could not cancel %s: %s", subscription_id, exc)
+            raise OfferMismatch("The Razorpay offer doesn't match the discount.")
+        return OfferSubscription(entity, MECHANISM_OFFER_ID, first_charge_paise, offer_id)
+
+    percent_label = f"{discount_percent}%"
+    entity = client.create_subscription(
+        plan_id=plan_id,
+        total_count=total_count,
+        notes=notes,
+        start_at=int(first_period_end.timestamp()),
+        addons=[
+            {
+                "item": {
+                    "name": f"First month at {percent_label} off",
+                    "amount": first_charge_paise,
+                    "currency": "INR",
+                }
+            }
+        ],
+        customer_notify=False,
+    )
+    return OfferSubscription(entity, MECHANISM_ADDON, first_charge_paise, "")
+
+
+def _first_cycle_amount(client, entity: JSON) -> int | None:
+    """What Razorpay will charge for the first cycle of an ``offer_id`` subscription, when it
+    says so before approval (an invoice, or an amount on the subscription); else None."""
+    subscription_id = entity.get("id")
+    if isinstance(subscription_id, str) and subscription_id:
+        for invoice in client.fetch_subscription_invoices(subscription_id):
+            amount = invoice.get("amount")
+            if isinstance(amount, int) and not isinstance(amount, bool):
+                return amount
+    for key in ("amount", "first_amount"):
+        amount = entity.get(key)
+        if isinstance(amount, int) and not isinstance(amount, bool):
+            return amount
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class FirstPayment:
+    payment_id: str
+    amount_paise: int
+    invoice_id: str
+
+
+def first_paid_invoice(subscription_id: str) -> FirstPayment | None:
+    """The subscription's first paid invoice with a captured payment (the add-on paid at
+    approval, or the first cycle with an offer); None while there is none. Raises
+    ``RazorpayError`` when Razorpay can't be reached."""
+    client = get_razorpay_client()
+    paid = [
+        invoice
+        for invoice in client.fetch_subscription_invoices(subscription_id)
+        if invoice.get("status") == "paid" and invoice.get("payment_id")
+    ]
+    paid.sort(key=lambda invoice: (invoice.get("paid_at") or 0, invoice.get("created_at") or 0))
+    for invoice in paid:
+        payment_id = str(invoice["payment_id"])[:64]
+        payment = client.fetch_payment(payment_id)
+        if payment.get("status") != "captured":
+            continue
+        amount = invoice.get("amount_paid")
+        if isinstance(amount, bool) or not isinstance(amount, int):
+            continue
+        return FirstPayment(payment_id, amount, str(invoice.get("id") or "")[:64])
+    return None
+
+
+def captured_payment(payment_id: str) -> JSON | None:
+    """The payment when it is captured, else None."""
+    payment = get_razorpay_client().fetch_payment(payment_id)
+    return payment if payment.get("status") == "captured" else None

@@ -64,3 +64,83 @@ def send_renewal_reminder_email(self, subscription_id: str, email: str, reminder
         idempotency_key=f"renewal:{subscription.pk}:{reminder_key}:{email.lower()}"[:256],
     )
     return True
+
+
+# --- Paid trial and auto-pay checkouts (docs/contracts/billing-paid-trial.md) ---------------
+
+REFUND_RETRY_SECONDS = 300
+REFUND_MAX_RETRIES = 12
+
+
+@shared_task(name="billing.reconcile_autopay_checkouts")
+def reconcile_autopay_checkouts() -> dict:
+    """Every 10 minutes: settle auto-pay checkouts left ``created`` (confirm, refund or
+    abandon) and refund trial orders paid twice."""
+    from . import autopay
+
+    return autopay.reconcile()
+
+
+@shared_task(name="billing.end_cancelled_autopay")
+def end_cancelled_autopay() -> dict:
+    """Hourly: start approved plan changes and end auto-pay plans cancelled at period end."""
+    from . import autopay
+
+    return autopay.end_cancelled_autopay()
+
+
+@shared_task(name="billing.send_trial_emails")
+def send_trial_emails() -> int:
+    """Daily at 09:00 IST: trial ending, offer ending and first charge upcoming."""
+    from . import trial
+
+    return trial.send_trial_emails()
+
+
+@shared_task(bind=True, name="billing.refund_trial_order", max_retries=REFUND_MAX_RETRIES)
+def refund_trial_order(self, order_pk: str) -> bool:
+    """Refund a trial order that was paid but started no trial (once)."""
+    from . import razorpay, trial
+
+    try:
+        return trial.refund_trial_order(order_pk)
+    except razorpay.RazorpayError as exc:
+        raise self.retry(exc=exc, countdown=REFUND_RETRY_SECONDS) from exc
+
+
+@shared_task(bind=True, name="billing.refund_autopay_checkout", max_retries=REFUND_MAX_RETRIES)
+def refund_autopay_checkout(self, checkout_pk: str, reason: str) -> bool:
+    """Refund an auto-pay checkout's first payment that can't be honoured (once)."""
+    from . import autopay, razorpay
+
+    try:
+        return autopay.refund_checkout(checkout_pk, reason)
+    except razorpay.RazorpayError as exc:
+        raise self.retry(exc=exc, countdown=REFUND_RETRY_SECONDS) from exc
+
+
+TRIAL_EMAIL_TEMPLATES = {
+    "trial_started": "billing_trial_started",
+    "trial_ending": "billing_trial_ending",
+    "offer_ending": "billing_offer_ending",
+    "first_charge_upcoming": "billing_first_charge_upcoming",
+}
+
+
+@shared_task(bind=True, name="billing.send_trial_email")
+def send_trial_email(self, kind: str, object_id: str, email: str, key: str) -> bool:
+    """One paid-trial email; skipped when it no longer applies (a plan started, the offer was
+    used, the plan was cancelled)."""
+    from . import trial
+
+    context = trial.email_context(kind, object_id, key, now=timezone.now())
+    if context is None:
+        return False
+    send_or_retry(
+        self,
+        to=email,
+        template=TRIAL_EMAIL_TEMPLATES[kind],
+        context={**context, "email": email},
+        idempotency_key=f"trial:{kind}:{object_id}:{key}:{email.lower()}"[:256],
+    )
+    return True

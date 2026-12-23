@@ -1,0 +1,7 @@
+{% autoescape off %}Your {{ discount_percent }}% discount on the first month of a monthly plan for {{ workspace }} can be used until {{ offer_ends_on }}.
+{% if offers %}{% for row in offers %}
+- {{ row.plan }}: {{ row.first_month }} for the first month, then {{ row.monthly }} a month by auto-pay{% endfor %}
+{% endif %}
+{{ link }}
+
+{{ brand }} · {{ support_email }}{% endautoescape %}

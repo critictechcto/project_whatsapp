@@ -1,0 +1,7 @@
+{% autoescape off %}{% if offer_month %}Your discounted first month of the {{ plan }} plan for {{ workspace }} ends soon.{% else %}Your {{ plan }} plan for {{ workspace }} renews soon.{% endif %} On {{ charge_on }}, auto-pay will charge {{ amount }} for the next {{ interval }}. Razorpay also sends a notice before the charge.
+
+To stop the charge, cancel in Billing before then; you keep your plan until {{ charge_on }}.
+
+{{ link }}
+
+{{ brand }} · {{ support_email }}{% endautoescape %}

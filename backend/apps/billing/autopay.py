@@ -1,0 +1,875 @@
+"""Auto-pay plan checkouts (docs/contracts/billing-paid-trial.md): each creates a Razorpay
+subscription and an :class:`AutopayCheckout` with what the customer saw.
+
+Three kinds:
+
+- **full price**: the plan starts when Razorpay reports the mandate approved; Razorpay charges
+  the plan amount itself (the existing flow, ``services.activate``).
+- **first-month offer** (a workspace that bought the trial): the discounted month is paid when
+  the mandate is approved, then the plan amount from the end of that month. Granted only when
+  Razorpay says ``authenticated``/``active`` *and* the first payment (found by
+  :func:`apps.billing.razorpay.first_paid_invoice`) is captured for exactly the snapshot amount.
+- **plan change** (``starts_at``): while a plan is paid until a date (auto-pay cancelled at
+  period end, or prepaid), a new subscription starts then. Razorpay's update API is never used
+  (it refuses UPI mandates). Once approved it waits; at ``starts_at`` it becomes the workspace's
+  subscription (:func:`take_over`, from the hourly task or the new subscription's first
+  ``activated``/``charged`` webhook).
+
+Locks: auto-pay checkout -> subscription -> trial purchase. Network calls happen before the
+locks are taken.
+"""
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from functools import partial
+from typing import Any
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from . import entitlements, invoices, prices, razorpay, services, trial
+from .models import AutopayCheckout, BillingProvider, PaymentMode, Plan, Subscription, TrialPurchase
+
+logger = logging.getLogger(__name__)
+
+Status = Subscription.Status
+Interval = Subscription.Interval
+CheckoutStatus = AutopayCheckout.Status
+Mechanism = AutopayCheckout.Mechanism
+
+RECONCILE_AFTER = timedelta(minutes=30)
+ABANDON_AFTER = timedelta(hours=24)
+ENDED_RAZORPAY_STATUSES = frozenset({"cancelled", "completed", "expired"})
+MANDATE_CHECK_NOTE = "Razorpay may place a small refundable check to approve the mandate."
+
+
+def _date(moment: datetime) -> str:
+    return f"{timezone.localtime(moment, invoices.INDIA_TZ):%d %b %Y}"
+
+
+def _period_word(interval: str) -> str:
+    return "year" if interval == Interval.ANNUAL else "month"
+
+
+def change_not_allowed_message(period_end: datetime) -> str:
+    return (
+        "To change your plan, first cancel your current plan in Billing. You keep it until "
+        f"{_date(period_end)}, then your new plan starts with no gap."
+    )
+
+
+def change_start(subscription: Subscription, now: datetime) -> datetime | None:
+    """When a new auto-pay plan must start: None for now, else the end of the paid period of
+    an active plan that won't renew (auto-pay cancelled at period end, or prepaid). Raises
+    ``SubscriptionAlreadyActive`` while an auto-pay plan still renews."""
+    if subscription.status != Status.ACTIVE:
+        return None
+    period_end = subscription.current_period_end
+    if period_end is None or period_end <= now:
+        raise services.SubscriptionAlreadyActive()
+    if subscription.is_prepaid or subscription.cancel_at_period_end:
+        # Whole seconds: Razorpay's start_at is a unix timestamp.
+        return period_end.replace(microsecond=0)
+    raise services.SubscriptionAlreadyActive(change_not_allowed_message(period_end))
+
+
+# --- Checkout -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Draft:
+    """What a new checkout would be."""
+
+    plan: Plan
+    interval: str
+    razorpay_plan_id: str
+    list_price_paise: int
+    recurring_charge_paise: int
+    offer: "trial.OfferQuote | None"
+    starts_at: datetime | None
+
+    def matches(self, checkout: AutopayCheckout) -> bool:
+        offer = self.offer
+        return (
+            checkout.plan_id == self.plan.pk
+            and checkout.interval == self.interval
+            and checkout.recurring_charge_paise == self.recurring_charge_paise
+            and checkout.discount_percent == (offer.discount_percent if offer else None)
+            and checkout.first_charge_paise == (offer.first_charge_paise if offer else 0)
+            and checkout.starts_at == self.starts_at
+            and (offer is None or checkout.mechanism == razorpay.offer_mechanism())
+        )
+
+
+def terms(checkout: AutopayCheckout, *, now: datetime) -> dict:
+    """``CheckoutSession.terms``: what is charged today and next."""
+    period = _period_word(checkout.interval)
+    if checkout.is_scheduled:
+        amount_today, next_at = 0, checkout.starts_at
+    elif checkout.is_offer:
+        amount_today, next_at = checkout.first_charge_paise, checkout.first_period_end
+    else:
+        amount_today = checkout.recurring_charge_paise
+        next_at = services.period_end_after(now, checkout.interval)
+    return {
+        "amount_today_paise": amount_today,
+        "next_charge_at": next_at,
+        "next_charge_paise": checkout.recurring_charge_paise,
+        "interval": checkout.interval,
+        "discount_percent": checkout.discount_percent,
+        "cancel_hint": (
+            f"Cancel any time in Billing; you keep access until the end of the paid {period} "
+            "and won't be charged again."
+        ),
+        "note": MANDATE_CHECK_NOTE if checkout.is_scheduled else None,
+    }
+
+
+def description(checkout: AutopayCheckout) -> str:
+    plan = checkout.plan
+    period = _period_word(checkout.interval)
+    recurring = invoices.format_inr(checkout.recurring_charge_paise)
+    if checkout.is_scheduled:
+        return (
+            f"{plan.name} plan from {_date(checkout.starts_at)}: {recurring} per {period} by "
+            "auto-pay. Nothing is charged before then."
+        )
+    if checkout.is_offer:
+        return (
+            f"{plan.name} plan: {invoices.format_inr(checkout.first_charge_paise)} today for your "
+            f"first month ({checkout.discount_percent}% off), then {recurring} a month by "
+            f"auto-pay from {_date(checkout.first_period_end)}"
+        )
+    return services._checkout_description(plan, checkout.interval)
+
+
+def _reusable(client, workspace, subscription: Subscription, draft: Draft):
+    """The open checkout with the same snapshot while Razorpay still says ``created``."""
+    for checkout in AutopayCheckout.objects.filter(
+        workspace=workspace, status=CheckoutStatus.CREATED, plan=draft.plan, interval=draft.interval
+    ).order_by("-created_at")[:3]:
+        if not draft.matches(checkout):
+            continue
+        if not checkout.is_scheduled and (
+            subscription.razorpay_subscription_id != checkout.razorpay_subscription_id
+        ):
+            continue
+        entity = client.fetch_subscription(checkout.razorpay_subscription_id)
+        if entity.get("status") == "created":
+            return checkout
+    return None
+
+
+def _notes(workspace, plan: Plan, interval: str, extra: dict) -> dict:
+    return {"workspace_id": str(workspace.pk), "plan": plan.slug, "interval": interval, **extra}
+
+
+def start_autopay_checkout(*, workspace, plan: Plan, interval: str) -> dict:
+    """``POST subscription/checkout/`` on Razorpay: a full-price, offer or plan-change
+    subscription (see the module docstring). Returns the ``CheckoutSession``."""
+    profile = services.get_billing_profile(workspace)
+    if not profile.is_complete:
+        raise services.BillingProfileRequired()
+    now = timezone.now()
+    subscription = services.get_subscription(workspace)
+    starts_at = change_start(subscription, now)
+    snapshot = services.require_razorpay_plan(plan, interval)
+    offer = None
+    if starts_at is None:
+        offer = trial.offer_quote(
+            workspace, plan, interval, now=now, buyer_state_code=profile.state_code
+        )
+    draft = Draft(
+        plan=plan,
+        interval=interval,
+        razorpay_plan_id=snapshot.pk,
+        list_price_paise=prices.base_price_paise(snapshot.amount_paise),
+        recurring_charge_paise=snapshot.amount_paise,
+        offer=offer,
+        starts_at=starts_at,
+    )
+
+    created = None
+    try:
+        client = razorpay.get_razorpay_client()
+        checkout = _reusable(client, workspace, subscription, draft)
+        if checkout is None:
+            created = _create_at_razorpay(client, workspace, draft)
+    except razorpay.OfferMismatch as exc:
+        logger.error("Offer checkout refused for workspace %s: %s", workspace.pk, exc)
+        raise services.BillingUnavailable() from exc
+    except razorpay.RazorpayError as exc:
+        logger.error("Razorpay checkout failed for workspace %s: %s", workspace.pk, exc)
+        raise services.BillingUnavailable() from exc
+
+    superseded: list[str] = []
+    with transaction.atomic():
+        subscription = services.get_subscription(workspace, for_update=True)
+        try:
+            change_start(subscription, now)
+        except services.SubscriptionAlreadyActive:
+            if created is not None:
+                transaction.on_commit(partial(services._cancel_quietly, created["id"]))
+            raise
+        if created is not None:
+            checkout = AutopayCheckout.objects.create(workspace=workspace, **created["fields"])
+        razorpay_id = checkout.razorpay_subscription_id
+        if checkout.is_scheduled:
+            # Only one plan change waits at a time: older unapproved ones are dropped.
+            for older in (
+                AutopayCheckout.objects.select_for_update()
+                .filter(workspace=workspace, status=CheckoutStatus.CREATED, starts_at__isnull=False)
+                .exclude(pk=checkout.pk)
+            ):
+                older.status = CheckoutStatus.ABANDONED
+                older.save(update_fields=["status", "updated_at"])
+                superseded.append(older.razorpay_subscription_id)
+        else:
+            if subscription.razorpay_subscription_id != razorpay_id:
+                if subscription.razorpay_subscription_id:
+                    superseded.append(subscription.razorpay_subscription_id)
+                subscription.razorpay_subscription_id = razorpay_id
+                subscription.activated_at = None
+            subscription.checkout_plan = plan
+            subscription.checkout_interval = interval
+            if subscription.status == Status.TRIALING:
+                subscription.status = Status.PENDING
+            subscription.save()
+    for old_id in superseded:
+        services._cancel_quietly(old_id)
+    entitlements.clear_cache(workspace)
+    session = services._checkout_session(
+        BillingProvider.RAZORPAY,
+        payment_mode=PaymentMode.AUTOPAY,
+        plan=plan,
+        interval=interval,
+        profile=profile,
+        description=description(checkout),
+    )
+    session.update(
+        key_id=settings.RAZORPAY_KEY_ID,
+        subscription_id=checkout.razorpay_subscription_id,
+        terms=terms(checkout, now=now),
+    )
+    return session
+
+
+def _create_at_razorpay(client, workspace, draft: Draft) -> dict:
+    total_count = razorpay.TOTAL_COUNT[draft.interval]
+    offer = draft.offer
+    fields: dict[str, Any] = {
+        "plan": draft.plan,
+        "interval": draft.interval,
+        "list_price_paise": draft.list_price_paise,
+        "recurring_charge_paise": draft.recurring_charge_paise,
+        "starts_at": draft.starts_at,
+    }
+    if offer is not None:
+        result = razorpay.create_first_month_offer_subscription(
+            plan_id=draft.razorpay_plan_id,
+            plan_slug=draft.plan.slug,
+            total_count=total_count,
+            notes=_notes(workspace, draft.plan, draft.interval, {"offer": "first_month"}),
+            list_price_paise=offer.list_price_paise,
+            discount_percent=offer.discount_percent,
+            first_charge_paise=offer.first_charge_paise,
+            first_period_end=offer.first_period_end,
+            recurring_charge_paise=offer.recurring_charge_paise,
+        )
+        entity = result.entity
+        fields.update(
+            discount_percent=offer.discount_percent,
+            first_charge_paise=result.first_charge_paise,
+            first_period_end=offer.first_period_end,
+            mechanism=result.mechanism,
+            razorpay_offer_id=result.razorpay_offer_id,
+            trial_purchase=offer.purchase,
+        )
+    elif draft.starts_at is not None:
+        entity = client.create_subscription(
+            plan_id=draft.razorpay_plan_id,
+            total_count=total_count,
+            notes=_notes(workspace, draft.plan, draft.interval, {"change": "1"}),
+            start_at=int(draft.starts_at.timestamp()),
+        )
+        fields["replaces_razorpay_subscription_id"] = (
+            services.get_subscription(workspace).razorpay_subscription_id or ""
+        )
+    else:
+        entity = client.create_subscription(
+            plan_id=draft.razorpay_plan_id,
+            total_count=total_count,
+            notes=_notes(workspace, draft.plan, draft.interval, {}),
+        )
+    subscription_id = entity.get("id")
+    if not isinstance(subscription_id, str) or not subscription_id or len(subscription_id) > 64:
+        raise razorpay.RazorpayError("Razorpay did not return a subscription id.")
+    fields["razorpay_subscription_id"] = subscription_id
+    return {"id": subscription_id, "fields": fields}
+
+
+# --- Confirmation ---------------------------------------------------------------------------
+
+
+def first_payment(
+    checkout: AutopayCheckout, charged_payment: dict | None = None
+) -> razorpay.FirstPayment | None:
+    """The offer checkout's first payment: with ``offer_id`` the first ``subscription.charged``
+    payment when given, otherwise the subscription's first paid invoice. Raises
+    ``RazorpayError`` when Razorpay can't be reached."""
+    if (
+        checkout.mechanism == Mechanism.OFFER_ID
+        and charged_payment
+        and charged_payment.get("status") == "captured"
+    ):
+        amount = charged_payment.get("amount")
+        payment_id = charged_payment.get("id")
+        if isinstance(payment_id, str) and isinstance(amount, int) and not isinstance(amount, bool):
+            return razorpay.FirstPayment(
+                payment_id[:64], amount, str(charged_payment.get("invoice_id") or "")[:64]
+            )
+    return razorpay.first_paid_invoice(checkout.razorpay_subscription_id)
+
+
+def confirm(
+    checkout: AutopayCheckout,
+    entity: dict,
+    *,
+    charged_payment: dict | None = None,
+    now: datetime | None = None,
+) -> str:
+    """Grant what ``checkout`` sold, once, if Razorpay says the mandate is approved (and, for
+    an offer, its first payment is captured for the snapshot amount). Idempotent.
+
+    Returns ``confirmed``, ``duplicate``, ``waiting`` (not approved or not paid yet),
+    ``mismatch`` (paid another amount: not granted, left for the owner), ``refunding`` (paid
+    but not valid any more), ``superseded`` (not the workspace's checkout any more) or
+    ``ignored`` (abandoned or refunded already)."""
+    if checkout.status != CheckoutStatus.CREATED:
+        return "duplicate" if checkout.status == CheckoutStatus.AUTHENTICATED else "ignored"
+    if entity.get("status") not in services.RAZORPAY_ACTIVE_STATUSES:
+        return "waiting"
+    payment = None
+    if checkout.is_offer:
+        payment = first_payment(checkout, charged_payment)
+        if payment is None:
+            logger.info(
+                "Offer checkout %s is approved but its first payment isn't paid yet",
+                checkout.razorpay_subscription_id,
+            )
+            return "waiting"
+    with transaction.atomic():
+        outcome = _apply(checkout.pk, entity, payment, now or timezone.now())
+    entitlements.clear_cache(checkout.workspace)
+    return outcome
+
+
+def _apply(checkout_pk, entity: dict, payment, now: datetime) -> str:
+    checkout = (
+        AutopayCheckout.objects.select_for_update(of=("self",))
+        .select_related("plan", "workspace")
+        .get(pk=checkout_pk)
+    )
+    if checkout.status != CheckoutStatus.CREATED:
+        return "duplicate" if checkout.status == CheckoutStatus.AUTHENTICATED else "ignored"
+    subscription = services.get_subscription(checkout.workspace, for_update=True)
+    purchase = None
+    if checkout.trial_purchase_id:
+        purchase = TrialPurchase.objects.select_for_update().get(pk=checkout.trial_purchase_id)
+
+    if checkout.is_scheduled:
+        checkout.status = CheckoutStatus.AUTHENTICATED
+        checkout.authenticated_at = now
+        checkout.save(update_fields=["status", "authenticated_at", "updated_at"])
+        # The newest approved plan change wins; an earlier one is cancelled at Razorpay.
+        for older in (
+            AutopayCheckout.objects.select_for_update()
+            .filter(
+                workspace_id=checkout.workspace_id,
+                status=CheckoutStatus.AUTHENTICATED,
+                starts_at__isnull=False,
+                applied_at__isnull=True,
+            )
+            .exclude(pk=checkout.pk)
+        ):
+            older.status = CheckoutStatus.ABANDONED
+            older.save(update_fields=["status", "updated_at"])
+            transaction.on_commit(partial(services._cancel_quietly, older.razorpay_subscription_id))
+        logger.info(
+            "Plan change %s of workspace %s approved; it starts %s",
+            checkout.razorpay_subscription_id,
+            checkout.workspace_id,
+            checkout.starts_at.isoformat(),
+        )
+        return "confirmed"
+
+    if subscription.razorpay_subscription_id != checkout.razorpay_subscription_id:
+        logger.warning(
+            "Checkout %s of workspace %s was approved after another checkout replaced it",
+            checkout.razorpay_subscription_id,
+            checkout.workspace_id,
+        )
+        if payment is not None:
+            _mark_for_refund(checkout, payment.payment_id, "superseded")
+        return "superseded"
+
+    if checkout.is_offer:
+        if payment.amount_paise != checkout.first_charge_paise:
+            checkout.problem = (
+                f"First payment {payment.payment_id} was {payment.amount_paise} paise; "
+                f"{checkout.first_charge_paise} expected. Not granted."
+            )[:255]
+            checkout.save(update_fields=["problem", "updated_at"])
+            logger.error(
+                "Offer checkout %s: %s", checkout.razorpay_subscription_id, checkout.problem
+            )
+            return "mismatch"
+        if purchase is not None and purchase.offer_used_at is not None:
+            logger.warning(
+                "Offer checkout %s paid after the workspace's offer was used; refunding",
+                checkout.razorpay_subscription_id,
+            )
+            _mark_for_refund(checkout, payment.payment_id, "offer_already_used")
+            if subscription.checkout_in_progress:
+                services.abandon_checkout(subscription, keep_trial=True, now=now)
+                subscription.save()
+            return "refunding"
+        if purchase is not None and now >= purchase.offer_ends_at:
+            logger.info(
+                "Offer checkout %s approved after the offer ended; honoured (the customer "
+                "saw and paid that price)",
+                checkout.razorpay_subscription_id,
+            )
+        _grant_offer(checkout, subscription, purchase, payment, entity, now)
+    else:
+        services.activate(subscription, entity)
+    checkout.status = CheckoutStatus.AUTHENTICATED
+    checkout.authenticated_at = now
+    checkout.save()
+    logger.info(
+        "Auto-pay checkout %s of workspace %s confirmed",
+        checkout.razorpay_subscription_id,
+        checkout.workspace_id,
+    )
+    return "confirmed"
+
+
+def _grant_offer(checkout, subscription, purchase, payment, entity: dict, now: datetime) -> None:
+    subscription.plan = checkout.plan
+    subscription.interval = checkout.interval
+    subscription.status = Status.ACTIVE
+    subscription.provider = BillingProvider.RAZORPAY
+    subscription.prepaid = False
+    subscription.activated_at = subscription.activated_at or now
+    subscription.cancel_at_period_end = False
+    subscription.checkout_plan = None
+    subscription.checkout_interval = ""
+    subscription.current_period_start = now
+    period_end = checkout.first_period_end
+    if checkout.mechanism == Mechanism.OFFER_ID:
+        period_end = services.timestamp_to_datetime(entity.get("current_end")) or period_end
+    subscription.current_period_end = period_end
+    customer_id = entity.get("customer_id")
+    if isinstance(customer_id, str) and customer_id:
+        subscription.razorpay_customer_id = customer_id[:64]
+    subscription.save()
+    services.create_paid_invoice(
+        subscription=subscription,
+        payment_id=payment.payment_id,
+        issued_at=now,
+        period_start=now,
+        period_end=period_end,
+        razorpay_invoice_id=payment.invoice_id,
+        amount_paid_paise=payment.amount_paise,
+        description=f"{checkout.plan.name} plan, first month at {checkout.discount_percent}% off",
+        offer_amounts=(checkout.list_price_paise, checkout.discount_paise),
+    )
+    checkout.first_payment_id = payment.payment_id
+    if purchase is not None:
+        purchase.offer_used_at = now
+        purchase.offer_checkout = checkout
+        purchase.save(update_fields=["offer_used_at", "offer_checkout", "updated_at"])
+
+
+def _mark_for_refund(checkout: AutopayCheckout, payment_id: str, reason: str) -> None:
+    checkout.first_payment_id = checkout.first_payment_id or payment_id
+    checkout.problem = f"Refund: {reason}"[:255]
+    checkout.save(update_fields=["first_payment_id", "problem", "updated_at"])
+    transaction.on_commit(partial(_queue_refund, checkout.pk, reason))
+
+
+def _queue_refund(checkout_pk, reason: str) -> None:
+    from .tasks import refund_autopay_checkout
+
+    try:
+        refund_autopay_checkout.delay(str(checkout_pk), reason)
+    except Exception:  # the reconcile task tries again
+        logger.exception("Could not queue the refund of auto-pay checkout %s", checkout_pk)
+
+
+def refund_checkout(checkout_pk, reason: str) -> bool:
+    """Refund the checkout's captured first payment in full, once, and cancel its Razorpay
+    subscription. Raises ``RazorpayError`` (the caller retries)."""
+    with transaction.atomic():
+        checkout = AutopayCheckout.objects.select_for_update().filter(pk=checkout_pk).first()
+        if (
+            checkout is None
+            or checkout.refund_id
+            or not checkout.first_payment_id
+            or checkout.status in (CheckoutStatus.AUTHENTICATED, CheckoutStatus.REFUNDED)
+        ):
+            return False
+        refund_id = trial.refund_in_full(
+            checkout.first_payment_id,
+            None,
+            notes={"reason": reason, "subscription_id": checkout.razorpay_subscription_id},
+        )
+        checkout.refund_id = refund_id[:64]
+        checkout.status = CheckoutStatus.REFUNDED
+        checkout.save(update_fields=["refund_id", "status", "updated_at"])
+        subscription = services.get_subscription(checkout.workspace, for_update=True)
+        if subscription.razorpay_subscription_id == checkout.razorpay_subscription_id and (
+            subscription.checkout_in_progress
+        ):
+            services.abandon_checkout(subscription, keep_trial=True, now=timezone.now())
+            subscription.save()
+        transaction.on_commit(partial(services._cancel_quietly, checkout.razorpay_subscription_id))
+    logger.warning(
+        "Refunded payment %s of auto-pay checkout %s (%s)",
+        checkout.first_payment_id,
+        checkout.razorpay_subscription_id,
+        reason,
+    )
+    entitlements.clear_cache(checkout.workspace)
+    return True
+
+
+# --- Plan changes ---------------------------------------------------------------------------
+
+
+def pending_change(workspace) -> AutopayCheckout | None:
+    """The approved plan change waiting for the current period to end."""
+    return (
+        AutopayCheckout.objects.filter(
+            workspace=workspace,
+            status=CheckoutStatus.AUTHENTICATED,
+            starts_at__isnull=False,
+            applied_at__isnull=True,
+        )
+        .order_by("-authenticated_at")
+        .first()
+    )
+
+
+def take_over(checkout_pk, *, now: datetime | None = None) -> bool:
+    """Make an approved plan change the workspace's subscription from its ``starts_at`` (the
+    old period's end), with no gap. Idempotent."""
+    now = now or timezone.now()
+    with transaction.atomic():
+        checkout = (
+            AutopayCheckout.objects.select_for_update(of=("self",))
+            .select_related("plan", "workspace")
+            .filter(pk=checkout_pk)
+            .first()
+        )
+        if (
+            checkout is None
+            or checkout.status != CheckoutStatus.AUTHENTICATED
+            or not checkout.is_scheduled
+            or checkout.applied_at is not None
+        ):
+            return False
+        subscription = services.get_subscription(checkout.workspace, for_update=True)
+        old_id = subscription.razorpay_subscription_id
+        subscription.plan = checkout.plan
+        subscription.interval = checkout.interval
+        subscription.status = Status.ACTIVE
+        subscription.provider = BillingProvider.RAZORPAY
+        subscription.prepaid = False
+        subscription.razorpay_subscription_id = checkout.razorpay_subscription_id
+        subscription.activated_at = subscription.activated_at or now
+        subscription.cancel_at_period_end = False
+        subscription.checkout_plan = None
+        subscription.checkout_interval = ""
+        subscription.current_period_start = checkout.starts_at
+        subscription.current_period_end = services.period_end_after(
+            checkout.starts_at, checkout.interval
+        )
+        subscription.save()
+        checkout.applied_at = now
+        checkout.save(update_fields=["applied_at", "updated_at"])
+    entitlements.clear_cache(checkout.workspace)
+    logger.info(
+        "Workspace %s moved from %s to %s (%s, %s)",
+        checkout.workspace_id,
+        old_id,
+        checkout.razorpay_subscription_id,
+        checkout.plan_id,
+        checkout.interval,
+    )
+    return True
+
+
+def cancel_pending_changes(workspace) -> int:
+    """Drop the workspace's plan changes that haven't started (cancelled at Razorpay)."""
+    ids = []
+    with transaction.atomic():
+        for checkout in AutopayCheckout.objects.select_for_update().filter(
+            workspace=workspace,
+            status__in=(CheckoutStatus.CREATED, CheckoutStatus.AUTHENTICATED),
+            starts_at__isnull=False,
+            applied_at__isnull=True,
+        ):
+            checkout.status = CheckoutStatus.ABANDONED
+            checkout.save(update_fields=["status", "updated_at"])
+            ids.append(checkout.razorpay_subscription_id)
+    for razorpay_id in ids:
+        services._cancel_quietly(razorpay_id)
+    return len(ids)
+
+
+def offer_month(subscription: Subscription, *, now: datetime | None = None) -> dict | None:
+    """``Subscription.offer_month``: while the current period is the discounted first month
+    (offer confirmed, no full charge yet)."""
+    now = now or timezone.now()
+    if not subscription.razorpay_subscription_id or subscription.status != Status.ACTIVE:
+        return None
+    checkout = AutopayCheckout.objects.filter(
+        razorpay_subscription_id=subscription.razorpay_subscription_id,
+        status=CheckoutStatus.AUTHENTICATED,
+        discount_percent__isnull=False,
+    ).first()
+    if (
+        checkout is None
+        or checkout.first_period_end is None
+        or now >= checkout.first_period_end
+        or subscription.current_period_end != checkout.first_period_end
+    ):
+        return None
+    return {
+        "discount_percent": checkout.discount_percent,
+        "paid_paise": checkout.first_charge_paise,
+    }
+
+
+def scheduled_plan(subscription: Subscription) -> dict | None:
+    """``Subscription.scheduled_plan``: an approved plan change waiting to start."""
+    change = pending_change(subscription.workspace)
+    if change is None:
+        return None
+    return {"plan_id": change.plan_id, "interval": change.interval, "starts_at": change.starts_at}
+
+
+def in_offer_month(subscription: Subscription, now: datetime) -> bool:
+    """Auto-pay approved with the first-month offer and no full charge yet."""
+    if not subscription.razorpay_subscription_id or subscription.status != Status.ACTIVE:
+        return False
+    checkout = AutopayCheckout.objects.filter(
+        razorpay_subscription_id=subscription.razorpay_subscription_id,
+        status=CheckoutStatus.AUTHENTICATED,
+        discount_percent__isnull=False,
+    ).first()
+    return bool(
+        checkout is not None and checkout.first_period_end and now < checkout.first_period_end
+    )
+
+
+def next_charge(subscription: Subscription) -> dict | None:
+    """``Subscription.next_charge``: the next automatic charge, if any."""
+    change = pending_change(subscription.workspace)
+    if change is not None:
+        return {"at": change.starts_at, "amount_paise": change.recurring_charge_paise}
+    if (
+        subscription.status not in (Status.ACTIVE, Status.PENDING)
+        or not subscription.is_autopay
+        or subscription.cancel_at_period_end
+        or subscription.current_period_end is None
+        or not subscription.razorpay_subscription_id
+        or subscription.checkout_in_progress
+    ):
+        return None
+    checkout = AutopayCheckout.objects.filter(
+        razorpay_subscription_id=subscription.razorpay_subscription_id
+    ).first()
+    if checkout is not None:
+        amount = checkout.recurring_charge_paise
+    else:
+        try:
+            amount = prices.razorpay_plan(subscription.plan, subscription.interval).amount_paise
+        except (prices.PlanPriceNotConfigured, razorpay.RazorpayError):
+            return None
+    return {"at": subscription.current_period_end, "amount_paise": amount}
+
+
+# --- Scheduled work -------------------------------------------------------------------------
+
+
+def _captured_payment(checkout: AutopayCheckout) -> razorpay.FirstPayment | None:
+    """Any captured payment on the checkout's invoices (paid or not)."""
+    client = razorpay.get_razorpay_client()
+    for invoice in client.fetch_subscription_invoices(checkout.razorpay_subscription_id):
+        payment_id = invoice.get("payment_id")
+        if not payment_id:
+            continue
+        payment = client.fetch_payment(str(payment_id)[:64])
+        if payment.get("status") == "captured":
+            amount = payment.get("amount")
+            return razorpay.FirstPayment(
+                str(payment_id)[:64], amount if isinstance(amount, int) else 0, ""
+            )
+    return None
+
+
+def reconcile(*, now: datetime | None = None) -> dict[str, int]:
+    """Every 10 minutes: settle checkouts still ``created`` after 30 minutes. Approved ones are
+    confirmed; a captured payment without a valid mandate is refunded; nothing paid after 24
+    hours is abandoned (cancelled at Razorpay). Also refunds trial orders paid twice."""
+    now = now or timezone.now()
+    counts = {"confirmed": 0, "refunded": 0, "abandoned": 0, "trial_refunds": 0}
+    client = razorpay.get_razorpay_client()
+    stale = AutopayCheckout.objects.filter(
+        status=CheckoutStatus.CREATED, created_at__lte=now - RECONCILE_AFTER
+    ).select_related("plan", "workspace")
+    for checkout in stale:
+        try:
+            if checkout.first_payment_id and checkout.problem.startswith("Refund:"):
+                if refund_checkout(checkout.pk, checkout.problem.removeprefix("Refund: ")):
+                    counts["refunded"] += 1
+                continue
+            if checkout.problem:
+                continue  # an amount mismatch, left for the owner
+            try:
+                entity = client.fetch_subscription(checkout.razorpay_subscription_id)
+            except razorpay.RazorpayError as exc:
+                if exc.status_code in (400, 404) and checkout.created_at <= now - ABANDON_AFTER:
+                    _abandon(checkout.pk, now)
+                    counts["abandoned"] += 1
+                continue
+            status = entity.get("status")
+            if status in services.RAZORPAY_ACTIVE_STATUSES:
+                outcome = confirm(checkout, entity, now=now)
+                if outcome == "confirmed":
+                    counts["confirmed"] += 1
+                elif outcome in ("superseded", "refunding"):
+                    checkout.refresh_from_db()
+                    if not checkout.first_payment_id:
+                        # Full price: Razorpay charged the plan amount itself at approval.
+                        payment = _captured_payment(checkout)
+                        if payment is None:
+                            _abandon(checkout.pk, now)
+                            counts["abandoned"] += 1
+                            continue
+                        _record_refund(checkout.pk, payment.payment_id, "superseded")
+                    if refund_checkout(checkout.pk, "superseded"):
+                        counts["refunded"] += 1
+                elif outcome == "waiting" and checkout.created_at <= now - ABANDON_AFTER:
+                    logger.error(
+                        "Checkout %s approved over a day ago but its first payment isn't paid",
+                        checkout.razorpay_subscription_id,
+                    )
+                continue
+            payment = _captured_payment(checkout)
+            if payment is not None:
+                if not _record_refund(checkout.pk, payment.payment_id, "mandate_not_valid"):
+                    continue
+                if refund_checkout(checkout.pk, "mandate_not_valid"):
+                    counts["refunded"] += 1
+            elif checkout.created_at <= now - ABANDON_AFTER:
+                _abandon(checkout.pk, now, cancel=status == "created")
+                counts["abandoned"] += 1
+        except razorpay.RazorpayError as exc:
+            logger.warning(
+                "Could not reconcile checkout %s: %s", checkout.razorpay_subscription_id, exc
+            )
+    for order in trial.unrefunded_duplicate_orders():
+        try:
+            if trial.refund_trial_order(order.pk):
+                counts["trial_refunds"] += 1
+        except razorpay.RazorpayError as exc:
+            logger.warning("Could not refund trial order %s: %s", order.order_id, exc)
+    if any(counts.values()):
+        logger.info("Reconciled auto-pay checkouts: %s", counts)
+    return counts
+
+
+def _record_refund(checkout_pk, payment_id: str, reason: str) -> bool:
+    with transaction.atomic():
+        locked = AutopayCheckout.objects.select_for_update().get(pk=checkout_pk)
+        if locked.status != CheckoutStatus.CREATED:
+            return False
+        locked.first_payment_id = locked.first_payment_id or payment_id
+        locked.problem = f"Refund: {reason}"
+        locked.save(update_fields=["first_payment_id", "problem", "updated_at"])
+    return True
+
+
+def _abandon(checkout_pk, now: datetime, *, cancel: bool = True) -> None:
+    with transaction.atomic():
+        checkout = AutopayCheckout.objects.select_for_update().get(pk=checkout_pk)
+        if checkout.status != CheckoutStatus.CREATED:
+            return
+        checkout.status = CheckoutStatus.ABANDONED
+        checkout.save(update_fields=["status", "updated_at"])
+        subscription = services.get_subscription(checkout.workspace, for_update=True)
+        if (
+            subscription.razorpay_subscription_id == checkout.razorpay_subscription_id
+            and subscription.checkout_in_progress
+        ):
+            services.abandon_checkout(subscription, keep_trial=True, now=now)
+            subscription.save()
+        if cancel:
+            transaction.on_commit(
+                partial(services._cancel_quietly, checkout.razorpay_subscription_id)
+            )
+    entitlements.clear_cache(checkout.workspace)
+
+
+def end_cancelled_autopay(*, now: datetime | None = None) -> dict[str, int]:
+    """Hourly: approved plan changes whose start has come take over; auto-pay plans cancelled
+    at period end whose period is over (and whose Razorpay subscription has ended) become
+    ``cancelled``."""
+    now = now or timezone.now()
+    counts = {"changed": 0, "cancelled": 0}
+    due = AutopayCheckout.objects.filter(
+        status=CheckoutStatus.AUTHENTICATED,
+        starts_at__isnull=False,
+        starts_at__lte=now,
+        applied_at__isnull=True,
+    ).values_list("pk", flat=True)
+    for checkout_pk in list(due):
+        if take_over(checkout_pk, now=now):
+            counts["changed"] += 1
+
+    # Auto-pay rows from before ``provider`` existed have it blank.
+    ended = Subscription.objects.filter(
+        Q(provider=BillingProvider.RAZORPAY) | Q(provider=""),
+        status=Status.ACTIVE,
+        prepaid=False,
+        cancel_at_period_end=True,
+        current_period_end__lte=now,
+        razorpay_subscription_id__isnull=False,
+    )
+    client = razorpay.get_razorpay_client()
+    for subscription in ended:
+        if pending_change(subscription.workspace) is not None:
+            continue
+        try:
+            remote = client.fetch_subscription(subscription.razorpay_subscription_id)
+            remote_status = remote.get("status")
+        except razorpay.RazorpayError as exc:
+            if exc.status_code not in (400, 404):
+                logger.warning("Could not check %s: %s", subscription.razorpay_subscription_id, exc)
+                continue
+            remote_status = "cancelled"
+        if remote_status not in ENDED_RAZORPAY_STATUSES:
+            continue
+        updated = Subscription.objects.filter(
+            pk=subscription.pk, status=Status.ACTIVE, cancel_at_period_end=True
+        ).update(status=Status.CANCELLED, cancel_at_period_end=False, updated_at=now)
+        counts["cancelled"] += updated
+    if any(counts.values()):
+        logger.info("Ended or changed auto-pay plans: %s", counts)
+    return counts

@@ -52,6 +52,12 @@ BILLING_SELLER_ADDRESS = "1 Test Road, Bengaluru, Karnataka 560001"
 # Most billing tests check GST arithmetic; GST-off behaviour is tested with an override.
 BILLING_GST_ENABLED = True
 BILLING_PROVIDER = "cashfree"
+# New workspaces start awaiting payment (the paid trial) in production. The other apps' tests
+# assume a workspace that may use its plan, so here new subscriptions start as the old 14-day
+# trial; billing tests of the paid trial set "awaiting_payment" (apps/billing/tests).
+BILLING_NEW_SUBSCRIPTION_STATUS = "trialing"
+BILLING_OFFER_MECHANISM = "addon"
+RAZORPAY_FIRST_MONTH_OFFER_IDS = {}
 CASHFREE_ENV = "sandbox"
 BILLING_CASHFREE_APP_ID = "cf_test_app_id"
 BILLING_CASHFREE_SECRET = "cf-test-secret"

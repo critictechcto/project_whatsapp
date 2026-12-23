@@ -1,5 +1,6 @@
-"""Start the free trial when a workspace is created. Idempotent: the subscription is keyed on the
-workspace, and ``services.get_subscription`` still creates the trial lazily if this didn't run."""
+"""Create the subscription when a workspace is created: ``awaiting_payment`` until the trial (or a
+plan) is paid (docs/contracts/billing-paid-trial.md). Idempotent: the subscription is keyed on the
+workspace, and ``services.get_subscription`` still creates it lazily if this didn't run."""
 
 from django.dispatch import receiver
 

@@ -1,0 +1,10 @@
+{% extends "emails/base.html" %}
+{% block title %}{{ amount }} will be charged on {{ charge_on }}{% endblock %}
+{% block preheader %}Auto-pay charges {{ amount }} for your {{ plan }} plan on {{ charge_on }}.{% endblock %}
+{% block content %}
+<h1 style="margin:0 0 16px 0;font-size:22px;line-height:30px;color:#16181d;">{{ amount }} will be charged on {{ charge_on }}</h1>
+<p style="margin:0 0 16px 0;">{% if offer_month %}Your discounted first month of the <strong>{{ plan }}</strong> plan for <strong>{{ workspace }}</strong> ends soon.{% else %}Your <strong>{{ plan }}</strong> plan for <strong>{{ workspace }}</strong> renews soon.{% endif %} On <strong>{{ charge_on }}</strong>, auto-pay will charge <strong>{{ amount }}</strong> for the next {{ interval }}. Razorpay also sends a notice before the charge.</p>
+<p style="margin:0;">To stop the charge, cancel in Billing before then; you keep your plan until {{ charge_on }}.</p>
+{% include "emails/_button.html" with url=link label="Open Billing" %}
+{% endblock %}
+{% block reason %}{{ email }} is an owner or billing contact of a {{ brand }} workspace{% endblock %}
