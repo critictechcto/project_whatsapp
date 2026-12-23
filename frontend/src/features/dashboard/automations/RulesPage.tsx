@@ -7,6 +7,7 @@ import { Button, buttonClasses, EmptyState, PageHeader, StatusBadge, Switch, Tab
 import { formatRelative } from '../../../lib/datetime'
 import { formatNumber } from '../../../lib/format'
 import { useWorkspace } from '../../../lib/workspace'
+import { useSendGate } from '../billing/sendGate'
 import { Notice } from '../campaigns/components/Notice'
 import {
   actionLabels,
@@ -31,6 +32,7 @@ export function RulesPage() {
   const rules = useRules(workspaceId)
   const phones = usePhoneNumbers(workspaceId)
   const canManage = can('admin')
+  const { blocked: sendBlocked } = useSendGate()
   const base = `/app/w/${workspaceId}/automations`
   const listKey = rulesListKey(workspaceId)
 
@@ -60,7 +62,11 @@ export function RulesPage() {
       if (context?.previous) queryClient.setQueryData(listKey, context.previous)
       toast({
         title: "Couldn't update the rule",
-        description: isFeatureGateError(error) ? "Keyword automations aren't included in your plan." : errorMessage(error),
+        description: isFeatureGateError(error)
+          ? sendBlocked
+            ? 'Start your trial to turn on automations.'
+            : "Keyword automations aren't included in your plan."
+          : errorMessage(error),
       })
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: automationKeys.all(workspaceId) }),

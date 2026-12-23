@@ -93,9 +93,9 @@ export function suggestedPlanId(goals: readonly WorkspaceGoal[] | undefined): st
   return RECOMMENDED_PLAN_ID
 }
 
-/** True until the workspace pays for a plan: a trial, or a trial that ended without one. */
+/** True until the workspace pays for a plan: before the trial, a trial, or a trial that ended without one. */
 export function hasNoPaidPlan(subscription: Subscription): boolean {
-  if (subscription.status === 'trialing') return true
+  if (subscription.status === 'awaiting_payment' || subscription.status === 'trialing') return true
   return subscription.status === 'expired' && !subscription.current_period_end && subscription.provider === null
 }
 

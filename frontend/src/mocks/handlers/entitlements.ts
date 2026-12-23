@@ -1,5 +1,5 @@
 import { http as mswHttp, type HttpHandler } from 'msw'
-import { mockHasFeature } from '../../features/dashboard/billing/mocks'
+import { mockCanSend, mockHasFeature } from '../../features/dashboard/billing/mocks'
 import { apiUrl, authorize, errorResponse } from '../utils'
 
 /**
@@ -25,10 +25,21 @@ function gate(feature: Feature) {
   }
 }
 
+/**
+ * Before the trial or a plan is paid (`awaiting_payment`), the one sending path refuses with 409
+ * `trial_required` (`apps.inbox.sending`).
+ */
+function sendGate({ request }: { request: Request }) {
+  const ctx = authorize(request)
+  if (ctx instanceof Response || mockCanSend(ctx.workspace.id)) return undefined
+  return errorResponse(409, 'trial_required', 'Start your trial to send messages.')
+}
+
 /** Without `commerce`: the catalog, store, orders and offers endpoints. */
 const commercePrefixes = ['catalog', 'store', 'orders', 'offers']
 
 export const entitlementHandlers: HttpHandler[] = [
+  mswHttp.post(apiUrl('/api/v1/inbox/conversations/:id/messages/'), sendGate),
   ...commercePrefixes.map((prefix) => mswHttp.all(apiUrl(`/api/v1/${prefix}/*`), gate('commerce'))),
   // Without `campaigns`: creating, launching and resuming campaigns (reading them stays allowed).
   mswHttp.post(apiUrl('/api/v1/campaigns/'), gate('campaigns')),

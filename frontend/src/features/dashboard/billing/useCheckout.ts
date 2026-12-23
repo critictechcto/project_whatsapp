@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { api, unwrap } from '../../../api/client'
-import { isApiError, type ApiError } from '../../../api/errors'
+import { isApiError } from '../../../api/errors'
 import type { Schemas } from '../../../api/types'
 import { useToast } from '../../../components/app'
 import { formatDate } from '../../../lib/datetime'
@@ -11,24 +11,19 @@ import { CheckoutDismissed, openRazorpayCheckout } from '../../../lib/integratio
 import { useWorkspace } from '../../../lib/workspace'
 import { actionErrorMessage } from '../settings/ui/hooks'
 import type { BillingInterval, Plan, Subscription } from './plans'
-import { isPromoRefusal, type PromoRouteState } from './promoCodes'
 import { billingKeys, subscriptionKey } from './queries'
+import type { CheckoutTerms } from './trial'
 
-export type CheckoutStage = 'idle' | 'creating' | 'paying' | 'verifying'
+export type CheckoutStage = 'idle' | 'creating' | 'review' | 'paying' | 'verifying'
 export type BillingProvider = Schemas['PaymentProviderEnum']
-/** Razorpay plans are paid by auto-pay (a recurring subscription) or once (a prepaid order). */
-export type PaymentMode = NonNullable<Subscription['payment_mode']>
+export type CheckoutSession = Schemas['CheckoutSession']
 
-/** A promo code to send with a checkout, and what to do when the server turns it down. */
-export type CheckoutPromo = { code: string; onRefused: (error: ApiError) => void }
+/** A plan checkout waiting for the owner to accept its terms before Razorpay opens. */
+export type CheckoutReview = { session: CheckoutSession; plan: Plan; interval: BillingInterval; terms: CheckoutTerms }
 
 export const providerNames: Record<BillingProvider, string> = { razorpay: 'Razorpay', cashfree: 'Cashfree' }
 
-export function isPaymentMode(value: string | null): value is PaymentMode {
-  return value === 'autopay' || value === 'one_time'
-}
-
-export function checkoutStageText(stage: Exclude<CheckoutStage, 'idle'>, provider: BillingProvider = 'razorpay'): string {
+export function checkoutStageText(stage: Exclude<CheckoutStage, 'idle' | 'review'>, provider: BillingProvider = 'razorpay'): string {
   switch (stage) {
     case 'creating':
       return 'Starting checkout…'
@@ -40,12 +35,12 @@ export function checkoutStageText(stage: Exclude<CheckoutStage, 'idle'>, provide
 }
 
 /** Toasts for a verify call's outcome; shared by checkout and the `?cf_order_id=` return. */
-function useVerifyFeedback() {
+export function useVerifyFeedback() {
   const { workspaceId, timeZone } = useWorkspace()
   const queryClient = useQueryClient()
   const { toast } = useToast()
 
-  function applied(subscription: Subscription, previous: Subscription | undefined) {
+  function applied(subscription: Subscription, previous: Subscription | undefined, terms?: CheckoutTerms | null) {
     queryClient.setQueryData(subscriptionKey(workspaceId), subscription)
     void queryClient.invalidateQueries({
       queryKey: billingKeys.all(workspaceId),
@@ -53,7 +48,10 @@ function useVerifyFeedback() {
     })
     const renewed =
       previous?.status === 'active' && previous.plan.id === subscription.plan.id && previous.interval === subscription.interval
-    if (subscription.status !== 'active') {
+    if (terms && terms.amount_today_paise === 0) {
+      // The new plan starts when the current one ends; nothing was charged today.
+      toast({ title: 'Auto-pay is set up', description: `Your new plan starts on ${formatDate(terms.next_charge_at, timeZone)}.`, tone: 'success' })
+    } else if (subscription.status !== 'active') {
       const provider = providerNames[subscription.provider ?? 'razorpay']
       toast({ title: 'Payment received', description: `We're confirming it with ${provider}. Your plan updates here shortly.`, tone: 'info' })
     } else if (renewed && subscription.payment_mode === 'one_time') {
@@ -79,13 +77,19 @@ function useVerifyFeedback() {
   return { applied, failed }
 }
 
+/** The message to show when Razorpay Checkout ends without a payment (closed, or a method unavailable). */
+export function paymentErrorMessage(error: unknown): string {
+  if (error instanceof CheckoutDismissed) return 'The Razorpay window was closed before paying. Nothing was charged.'
+  if (isApiError(error, 'payment_not_completed')) return "The payment wasn't completed. You haven't been charged."
+  // Razorpay's own description, e.g. when a payment method isn't available on this account.
+  return actionErrorMessage(error)
+}
+
 /**
- * checkout → Razorpay or Cashfree Checkout → verify. A missing billing profile sends the owner to the
- * billing details form, which returns to the plans page to resume. Razorpay sessions are an auto-pay
- * subscription or a one-time order (`payment_mode`); Checkout returns the matching ids, which go to
- * verify as they are. For Cashfree, verify always runs after the window closes: the server asks
- * Cashfree whether the order was paid. A refused promo code stops the checkout: nothing is paid at the
- * full price unless the owner chooses a plan again.
+ * Plan checkout: create the session → show its terms (Razorpay auto-pay) → Razorpay Checkout in our
+ * dialog (subscription mode) → verify. A missing billing profile sends the owner to the billing
+ * details form, which returns to the plans page to resume. Cashfree sessions (no terms) still open
+ * their checkout directly; that gateway isn't offered for new checkouts any more.
  */
 export function useCheckout() {
   const { workspaceId } = useWorkspace()
@@ -96,8 +100,17 @@ export function useCheckout() {
   const [stage, setStage] = useState<CheckoutStage>('idle')
   const [planId, setPlanId] = useState<string | null>(null)
   const [provider, setProvider] = useState<BillingProvider>('razorpay')
+  const [review, setReview] = useState<CheckoutReview | null>(null)
+  const [payError, setPayError] = useState<string | null>(null)
 
-  /** The server found an earlier payment of this order: show the plan it bought instead of paying again. */
+  function reset() {
+    setStage('idle')
+    setPlanId(null)
+    setReview(null)
+    setPayError(null)
+  }
+
+  /** The server found an earlier payment: show the plan it bought instead of paying again. */
   async function showPaidPlan() {
     const subscription = await unwrap(api.GET('/api/v1/billing/subscription/')).catch(() => undefined)
     if (subscription) queryClient.setQueryData(subscriptionKey(workspaceId), subscription)
@@ -113,28 +126,13 @@ export function useCheckout() {
     navigate(`/app/w/${workspaceId}/billing`)
   }
 
-  async function checkout(plan: Plan, interval: BillingInterval, paymentMode?: PaymentMode, promo?: CheckoutPromo) {
-    setStage('creating')
-    setPlanId(plan.id)
+  async function pay(session: CheckoutSession, terms: CheckoutTerms | null) {
     const previous = queryClient.getQueryData<Subscription>(subscriptionKey(workspaceId))
-    let sessionProvider: BillingProvider = previous?.checkout_provider ?? 'razorpay'
+    const sessionProvider: BillingProvider = session.provider === 'cashfree' ? 'cashfree' : 'razorpay'
     setProvider(sessionProvider)
-    let sessionCreated = false
+    setPayError(null)
+    setStage('paying')
     try {
-      const session = await unwrap(
-        api.POST('/api/v1/billing/subscription/checkout/', {
-          body: {
-            plan_id: plan.id,
-            interval,
-            ...(paymentMode && { payment_mode: paymentMode }),
-            ...(promo && { promo_code: promo.code }),
-          },
-        }),
-      )
-      sessionCreated = true
-      sessionProvider = session.provider === 'cashfree' ? 'cashfree' : 'razorpay'
-      setProvider(sessionProvider)
-      setStage('paying')
       let body: Schemas['CheckoutVerifyRequest']
       if (sessionProvider === 'cashfree') {
         const outcome = await openCashfreeCheckout(session)
@@ -146,39 +144,67 @@ export function useCheckout() {
       }
       setStage('verifying')
       const subscription = await unwrap(api.POST('/api/v1/billing/subscription/verify/', { body }))
-      feedback.applied(subscription, previous)
+      feedback.applied(subscription, previous, terms)
+      reset()
       navigate(`/app/w/${workspaceId}/billing`)
+    } catch (error) {
+      if (terms) {
+        // Keep the terms open with the reason, so the owner can try another payment method.
+        setPayError(paymentErrorMessage(error))
+        setStage('review')
+        return
+      }
+      if (error instanceof CheckoutDismissed) {
+        toast({ title: 'Payment not completed', description: 'The Razorpay window was closed before paying.', tone: 'info' })
+      } else if (!feedback.failed(error)) {
+        toast({ title: "Payment didn't go through", description: actionErrorMessage(error), tone: 'error' })
+      }
+      reset()
+    }
+  }
+
+  async function checkout(plan: Plan, interval: BillingInterval) {
+    setStage('creating')
+    setPlanId(plan.id)
+    setPayError(null)
+    const previous = queryClient.getQueryData<Subscription>(subscriptionKey(workspaceId))
+    setProvider(previous?.checkout_provider ?? 'razorpay')
+    let session: CheckoutSession
+    try {
+      session = await unwrap(api.POST('/api/v1/billing/subscription/checkout/', { body: { plan_id: plan.id, interval } }))
     } catch (error) {
       if (isApiError(error, 'billing_profile_required')) {
         toast({
           title: 'Add your billing details first',
           description: `Invoices need your legal name, address and GSTIN if you have one.${
-            sessionProvider === 'cashfree' ? ' Cashfree also needs a phone number.' : ''
+            previous?.checkout_provider === 'cashfree' ? ' Cashfree also needs a phone number.' : ''
           }`,
           tone: 'info',
         })
         const params = new URLSearchParams({ next: 'plans', plan: plan.id, interval })
-        if (paymentMode) params.set('payment_mode', paymentMode)
-        const state: PromoRouteState | undefined = promo && { promoCode: promo.code }
-        navigate(`/app/w/${workspaceId}/billing/profile?${params}`, { state })
-      } else if (promo && !sessionCreated && isApiError(error) && isPromoRefusal(error)) {
-        promo.onRefused(error)
+        navigate(`/app/w/${workspaceId}/billing/profile?${params}`)
       } else if (isApiError(error, 'already_paid')) {
         await showPaidPlan()
-      } else if (promo && !sessionCreated && isApiError(error) && error.status === 429) {
-        toast({ title: 'Too many tries', description: "Please try again in a minute. You haven't been charged.", tone: 'error' })
-      } else if (error instanceof CheckoutDismissed) {
-        toast({ title: 'Payment not completed', description: 'The Razorpay window was closed before paying.', tone: 'info' })
-      } else if (!feedback.failed(error)) {
-        toast({ title: "Payment didn't go through", description: actionErrorMessage(error), tone: 'error' })
+      } else {
+        toast({ title: "Couldn't start the checkout", description: actionErrorMessage(error), tone: 'error' })
       }
-    } finally {
-      setStage('idle')
-      setPlanId(null)
+      reset()
+      return
     }
+    if (session.provider === 'razorpay' && session.terms) {
+      setReview({ session, plan, interval, terms: session.terms })
+      setStage('review')
+      return
+    }
+    await pay(session, null)
   }
 
-  return { checkout, stage, planId, provider }
+  /** The owner accepted the terms: open Razorpay Checkout. */
+  async function confirm() {
+    if (review) await pay(review.session, review.terms)
+  }
+
+  return { checkout, confirm, cancel: reset, stage, planId, provider, review, payError }
 }
 
 /** Verifies a Cashfree order after the browser comes back from Cashfree's return URL. */
