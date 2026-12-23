@@ -3,12 +3,23 @@
 Signatures and keys are frozen by docs/contracts/wave-2.md. Unknown keys raise ``ValueError`` so
 typos fail fast.
 
-Semantics by subscription status:
+Semantics by subscription status (docs/contracts/billing-paid-trial.md, "Status semantics"):
+
+| Status                     | Features | Limits                                  | Sending |
+|----------------------------|----------|-----------------------------------------|---------|
+| awaiting_payment           | none     | whatsapp_numbers = max(1, usage),       | blocked |
+|                            |          | others = current usage                  |         |
+| trialing, active, pending  | plan     | plan                                    | allowed |
+| halted, cancelled, expired | none     | current usage                           | allowed |
 
 - ``trialing``, ``active`` and ``pending``: the plan's limits and features (``pending`` covers
   an open checkout during the trial and Razorpay's payment-retry grace period).
 - ``halted``, ``cancelled`` and ``expired``: a restricted baseline. Every feature is off and each
-  limit equals current usage, so existing data stays but nothing new can be added.
+  limit equals current usage, so existing data stays but nothing new can be added. Sending is not
+  gated here (inbox replies and non-feature automations still go out).
+- ``awaiting_payment``: a new workspace that hasn't paid for the trial or a plan. The restricted
+  baseline, except that one WhatsApp number may be connected, and ``can_send`` is False:
+  ``apps.inbox.sending`` refuses every message with ``TrialRequired`` (409 ``trial_required``).
 
 Limits are compared with live counts of the underlying rows (see ``services.usage_count``).
 ``record_usage`` writes an idempotent ledger; it doesn't change those counts.
@@ -51,6 +62,10 @@ FEATURES = (
 
 ENTITLED_STATUSES = frozenset({"trialing", "active", "pending"})
 RESTRICTED_STATUSES = frozenset({"halted", "cancelled", "expired"})
+# Before the trial (or a plan) is paid: restricted, one number allowed, nothing can be sent.
+AWAITING_PAYMENT = "awaiting_payment"
+# Minimum limits while awaiting payment (the limit is never below current usage).
+AWAITING_PAYMENT_FLOORS = {WHATSAPP_NUMBERS: 1}
 
 MEMO_SECONDS = 5.0
 _MEMO_ATTR = "_billing_entitlements"
@@ -117,6 +132,12 @@ class Entitlements:
     limits: Mapping[str, int | None]
     features: frozenset[str]
     expires_at: float
+    can_send: bool = True
+
+    def baseline_limit(self, metric: str, used: int) -> int:
+        """The limit while restricted: current usage, or the awaiting-payment floor if higher."""
+        floor = AWAITING_PAYMENT_FLOORS.get(metric, 0) if self.status == AWAITING_PAYMENT else 0
+        return max(used, floor)
 
 
 def _check_metric(metric: str) -> None:
@@ -148,6 +169,7 @@ def get_entitlements(workspace) -> Entitlements:
         limits={metric: plan.limit(metric) for metric in METRICS},
         features=features,
         expires_at=time.monotonic() + MEMO_SECONDS,
+        can_send=subscription.status != AWAITING_PAYMENT,
     )
     setattr(workspace, _MEMO_ATTR, memo)
     return memo
@@ -159,10 +181,18 @@ def clear_cache(workspace) -> None:
 
 
 def effective_limit(workspace, metric: str, used: int) -> int | None:
-    """The limit that applies now: the plan's, or ``used`` when the subscription is restricted."""
+    """The limit that applies now: the plan's, or the baseline (``used``, or one WhatsApp number
+    while awaiting payment) when the subscription is restricted."""
     _check_metric(metric)
     entitlements = get_entitlements(workspace)
-    return used if entitlements.restricted else entitlements.limits[metric]
+    if entitlements.restricted:
+        return entitlements.baseline_limit(metric, used)
+    return entitlements.limits[metric]
+
+
+def can_send(workspace) -> bool:
+    """Whether the workspace may send WhatsApp messages (False only while awaiting payment)."""
+    return get_entitlements(workspace).can_send
 
 
 def _usage(workspace, metric: str) -> int:
@@ -182,7 +212,10 @@ def remaining_quota(workspace, metric: str) -> int | None:
     _check_metric(metric)
     entitlements = get_entitlements(workspace)
     if entitlements.restricted:
-        return 0
+        if entitlements.status != AWAITING_PAYMENT or metric not in AWAITING_PAYMENT_FLOORS:
+            return 0
+        used = _usage(workspace, metric)
+        return max(entitlements.baseline_limit(metric, used) - used, 0)
     limit = entitlements.limits[metric]
     if limit is None:
         return None
@@ -198,14 +231,18 @@ def check_quota(workspace, metric: str, amount: int = 1) -> None:
         return
     used = _usage(workspace, metric)
     if entitlements.restricted:
+        limit = entitlements.baseline_limit(metric, used)
+        if used + amount <= limit:
+            return
         label = _METRIC_LABELS[metric]
-        raise QuotaExceeded(
-            f"This workspace's subscription is {entitlements.status}. "
-            f"Choose a plan to add more {label}.",
-            metric=metric,
-            limit=used,
-            used=used,
-        )
+        if entitlements.status == AWAITING_PAYMENT:
+            message = f"Start your trial or choose a plan to add more {label}."
+        else:
+            message = (
+                f"This workspace's subscription is {entitlements.status}. "
+                f"Choose a plan to add more {label}."
+            )
+        raise QuotaExceeded(message, metric=metric, limit=limit, used=used)
     if used + amount > limit:
         raise QuotaExceeded(metric=metric, limit=limit, used=used)
 

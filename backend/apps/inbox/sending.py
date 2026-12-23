@@ -5,6 +5,8 @@ commit, enqueues ``inbox.dispatch_message``, which re-checks policy before calli
 
 Policy errors subclass :class:`SendPolicyError` (a 409 ``common.exceptions.Conflict``):
 
+- ``trial_required``: the workspace's subscription is ``awaiting_payment`` (trial or plan not paid
+  yet); nothing is stored, and messages queued earlier fail at dispatch instead of being sent.
 - ``whatsapp_not_connected``: no default number, or the number's WABA must reconnect.
 - ``phone_number_not_registered``: the number is not registered for the Cloud API.
 - ``contact_opted_out``: the contact opted out. Templates are always blocked; free-form replies
@@ -25,6 +27,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.billing import entitlements
 from apps.contacts.models import Contact
 from apps.message_templates import services as template_services
 from apps.message_templates.models import MessageTemplate
@@ -85,6 +88,13 @@ Content = TextContent | TemplateContent | MediaContent | InteractiveContent
 class SendPolicyError(Conflict):
     default_code = "send_not_allowed"
     default_detail = "This message cannot be sent."
+
+
+class TrialRequired(SendPolicyError):
+    """The workspace hasn't paid for its trial or a plan yet (status ``awaiting_payment``)."""
+
+    default_code = "trial_required"
+    default_detail = "Start your trial to send messages."
 
 
 class WhatsAppNotConnected(SendPolicyError):
@@ -178,6 +188,7 @@ def send_message(
     ):
         raise ValueError("The conversation does not belong to this contact and workspace.")
 
+    check_can_send(workspace)
     phone_number = _resolve_phone_number(workspace, conversation, phone_number)
     check_phone_number(phone_number)
     current = conversation or (
@@ -237,6 +248,12 @@ def send_message(
 # --- Policy -------------------------------------------------------------------------------------
 
 
+def check_can_send(workspace) -> None:
+    """Raise :class:`TrialRequired` while the workspace's subscription awaits payment."""
+    if not entitlements.can_send(workspace):
+        raise TrialRequired()
+
+
 def check_phone_number(phone_number: PhoneNumber) -> None:
     if not template_services.is_connected(phone_number.waba):
         raise WhatsAppNotConnected()
@@ -272,6 +289,7 @@ def check_session_policy(contact: Contact, conversation: Conversation | None) ->
 def check_dispatch_policy(message: Message) -> None:
     """Re-run the checks for a stored message just before it is sent (state may have changed)."""
     conversation = message.conversation
+    check_can_send(message.workspace)
     check_phone_number(conversation.phone_number)
     if message.type == Message.Type.TEMPLATE:
         check_template_policy(message.template, conversation.contact)

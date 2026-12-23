@@ -35,6 +35,7 @@ START_DUE_LIMIT = 500
 WATCHDOG_LIMIT = 1000
 # Policy errors that stop the whole campaign instead of failing one recipient.
 BLOCKING_ERRORS = (
+    sending.TrialRequired,
     sending.TemplateNotApproved,
     sending.WhatsAppNotConnected,
     sending.PhoneNumberNotRegistered,
@@ -89,6 +90,10 @@ def send_batch(campaign_id: str) -> int:
 
 
 def _blocking_reason(campaign: Campaign) -> str | None:
+    try:
+        sending.check_can_send(campaign.workspace)
+    except sending.TrialRequired as exc:
+        return f"{exc.detail} Sending was paused."
     template = campaign.template
     if template is None or template.status != MessageTemplate.Status.APPROVED:
         return "The template is no longer approved by Meta. Sending was paused."

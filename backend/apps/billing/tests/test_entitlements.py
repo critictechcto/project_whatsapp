@@ -219,3 +219,96 @@ def test_record_usage_is_idempotent_on_key(workspace, other_workspace):
     assert UsageRecord.objects.filter(workspace=other_workspace).count() == 1
     with pytest.raises(ValueError):
         entitlements.record_usage(workspace, CONTACTS, 1, key="k" * 256)
+
+
+# --- awaiting_payment (docs/contracts/billing-paid-trial.md, "Status semantics") --------------
+
+
+def test_awaiting_payment_turns_features_off_and_blocks_sending(workspace):
+    set_status(workspace, entitlements.AWAITING_PAYMENT)
+    ContactFactory.create_batch(2, workspace=workspace)
+
+    current = entitlements.get_entitlements(workspace)
+    assert current.status == "awaiting_payment"
+    assert current.restricted
+    assert current.can_send is False
+    assert entitlements.can_send(workspace) is False
+    assert not any(entitlements.has_feature(workspace, feature) for feature in FEATURES)
+    # Members and contacts stay at current usage, like the restricted baseline.
+    assert entitlements.remaining_quota(workspace, MEMBERS) == 0
+    assert entitlements.remaining_quota(workspace, CONTACTS) == 0
+    assert entitlements.effective_limit(workspace, MEMBERS, 1) == 1
+    assert entitlements.effective_limit(workspace, CONTACTS, 2) == 2
+    with pytest.raises(QuotaExceeded) as excinfo:
+        entitlements.check_quota(workspace, CONTACTS)
+    assert (excinfo.value.metric, excinfo.value.limit, excinfo.value.used) == ("contacts", 2, 2)
+    assert "Start your trial" in str(excinfo.value)
+    with pytest.raises(QuotaExceeded):
+        entitlements.check_quota(workspace, MEMBERS)
+
+
+def test_awaiting_payment_allows_one_whatsapp_number(workspace):
+    set_status(workspace, entitlements.AWAITING_PAYMENT)
+
+    assert entitlements.remaining_quota(workspace, WHATSAPP_NUMBERS) == 1
+    assert entitlements.effective_limit(workspace, WHATSAPP_NUMBERS, 0) == 1
+    entitlements.check_quota(workspace, WHATSAPP_NUMBERS)
+    with pytest.raises(QuotaExceeded) as excinfo:
+        entitlements.check_quota(workspace, WHATSAPP_NUMBERS, amount=2)
+    assert (excinfo.value.limit, excinfo.value.used) == (1, 0)
+
+    PhoneNumberFactory(waba__workspace=workspace)
+
+    assert entitlements.remaining_quota(workspace, WHATSAPP_NUMBERS) == 0
+    with pytest.raises(QuotaExceeded) as excinfo:
+        entitlements.check_quota(workspace, WHATSAPP_NUMBERS)
+    exc = excinfo.value
+    assert (exc.metric, exc.limit, exc.used) == ("whatsapp_numbers", 1, 1)
+    response = api_exception_handler(exc, {})
+    assert response.status_code == 409
+    assert json.loads(JSONRenderer().render(response.data))["error"] == {
+        "code": "quota_exceeded",
+        "message": "Start your trial or choose a plan to add more WhatsApp numbers.",
+        "details": {"metric": "whatsapp_numbers", "limit": 1, "used": 1},
+    }
+
+
+def test_awaiting_payment_number_limit_is_never_below_usage(workspace):
+    PhoneNumberFactory.create_batch(2, waba__workspace=workspace)
+    set_status(workspace, entitlements.AWAITING_PAYMENT)
+
+    assert entitlements.effective_limit(workspace, WHATSAPP_NUMBERS, 2) == 2
+    assert entitlements.remaining_quota(workspace, WHATSAPP_NUMBERS) == 0
+    entitlements.check_quota(workspace, WHATSAPP_NUMBERS, amount=0)
+    with pytest.raises(QuotaExceeded) as excinfo:
+        entitlements.check_quota(workspace, WHATSAPP_NUMBERS)
+    assert (excinfo.value.limit, excinfo.value.used) == (2, 2)
+
+
+@pytest.mark.parametrize(
+    "status", ["trialing", "active", "pending", "halted", "cancelled", "expired"]
+)
+def test_every_other_status_can_send(workspace, status):
+    set_status(workspace, status)
+
+    assert entitlements.can_send(workspace) is True
+    assert entitlements.get_entitlements(workspace).can_send is True
+
+
+@pytest.mark.parametrize("status", ["halted", "cancelled", "expired"])
+def test_restricted_statuses_get_no_free_number(workspace, status):
+    """The one-number allowance is for awaiting_payment only; the restricted baseline is usage."""
+    set_status(workspace, status)
+
+    assert entitlements.effective_limit(workspace, WHATSAPP_NUMBERS, 0) == 0
+    assert entitlements.remaining_quota(workspace, WHATSAPP_NUMBERS) == 0
+    with pytest.raises(QuotaExceeded) as excinfo:
+        entitlements.check_quota(workspace, WHATSAPP_NUMBERS)
+    assert (excinfo.value.limit, excinfo.value.used) == (0, 0)
+
+
+def test_status_sets_are_unchanged():
+    assert {"trialing", "active", "pending"} == entitlements.ENTITLED_STATUSES
+    assert {"halted", "cancelled", "expired"} == entitlements.RESTRICTED_STATUSES
+    assert entitlements.AWAITING_PAYMENT not in entitlements.ENTITLED_STATUSES
+    assert entitlements.AWAITING_PAYMENT not in entitlements.RESTRICTED_STATUSES
