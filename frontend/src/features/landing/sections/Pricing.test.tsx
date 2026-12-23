@@ -1,12 +1,12 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { HttpResponse } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { plans, site } from '../../../config/site'
 import { formatINR } from '../../../lib/format'
 import { server } from '../../../mocks/node'
 import { apiUrl, http } from '../../../mocks/utils'
-import { annualSavingPercent, parsePublicPlans, publicPlansUrl } from '../lib/pricing'
-import { fixtureAnnual, fixtureMonthly, publicPlansBody, publicPlansHandler } from '../lib/publicPlansFixture'
+import { annualSavingPercent, parsePublicPlans, parseTrial, publicPlansUrl } from '../lib/pricing'
+import { fixtureAnnual, fixtureMonthly, fixtureTrial, publicPlansBody, publicPlansHandler } from '../lib/publicPlansFixture'
 import { CostCalculator } from '../../pricing-calculator/CostCalculator'
 import { Pricing } from './Pricing'
 
@@ -73,7 +73,7 @@ describe('Pricing', () => {
     await screen.findAllByTestId('plan-price')
     expect(shownPrices()).toEqual(annualPerMonth)
     expect(screen.queryByTestId('plan-price-placeholder')).not.toBeInTheDocument()
-    expect(screen.getByText(`Billed ${formatINR(annual('complete'))} yearly`)).toBeInTheDocument()
+    expect(screen.getByText(`Billed ${formatINR(annual('complete'))} yearly by auto-pay`)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Annual · Save 20%' })).toBeInTheDocument()
   })
 
@@ -219,10 +219,92 @@ describe('Pricing', () => {
     mockReducedMotion(false)
     render(<Pricing />)
 
-    const ctas = screen.getAllByRole('link', { name: 'Start free trial' })
+    const ctas = screen.getAllByRole('link', { name: 'Start your trial' })
     expect(ctas).toHaveLength(plans.length)
     const recommended = plans.findIndex((plan) => plan.recommended)
     expect(ctas[recommended].parentElement).toHaveClass('magnetic')
+  })
+})
+
+describe('Pricing: the paid trial', () => {
+  const panel = () => screen.getByTestId('trial-terms')
+  const NUMBERS_FREE_STEPS = ['A paid trial', 'A lower first month', 'Then the normal price', 'Annual plans']
+
+  function expectNoNumbers() {
+    const text = panel().textContent ?? ''
+    for (const title of NUMBERS_FREE_STEPS) expect(text).toContain(title)
+    expect(text).toContain('during the trial or shortly after it')
+    expect(text).not.toMatch(/₹|\d+%|\d+-day/)
+  }
+
+  function expectNeverFree() {
+    const text = document.body.textContent ?? ''
+    expect(text).not.toMatch(/free trial|no card|card required|\d+-day free/i)
+  }
+
+  it('explains the trial without numbers first, then with the trial terms from the same response', async () => {
+    mockReducedMotion(true)
+    const requests = vi.fn()
+    server.use(publicPlans({}, { onRequest: requests }))
+    render(<Pricing />)
+
+    // First render (and the prerendered page): the same steps with no price, days or percent.
+    expectNoNumbers()
+    expectNeverFree()
+
+    expect(await within(panel()).findByText('14-day trial for ₹99')).toBeInTheDocument()
+    expect(within(panel()).getByText('50% off your first month')).toBeInTheDocument()
+    expect(panel()).toHaveTextContent('Subscribe monthly to any plan during the trial or within 7 days after it.')
+    expect(panel()).toHaveTextContent('Nothing is charged automatically when the trial ends.')
+    expect(panel()).toHaveTextContent('your plan’s monthly price, charged by auto-pay')
+    expect(panel()).toHaveTextContent('Charged yearly by auto-pay at the normal price.')
+    expect(screen.getByText(/Start with a paid trial of Complete, with no automatic charge after it\./)).toBeInTheDocument()
+    expectNeverFree()
+    // Plans and trial come from one request.
+    expect(requests).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the copy without numbers when the trial is not on sale', async () => {
+    mockReducedMotion(true)
+    server.use(publicPlans({}, { trial: null }))
+    await renderWithPrices()
+    expectNoNumbers()
+    expectNeverFree()
+  })
+
+  it('ignores malformed trial terms rather than showing wrong numbers', async () => {
+    mockReducedMotion(true)
+    server.use(publicPlans({}, { trial: { price_paise: 9900, days: 14, first_month_discount_percent: 'half' } }))
+    await renderWithPrices()
+    expectNoNumbers()
+  })
+
+  it('keeps the copy without numbers when the request fails', async () => {
+    mockReducedMotion(true)
+    const requested = vi.fn()
+    server.use(
+      http.untyped.get(apiUrl('/api/v1/billing/public-plans/'), () => {
+        requested()
+        return HttpResponse.error()
+      }),
+    )
+    render(<Pricing />)
+    await vi.waitFor(() => expect(requested).toHaveBeenCalled())
+    await act(async () => {})
+    expectNoNumbers()
+    expectNeverFree()
+  })
+
+  it('adds "plus GST" to the trial price only when GST is charged, and handles an offer only during the trial', async () => {
+    mockReducedMotion(true)
+    server.use(
+      http.untyped.get(apiUrl('/api/v1/billing/public-plans/'), () =>
+        HttpResponse.json({ ...publicPlansBody({}, undefined, { ...fixtureTrial, offer_days_after_trial: 0 }), gst_rate_percent: 18 }),
+      ),
+    )
+    render(<Pricing />)
+    expect(await within(panel()).findByText('14-day trial for ₹99 plus GST')).toBeInTheDocument()
+    expect(panel()).toHaveTextContent('Subscribe monthly to any plan during the trial. You pay')
   })
 })
 
@@ -262,5 +344,23 @@ describe('pricing source', () => {
     expect(parsePublicPlans(publicPlansBody({}, { marketing: 'abc' })).metaRates).toBeNull()
     const seller = parsePublicPlans(publicPlansBody()).byPlan.seller
     expect(seller).toEqual({ monthly: 1499, annual: 14390, numbers: 1, features: ['commerce', 'analytics'] })
+  })
+
+  it('reads the trial terms defensively', () => {
+    expect(parsePublicPlans(publicPlansBody()).trial).toEqual({
+      price: 99,
+      days: 14,
+      firstMonthDiscountPercent: 50,
+      offerDaysAfterTrial: 7,
+    })
+    // Off sale, absent (an older backend) or malformed: no numbers rather than wrong ones.
+    expect(parsePublicPlans(publicPlansBody({}, undefined, null)).trial).toBeNull()
+    expect(parsePublicPlans({ plans: [] }).trial).toBeNull()
+    expect(parseTrial({ ...fixtureTrial, price_paise: 0 })).toBeNull()
+    expect(parseTrial({ ...fixtureTrial, days: 0 })).toBeNull()
+    expect(parseTrial({ ...fixtureTrial, days: 1.5 })).toBeNull()
+    expect(parseTrial({ ...fixtureTrial, first_month_discount_percent: 100 })).toBeNull()
+    expect(parseTrial({ ...fixtureTrial, offer_days_after_trial: -1 })).toBeNull()
+    expect(parseTrial({ ...fixtureTrial, offer_days_after_trial: 0 })?.offerDaysAfterTrial).toBe(0)
   })
 })

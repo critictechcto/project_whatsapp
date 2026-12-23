@@ -2,6 +2,7 @@ import { ArrowRight, Check, ShieldCheck } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Container } from '../../../components/ui/Container'
 import { site, trustBadges } from '../../../config/site'
+import { TRIAL_CTA } from '../lib/trialCopy'
 import { HeroScene } from '../scenes/HeroScene'
 
 // Trust line under the CTA ("Official WhatsApp Business API · Meta Tech Provider · 0% markup ..."), then ownership.
@@ -30,7 +31,7 @@ export function Hero() {
 
           <div className="rise rise-3 mt-6 flex flex-wrap gap-3 md:mt-8">
             <Button href={site.links.signup} size="lg">
-              Start {site.trialDays}-day free trial
+              {TRIAL_CTA}
               <ArrowRight className="size-4 transition-transform duration-300 group-hover:translate-x-0.5" aria-hidden="true" />
             </Button>
             <Button href="#how-it-works" size="lg" variant="secondary">

@@ -31,6 +31,10 @@ describe('index.html head', () => {
     expect(description.length).toBeLessThanOrEqual(155)
   })
 
+  it('never calls the trial free (the trial is paid)', () => {
+    expect(html).not.toMatch(/free trial|\d+[- ]day free|no card|card (is )?(not )?required/i)
+  })
+
   it('has no canonical link: the shell also serves other pages (prerender adds it to the landing page)', () => {
     expect(html).not.toMatch(/rel="canonical"|property="og:url"/)
   })
