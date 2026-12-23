@@ -339,3 +339,19 @@ changing existing customers' plans, trial abuse beyond the checks above.
   switched on per account: the UI shows Razorpay's error when a method is unavailable.
 - Failed charges: Razorpay `pending` with retries on T+1..T+3, then `halted`; missed charges are not
   retried. UpChatz maps them as today (`pending` entitled, `halted` restricted).
+
+## Step 0 result (Razorpay test mode, card, 23 Dec 2026)
+
+- A subscription with `start_at` one month ahead and one add-on of half the plan amount: after the card
+  approval it is `authenticated` (not `active`), `paid_count` 0, `current_start`/`current_end` null,
+  `charge_at = start_at`. The add-on invoice is `paid` for exactly the add-on amount (99950 of 199900
+  paise), payment captured, card token saved. UPI not tested yet.
+- Therefore the offer month is granted only when the subscription is `authenticated`/`active` **and** a
+  paid add-on invoice of exactly `first_charge_paise` with a captured payment exists. Our own period runs
+  from the confirmation to `first_period_end` (Razorpay's period fields are null until the first full
+  charge, and must not overwrite ours). The first full charge (`activated`/`charged`) continues the period
+  with no gap and no duplicate invoice.
+- Razorpay's hosted subscription page then shows the plan amount as "billed for this month". Customers
+  never go there: our dialog, screens and emails state the discounted amount paid and the next charge.
+- Still a go-live blocker: Razorpay support must confirm add-ons work in live mode (the FAQ calls them
+  deprecated). The `offer_id` fallback stays implemented.
