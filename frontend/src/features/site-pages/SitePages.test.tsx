@@ -94,6 +94,19 @@ describe('site pages', () => {
     expect(sharing).toHaveTextContent('Google — Google Analytics and Google Tag Manager, for statistics about visits to our public website')
   })
 
+  it('terms describe the paid trial, the first-month offer, auto-pay only and cancelling', async () => {
+    visit('/terms/')
+    const plans = (await screen.findByRole('heading', { name: 'Trial, plans and payment' })).closest('section')!
+    expect(plans).toHaveTextContent('New workspaces start with a paid trial of our Complete plan.')
+    expect(plans).toHaveTextContent('nothing is charged automatically when it ends')
+    expect(plans).toHaveTextContent('your first month on any plan is discounted when you subscribe monthly')
+    expect(plans).toHaveTextContent('Plans are paid in advance, monthly or annually, by auto-pay')
+    expect(plans).toHaveTextContent('Auto-pay stops, you are not charged again')
+    expect(plans).not.toHaveTextContent(/free trial|pay once|no card/i)
+    // No trial price or length in the terms: they come from the pricing page and the dashboard.
+    expect(plans).not.toHaveTextContent(/₹|\d+-day/)
+  })
+
   it('sets the document title and restores it on unmount', async () => {
     document.title = 'Landing'
     const view = visit('/privacy/')

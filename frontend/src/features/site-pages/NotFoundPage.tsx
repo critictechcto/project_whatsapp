@@ -1,5 +1,6 @@
 import { Button } from '../../components/ui/Button'
 import { sectionHref, site } from '../../config/site'
+import { TRIAL_CTA } from '../landing/lib/trialCopy'
 import { PageLayout } from './PageLayout'
 import { BulletList, TextLink } from './prose'
 
@@ -19,7 +20,7 @@ export function NotFoundPage() {
       <div className="flex flex-wrap gap-3">
         <Button href={home}>Go to the home page</Button>
         <Button href={site.links.signup} variant="secondary">
-          Start your free trial
+          {TRIAL_CTA}
         </Button>
       </div>
 

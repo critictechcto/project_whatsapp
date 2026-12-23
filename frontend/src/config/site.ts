@@ -50,6 +50,11 @@ export const site = {
     sales: 'sales@upchatz.com',
     support: 'support@upchatz.com',
   },
+  /**
+   * Legacy default kept only for the dashboard's code that still reads it. The public site never shows
+   * it: the paid trial's price, days and first-month offer come from `public-plans.trial`
+   * (docs/contracts/billing-paid-trial.md). Remove once nothing reads it.
+   */
   trialDays: 14,
   /**
    * Shows "Meta Tech Provider" in the hero's trust line. Set to false while that status isn't active;
@@ -177,6 +182,12 @@ export type Plan = {
   features: string[]
   recommended?: boolean
 }
+
+/**
+ * The plan the paid trial gives (the backend's TRIAL_PLAN_SLUG). The trial's price, length and
+ * first-month offer are not here: they come from `public-plans.trial`.
+ */
+export const trialPlanId = 'complete'
 
 export const plans: Plan[] = [
   {

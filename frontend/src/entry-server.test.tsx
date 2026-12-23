@@ -2,7 +2,7 @@ import { act, StrictMode } from 'react'
 import { hydrateRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { render } from './entry-server'
+import { extraPages, render } from './entry-server'
 
 function mockReducedMotion(reduce: boolean) {
   vi.spyOn(window, 'matchMedia').mockImplementation(
@@ -63,5 +63,32 @@ describe('landing page prerender', () => {
     expect(errors).toEqual([])
     // Hydration kept the prerendered nodes instead of rendering the page again.
     expect(container.querySelector('h1')).toBe(heading)
+  })
+})
+
+describe('prerendered pages and their head tags', () => {
+  // The trial is paid (docs/contracts/billing-paid-trial.md): never "free trial", "no card" and the like.
+  // "Free" about Meta's free service replies or the free calculator tool is factual and allowed.
+  const FREE_TRIAL = /free trial|free for \d+|\d+[- ]day free|trial (is )?free|no card|card (is )?(not )?required|without a card/i
+  const base = import.meta.env.BASE_URL
+
+  it.each([base, ...extraPages.map((page) => page.pathname), `${base}terms/`, `${base}privacy/`, `${base}contact/`, `${base}missing-page/`])(
+    '%s never calls the trial free and shows no trial price before the API answers',
+    async (path) => {
+      mockReducedMotion(false)
+      const markup = await render(path)
+      expect(markup.length).toBeGreaterThan(1000)
+      const text = markup.replace(/<[^>]+>/g, ' ')
+      expect(text).not.toMatch(FREE_TRIAL)
+      // Trial numbers arrive only after hydration.
+      expect(text).not.toMatch(/\d+-day trial|₹\s?99\b/)
+    },
+  )
+
+  it('keeps "free trial" out of the extra pages’ titles, descriptions and structured data', () => {
+    for (const page of extraPages) {
+      const head = JSON.stringify([page.title, page.description, page.jsonLd('https://upchatz.com/')])
+      expect(head).not.toMatch(FREE_TRIAL)
+    }
   })
 })
