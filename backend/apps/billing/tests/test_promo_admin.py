@@ -45,6 +45,14 @@ PERCENT_MESSAGE = "Enter a whole number from 1 to 90, without a percent sign."
 
 
 @pytest.fixture(autouse=True)
+def _pay_once_and_promo_codes_on(settings):
+    """Pay once and promo codes are off for customers (billing-paid-trial.md); their kept code is
+    tested with both switched back on."""
+    settings.BILLING_PAY_ONCE_ENABLED = True
+    settings.BILLING_PROMO_CODES_ENABLED = True
+
+
+@pytest.fixture(autouse=True)
 def _razorpay_without_gst(settings):
     charge_prices_without_gst(settings)
 

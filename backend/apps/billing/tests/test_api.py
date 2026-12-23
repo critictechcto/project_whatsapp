@@ -124,6 +124,7 @@ def test_plans_list_prices_limits_and_features(auth_client):
             "analytics",
             "chatbot_flows",
         ],
+        "first_month_offer": None,
     }
     assert plans["seller"] == {
         "id": "seller",
@@ -132,6 +133,7 @@ def test_plans_list_prices_limits_and_features(auth_client):
         "annual_price_paise": 1499000,
         "limits": {"whatsapp_numbers": 1, "members": 3, "contacts": None},
         "features": ["commerce", "analytics", "chatbot_flows"],
+        "first_month_offer": None,
     }
     assert plans["marketer"] == {
         "id": "marketer",
@@ -140,6 +142,7 @@ def test_plans_list_prices_limits_and_features(auth_client):
         "annual_price_paise": 999000,
         "limits": {"whatsapp_numbers": 1, "members": 3, "contacts": None},
         "features": ["campaigns", "scheduled_campaigns", "keyword_automations", "analytics"],
+        "first_month_offer": None,
     }
     assert not any("api_access" in plan["features"] for plan in plans.values())
 
@@ -281,7 +284,9 @@ def test_checkout_creates_a_razorpay_subscription(auth_client, workspace, profil
     )
 
     assert response.status_code == 200, response.content
-    assert response.json() == {
+    body = response.json()
+    terms = body.pop("terms")
+    assert body == {
         "provider": "razorpay",
         "payment_mode": "autopay",
         "key_id": "rzp_test_key",
@@ -294,11 +299,18 @@ def test_checkout_creates_a_razorpay_subscription(auth_client, workspace, profil
         "mode": None,
         "amount_paise": None,
     }
+    # The Razorpay plan amount (GST-inclusive), charged at approval and every year after.
+    assert terms["amount_today_paise"] == terms["next_charge_paise"] == 1_768_820
+    assert (terms["interval"], terms["discount_percent"], terms["note"]) == ("annual", None, None)
     [call] = fake_razorpay.calls_to("create_subscription")
     assert call == {
         "plan_id": "plan_test_seller_annual",
         "total_count": 10,
         "notes": {"workspace_id": str(workspace.pk), "plan": "seller", "interval": "annual"},
+        "start_at": None,
+        "addons": [],
+        "offer_id": None,
+        "customer_notify": True,
     }
     subscription = Subscription.objects.get(workspace=workspace)
     assert subscription.status == "pending"

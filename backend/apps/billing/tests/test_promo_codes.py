@@ -53,6 +53,14 @@ VERIFY = "/api/v1/billing/subscription/verify/"
 
 
 @pytest.fixture(autouse=True)
+def _pay_once_and_promo_codes_on(settings):
+    """Pay once and promo codes are off for customers (billing-paid-trial.md); their kept code is
+    tested with both switched back on."""
+    settings.BILLING_PAY_ONCE_ENABLED = True
+    settings.BILLING_PROMO_CODES_ENABLED = True
+
+
+@pytest.fixture(autouse=True)
 def _razorpay_without_gst(settings):
     charge_prices_without_gst(settings)
 
@@ -399,6 +407,7 @@ def test_a_discounted_checkout(auth_client, workspace, profile, fake_razorpay):
         "payment_session_id": None,
         "mode": None,
         "amount_paise": 169915,
+        "terms": None,
     }
     [call] = fake_razorpay.calls_to("create_order")
     assert (call["amount"], call["notes"]["promo_code"]) == (169915, "HELLO")
