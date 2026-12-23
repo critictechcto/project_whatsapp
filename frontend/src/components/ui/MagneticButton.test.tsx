@@ -32,11 +32,11 @@ describe('MagneticButton', () => {
     mockMedia(() => false)
     render(
       <MagneticButton href="/app/register" wrapperClassName="mt-7 flex" className="w-full">
-        Start free trial
+        Start your trial
       </MagneticButton>,
     )
 
-    const link = screen.getByRole('link', { name: 'Start free trial' })
+    const link = screen.getByRole('link', { name: 'Start your trial' })
     expect(link).toHaveAttribute('href', '/app/register')
     expect(link).toHaveClass('w-full')
     expect(wrapperOf(link)).toHaveClass('magnetic', 'mt-7', 'flex')

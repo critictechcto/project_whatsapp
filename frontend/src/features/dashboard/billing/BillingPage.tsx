@@ -4,6 +4,8 @@ import { buttonClasses, PageHeader, Spinner } from '../../../components/app'
 import { useWorkspace } from '../../../lib/workspace'
 import { BillingProfileSummary } from './BillingProfileSummary'
 import { InvoicesCard } from './InvoicesCard'
+import { useSubscription } from './queries'
+import { useTrialCheckoutDialog } from './sendGate'
 import { SubscriptionCard } from './SubscriptionCard'
 import { UsageCard } from './UsageCard'
 import { useVerifyCashfreeOrder } from './useCheckout'
@@ -25,6 +27,7 @@ export function BillingPage() {
         }
       />
       <CashfreeReturn />
+      <TrialReturn />
       <SubscriptionCard />
       <div className="grid gap-6 lg:grid-cols-2">
         <UsageCard />
@@ -70,4 +73,31 @@ function CashfreeReturn() {
       Confirming your payment with Cashfree…
     </div>
   )
+}
+
+/** Back from the billing details form (`?start_trial=1`): reopen the trial checkout for the owner. */
+function TrialReturn() {
+  const [params, setParams] = useSearchParams()
+  const { can } = useWorkspace()
+  const subscription = useSubscription()
+  const dialog = useTrialCheckoutDialog()
+  const requested = params.get('start_trial') === '1'
+  const ready = subscription.data !== undefined
+
+  useEffect(() => {
+    if (!requested || !ready) return
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        next.delete('start_trial')
+        return next
+      },
+      { replace: true },
+    )
+    if (can('owner') && subscription.data?.trial_offer?.can_buy_trial) dialog?.open()
+    // A one-off check keyed on the parameter, once the subscription is loaded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requested, ready])
+
+  return null
 }

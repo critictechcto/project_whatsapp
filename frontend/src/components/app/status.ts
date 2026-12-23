@@ -44,6 +44,7 @@ export const statusMap: Record<string, StatusInfo> = {
   open: { label: 'Open', tone: 'green' },
   closed: { label: 'Closed', tone: 'neutral' },
   // Subscriptions / invoices / invitations
+  awaiting_payment: { label: 'Awaiting payment', tone: 'amber' },
   trialing: { label: 'Trial', tone: 'blue' },
   active: { label: 'Active', tone: 'green' },
   halted: { label: 'Payment failed', tone: 'red' },

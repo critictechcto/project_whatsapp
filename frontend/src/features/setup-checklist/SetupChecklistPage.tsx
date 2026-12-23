@@ -4,6 +4,7 @@ import { Container } from '../../components/ui/Container'
 import { metaFees, site } from '../../config/site'
 import { Footer } from '../landing/sections/Footer'
 import { Navbar } from '../landing/sections/Navbar'
+import { TRIAL_CTA, trialPlanName } from '../landing/lib/trialCopy'
 import { useDocumentMeta } from '../site-pages/useDocumentMeta'
 import {
   checklistItemCount,
@@ -251,12 +252,12 @@ export function SetupChecklistPage() {
                 Ready to connect your number?
               </h2>
               <p className="text-[16px] leading-relaxed text-muted">
-                {site.name} uses the official WhatsApp Business Platform. Start with a {site.trialDays}-day free trial and
-                connect your number from the dashboard.
+                {site.name} uses the official WhatsApp Business Platform. Create an account, connect your number from the
+                dashboard, and start your paid trial of the {trialPlanName} plan when you’re ready to send.
               </p>
               <div className="flex flex-wrap gap-3">
                 <Button href={site.links.signup} size="lg">
-                  Start free trial
+                  {TRIAL_CTA}
                 </Button>
                 <Button href={`${site.links.contact}#support`} variant="secondary" size="lg">
                   Ask for help

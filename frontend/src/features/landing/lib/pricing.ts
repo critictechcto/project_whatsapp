@@ -3,13 +3,28 @@ import type { components } from '../../../api/schema'
 import { env } from '../../../config/env'
 
 /**
- * Plan prices and Meta's rates for the landing page. Razorpay plans are the only source of prices: the
- * backend reads them and serves them without authentication at `GET /api/v1/billing/public-plans/`
- * (docs/contracts/billing-razorpay.md), together with Meta's current rates for India. This uses plain
- * `fetch` so the landing bundle never pulls in the dashboard's API client.
+ * Plan prices, the paid trial and Meta's rates for the landing page. Razorpay plans are the only source
+ * of prices: the backend reads them and serves them without authentication at
+ * `GET /api/v1/billing/public-plans/` (docs/contracts/billing-razorpay.md), together with the trial terms
+ * (docs/contracts/billing-paid-trial.md) and Meta's current rates for India. This uses plain `fetch` so
+ * the landing bundle never pulls in the dashboard's API client.
  */
 
 type PublicPlansResponse = components['schemas']['PublicPlans']
+
+/**
+ * `public-plans.trial` as docs/contracts/billing-paid-trial.md defines it; null when the trial isn't on
+ * sale. Declared here until the generated schema (src/api/schema.d.ts) has the field.
+ */
+type PublicTrialResponse = {
+  /** Before GST. */
+  price_paise: number
+  /** Charged with GST at the seller's own state (display only). */
+  amount_paise: number
+  days: number
+  first_month_discount_percent: number
+  offer_days_after_trial: number
+}
 
 /** One plan as the landing page needs it. Rupee prices are before GST; null when that interval can't be bought. */
 export type PlanPrices = {
@@ -33,12 +48,26 @@ export type MetaRates = {
   asOf: string
 }
 
+/** The paid trial and the first-month offer that follows it, as the landing page shows them. */
+export type TrialTerms = {
+  /** Trial price in rupees, before GST. */
+  price: number
+  /** Length of the trial in days. */
+  days: number
+  /** Discount on the first monthly period of any plan, for a workspace that bought the trial. */
+  firstMonthDiscountPercent: number
+  /** Days after the trial ends while that discount can still be used (0: only during the trial). */
+  offerDaysAfterTrial: number
+}
+
 export type PublicPrices = {
   gstRatePercent: number
   /** Keyed by plan id ('seller', 'marketer', 'complete'), matching `plans` in config/site.ts. */
   byPlan: Record<string, PlanPrices>
   /** Null when the response has no usable rates. */
   metaRates: MetaRates | null
+  /** Null when the trial isn't on sale or the response has no usable trial terms. */
+  trial: TrialTerms | null
 }
 
 export type PublicPricesState =
@@ -75,6 +104,19 @@ export function parseMetaRates(body: unknown): MetaRates | null {
   return { marketing, utility, authentication, service, freeServicePerNumber: free, asOf }
 }
 
+const isWhole = (value: unknown, min: number, max: number): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+
+/** The trial terms from the response, or null when the trial is off sale or any field is missing or malformed. */
+export function parseTrial(body: unknown): TrialTerms | null {
+  const data = body as Partial<PublicTrialResponse> | null | undefined
+  if (!data || typeof data !== 'object') return null
+  const price = toRupees(data.price_paise)
+  const { days, first_month_discount_percent: discount, offer_days_after_trial: offerDays } = data
+  if (price === null || !isWhole(days, 1, 365) || !isWhole(discount, 1, 99) || !isWhole(offerDays, 0, 365)) return null
+  return { price, days, firstMonthDiscountPercent: discount, offerDaysAfterTrial: offerDays }
+}
+
 /** Reads the API response defensively: anything unexpected becomes "no price" rather than a wrong one. */
 export function parsePublicPlans(body: unknown): PublicPrices {
   const data = body as Partial<PublicPlansResponse> | null
@@ -95,6 +137,7 @@ export function parsePublicPlans(body: unknown): PublicPrices {
     gstRatePercent: typeof gst === 'number' && gst >= 0 ? gst : 0,
     byPlan,
     metaRates: parseMetaRates(data.meta_rates),
+    trial: parseTrial((data as { trial?: unknown }).trial),
   }
 }
 
@@ -123,7 +166,8 @@ export function annualSavingPercent(byPlan: Record<string, PlanPrices> | undefin
 /** Coming back to the tab re-checks prices at most this often. */
 const REFRESH_AFTER_MS = 30_000
 
-// One request shared by every section that shows prices (pricing cards, cost estimate). The store
+// One request shared by every section that shows prices or the trial (pricing cards, cost estimate,
+// the closing call to action). The store
 // starts when its first reader mounts and resets when the last one unmounts.
 const LOADING: PublicPricesState = { status: 'loading' }
 let state: PublicPricesState = LOADING

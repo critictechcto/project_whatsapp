@@ -3,6 +3,7 @@ import { Container } from '../../../components/ui/Container'
 import { Reveal } from '../../../components/ui/Reveal'
 import { SectionHeader } from '../../../components/ui/SectionHeader'
 import { metaFees, site } from '../../../config/site'
+import { trialPlanName } from '../lib/trialCopy'
 
 const faqs: AccordionItem[] = [
   {
@@ -50,9 +51,14 @@ const faqs: AccordionItem[] = [
       'Not yet. A developer API with webhooks is planned but isn’t available on any plan today. Email us if you need one, so we know what to build first.',
   },
   {
+    question: 'How does the trial work?',
+    answer:
+      `The trial is a single payment for the ${trialPlanName} plan, and nothing is charged automatically when it ends. If you then subscribe monthly to any plan within the offer window, your first month is discounted, and after that the plan’s normal price is charged by auto-pay. The pricing section shows the current trial price, length and discount.`,
+  },
+  {
     question: 'Can I cancel anytime?',
     answer:
-      'Yes. There’s no lock-in on monthly plans, and annual plans simply don’t renew. Because your WhatsApp Business Account belongs to you, you keep your number, templates and verification if you leave.',
+      'Yes. Cancel in your dashboard at any time: auto-pay stops, you aren’t charged again, and you keep access until the end of the month or year you’ve paid for. Because your WhatsApp Business Account belongs to you, you keep your number, templates and verification if you leave.',
   },
 ]
 

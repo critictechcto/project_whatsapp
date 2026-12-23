@@ -7,6 +7,7 @@ import { formatAsOf, formatRate } from './format'
 import { Footer } from '../landing/sections/Footer'
 import { Navbar } from '../landing/sections/Navbar'
 import { usePublicPrices, type MetaRates } from '../landing/lib/pricing'
+import { TRIAL_CTA, trialOfPlan } from '../landing/lib/trialCopy'
 import { useDocumentMeta } from '../site-pages/useDocumentMeta'
 import { pricingCalculatorFaq, pricingCalculatorMeta, pricingCalculatorPath } from './content'
 
@@ -74,6 +75,19 @@ function RateCell({ rates, id }: { rates: MetaRates | null; id: Category['id'] }
     )
   }
   return <>{formatRate(rates[id])} per message</>
+}
+
+/** The closing pitch; the trial's price and days arrive with the page's one prices request, after hydration. */
+function TrialLine() {
+  const pricing = usePublicPrices()
+  const trial = pricing.status === 'ready' ? pricing.prices.trial : null
+  const gstRate = pricing.status === 'ready' ? pricing.prices.gstRatePercent : site.gstRate
+  return (
+    <p data-testid="calculator-trial" className="text-[16px] leading-relaxed text-muted">
+      {site.name} uses the official WhatsApp Business Platform. Connect your number in minutes and start with{' '}
+      {trialOfPlan(trial, gstRate)}, with no automatic charge after it.
+    </p>
+  )
 }
 
 function RatesTable() {
@@ -220,13 +234,10 @@ export function PricingCalculatorPage() {
               <h2 className="font-display text-[1.75rem] font-semibold leading-tight tracking-[-0.025em] md:text-[2.2rem]">
                 Send WhatsApp messages at Meta’s own rates
               </h2>
-              <p className="text-[16px] leading-relaxed text-muted">
-                {site.name} uses the official WhatsApp Business Platform. Connect your number in minutes and start with a{' '}
-                {site.trialDays}-day free trial.
-              </p>
+              <TrialLine />
               <div className="flex flex-wrap gap-3">
                 <Button href={site.links.signup} size="lg">
-                  Start free trial
+                  {TRIAL_CTA}
                 </Button>
                 <Button href={sectionHref('pricing')} variant="secondary" size="lg">
                   See plans

@@ -5,6 +5,7 @@
  */
 import { legalReady, sectionHref, site } from '../../config/site'
 import { LegalDetails } from './LegalDetails'
+import { trialPlanName } from '../landing/lib/trialCopy'
 import { PageLayout } from './PageLayout'
 import { BulletList, ProseSection, TextLink } from './prose'
 
@@ -91,24 +92,42 @@ export function TermsPage() {
 
       <ProseSection id="plans" title="Trial, plans and payment">
         <p>
-          New workspaces get a {site.trialDays}-day free trial. After the trial, continuing to use paid features needs a
-          subscription to one of our plans. Current prices are shown on the{' '}
-          <TextLink href={sectionHref('pricing')}>pricing page</TextLink> and in the dashboard before you pay.
+          <strong className="font-semibold">Paid trial.</strong> New workspaces start with a paid trial of our{' '}
+          {trialPlanName} plan. The trial’s price and length are shown on the{' '}
+          <TextLink href={sectionHref('pricing')}>pricing page</TextLink> and in the dashboard before you pay. The trial
+          is a single payment: it does not renew, and nothing is charged automatically when it ends. The trial starts
+          when your payment is confirmed. Until the trial or a plan is paid, you can sign in, look around and connect one
+          WhatsApp number, but you can’t send messages and your store is off. A business can buy the trial once; we may
+          refuse a trial purchase when the workspace, its owner’s account or email address, or one of its WhatsApp
+          numbers has already had one. If the trial is paid twice for the same workspace (for example, from two
+          browser tabs), the extra payment is refunded in full.
         </p>
         <p>
-          Prices are in Indian rupees.{' '}
+          <strong className="font-semibold">First-month offer.</strong> If you bought the trial, your first month on
+          any plan is discounted when you subscribe monthly during the trial or within the number of days after it
+          shown in the dashboard. The discount, the amount you pay and the date of the next charge are shown before
+          you pay. The offer can be used once, for one monthly period. If you subscribe during the trial, your plan
+          applies straight away and your discounted month is counted from the day the trial ends. Annual plans are
+          charged at their normal price, without the offer.
+        </p>
+        <p>
+          <strong className="font-semibold">Plans and auto-pay.</strong> Prices are in Indian rupees.{' '}
           {site.gstRate > 0
             ? `GST is added at ${site.gstRate}% or the rate that applies at the time.`
             : "We don't charge GST while we aren't GST-registered; if that changes, GST will be added at the rate that applies and shown at checkout before you pay."}{' '}
-          Plans are paid in advance, monthly or annually, at the price shown at checkout, and you choose how to pay.
-          With <strong className="font-semibold">auto-pay</strong>, Razorpay charges the payment method you
-          authorise at the start of each billing period until you cancel; your bank may ask you to approve some
-          renewals. You can cancel in the dashboard at any time, and your plan then stays active until the end of
-          the period you have paid for. With <strong className="font-semibold">pay once</strong>, you pay for one
-          month or one year; it does not renew automatically, and we email you before it ends so you can renew.
-          Plan limits (such as numbers,
-          team members and contacts) are shown on the pricing page and in the dashboard. We may change prices or plans
-          with notice before your next billing period.
+          Plans are paid in advance, monthly or annually, by auto-pay, at the price shown at checkout. When you approve
+          auto-pay, Razorpay charges the payment method you authorise: the first period at once (the discounted first
+          month, if the offer applies), and then the plan’s normal price at the start of each billing period until you
+          cancel. Your bank may ask you to approve some charges, and not every payment method is available for every
+          amount. If you paid for a plan period without auto-pay before it became the only option, that period runs to
+          its end; to continue, you subscribe by auto-pay. Plan limits (such as numbers, team members and contacts) are
+          shown on the pricing page and in the dashboard. We may change prices or plans with notice before your next
+          billing period.
+        </p>
+        <p>
+          <strong className="font-semibold">Cancelling.</strong> You can cancel in the dashboard at any time. Auto-pay
+          stops, you are not charged again, and your plan stays active until the end of the period you have already
+          paid for, including a discounted first month.
         </p>
         <p>
           <strong className="font-semibold">WhatsApp charges from Meta.</strong> Under Meta’s current pricing, Meta

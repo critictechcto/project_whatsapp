@@ -8,7 +8,6 @@ import { applyApiErrorToForm } from '../../../api/errors'
 import { Button } from '../../../components/app/Button'
 import { Field } from '../../../components/app/Field'
 import { Input } from '../../../components/app/Input'
-import { site } from '../../../config/site'
 import { AuthLayout, AuthLink } from './AuthLayout'
 import { FormError } from './FormError'
 import { PasswordInput } from './PasswordInput'
@@ -54,7 +53,7 @@ export function RegisterPage() {
       description={
         joiningWorkspace
           ? 'Use the email address your invitation was sent to.'
-          : `Start your ${site.trialDays}-day free trial. No card needed.`
+          : 'Set up your workspace and connect your WhatsApp number, then start your trial.'
       }
       footer={
         <>

@@ -31,7 +31,9 @@ export function FlowsPage() {
   const [creating, setCreating] = useState(false)
   const [deleting, setDeleting] = useState<Flow | null>(null)
   const canManage = can('admin')
-  const planMissing = feature === 'missing' || gated
+  // Before the trial is paid (`trial_required`) the automations nav explains why nothing runs.
+  const trialRequired = feature === 'trial_required'
+  const planMissing = feature === 'missing' || trialRequired || gated
   const base = `/app/w/${workspaceId}/automations/flows`
   const list = flows.data ?? []
 
@@ -171,7 +173,7 @@ export function FlowsPage() {
       />
       <AutomationsNav />
 
-      {planMissing && <FlowsUpgradePanel />}
+      {planMissing && !trialRequired && <FlowsUpgradePanel />}
 
       {flows.isError ? (
         <Notice

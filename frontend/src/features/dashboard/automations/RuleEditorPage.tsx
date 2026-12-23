@@ -10,6 +10,7 @@ import { Button, buttonClasses, EmptyState, Field, Input, PageHeader, PageSpinne
 import { useWorkspace } from '../../../lib/workspace'
 import { ConfirmDialog } from '../campaigns/components/ConfirmDialog'
 import { Notice } from '../campaigns/components/Notice'
+import { useSendGate } from '../billing/sendGate'
 import { RadioCards } from '../campaigns/components/RadioCards'
 import {
   automationKeys,
@@ -90,6 +91,8 @@ function RuleEditor({ rule }: { rule: AutomationRule | null }) {
   const actions = useFieldArray({ control, name: 'actions' })
   const trigger = useWatch({ control, name: 'trigger' })
   const [upgrade, setUpgrade] = useState(false)
+  // Before the trial is paid, the automations nav explains the gate instead of an upgrade notice.
+  const { blocked: sendBlocked } = useSendGate()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
@@ -150,7 +153,7 @@ function RuleEditor({ rule }: { rule: AutomationRule | null }) {
 
         <form noValidate onSubmit={(event) => void onSubmit(event)} className="flex max-w-3xl flex-col gap-8">
           {readOnly && <Notice>You can view this rule. Only admins and owners can change automations.</Notice>}
-          {upgrade && (
+          {upgrade && !sendBlocked && (
             <Notice
               tone="warning"
               title="Keyword automations aren't included in your plan"

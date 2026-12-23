@@ -62,6 +62,7 @@ export const sendErrorCopy: Record<string, string> = {
   template_not_approved: "This template isn't approved by Meta yet. Choose an approved template.",
   quota_exceeded: "You've reached a limit of your plan. Upgrade the plan to keep going.",
   insufficient_role: "Your role in this workspace can't send messages.",
+  trial_required: 'Start your trial to send messages. Nothing is sent until the trial or a plan is paid.',
   network_error: 'Could not reach the server. Check your connection and retry.',
 }
 

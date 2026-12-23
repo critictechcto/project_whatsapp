@@ -40,6 +40,22 @@ describe('WhatsApp API pricing calculator page', () => {
     expect(screen.getAllByText(/as of 1 October 2026/).length).toBeGreaterThan(0)
   })
 
+  it('pitches the paid trial without numbers first, then with the trial terms from the same request', async () => {
+    const requests = vi.fn()
+    server.use(publicPlansHandler({}, { onRequest: requests }))
+    render(<PricingCalculatorPage />)
+
+    const pitch = screen.getByTestId('calculator-trial')
+    expect(pitch).toHaveTextContent('start with a paid trial of the Complete plan, with no automatic charge after it.')
+    for (const link of screen.getAllByRole('link', { name: 'Start your trial' })) expect(link).toHaveAttribute('href', site.links.signup)
+
+    await vi.waitFor(() =>
+      expect(pitch).toHaveTextContent('start with a 14-day trial of the Complete plan for ₹99, with no automatic charge after it.'),
+    )
+    expect(document.body.textContent).not.toMatch(/free trial|no card/i)
+    expect(requests).toHaveBeenCalledTimes(1)
+  })
+
   it('sets its title and canonical link, updating prerendered tags instead of adding more', () => {
     const canonical = document.createElement('link')
     canonical.rel = 'canonical'

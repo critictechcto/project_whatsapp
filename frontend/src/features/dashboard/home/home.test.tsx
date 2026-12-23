@@ -163,7 +163,7 @@ function useHomeMocks({
     http.get('/api/v1/billing/subscription/', ({ response }) => {
       if (subscription === 501) return response.untyped(notImplemented())
       return response(200).json({
-        plan: { id: 'growth', name: 'Growth', monthly_price_paise: 0, annual_price_paise: 0, limits: { whatsapp_numbers: 1, members: 5, contacts: null }, features: [] },
+        plan: { id: 'growth', name: 'Growth', monthly_price_paise: 0, annual_price_paise: 0, limits: { whatsapp_numbers: 1, members: 5, contacts: null }, features: [], first_month_offer: null },
         status: 'trialing',
         interval: 'monthly',
         trial_ends_at: new Date(Date.now() + 5.5 * 24 * 60 * 60 * 1000).toISOString(),
@@ -175,6 +175,11 @@ function useHomeMocks({
         auto_renews: false,
         gst_rate_percent: 0,
         checkout_provider: 'cashfree',
+        can_send: true,
+        trial_offer: { can_buy_trial: false, trial_unavailable_reason: 'not_needed', trial: null, purchased: false, trial_ends_at: null, offer: null, offer_used: false },
+        next_charge: null,
+        offer_month: null,
+        scheduled_plan: null,
       } as Schemas['Subscription'])
     }),
     http.get('/api/v1/workspaces/invitations/', ({ response }) =>

@@ -12,7 +12,8 @@ import { metaFees, plans, site } from '../../../config/site'
 import { cn } from '../../../lib/cn'
 import { formatINR, formatNumber } from '../../../lib/format'
 import { prefersReducedMotion } from '../../../lib/motion'
-import { annualSavingPercent, usePublicPrices } from '../lib/pricing'
+import { annualSavingPercent, usePublicPrices, type TrialTerms } from '../lib/pricing'
+import { TRIAL_CTA, trialPlanName, trialSteps } from '../lib/trialCopy'
 import { useOnScreen } from '../lib/useOnScreen'
 import './Pricing.css'
 
@@ -105,6 +106,31 @@ const recommendedIndex = Math.max(
 const rateFormat = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
 const formatRate = (rate: number) => `₹${rateFormat.format(rate)}`
 
+/**
+ * How the paid trial leads to a plan. Numbers come from `public-plans.trial` after hydration; the
+ * prerendered page (and a slow, failed or trial-less response) shows the same steps without them.
+ */
+function TrialTermsPanel({ trial, gstRate }: { trial: TrialTerms | null; gstRate: number }) {
+  return (
+    <Reveal className="mt-4 rounded-xl border border-line bg-card p-6 md:mt-5 md:p-7">
+      <div data-testid="trial-terms">
+        <h3 className="text-[18px] font-semibold">How the trial works</h3>
+        <ol className="mt-5 grid gap-5 text-[14.5px] max-sm:gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {trialSteps(trial, gstRate).map((step, i) => (
+            <li key={i} className="border-t border-line pt-4">
+              <p aria-hidden="true" className="font-mono text-[12px] text-muted">
+                {String(i + 1).padStart(2, '0')}
+              </p>
+              <p className="mt-1 font-medium">{step.title}</p>
+              <p className="mt-1.5 leading-relaxed text-muted">{step.body}</p>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </Reveal>
+  )
+}
+
 export function Pricing() {
   const [billing, setBilling] = useState<Billing>('annual')
   // Prices come from the API after hydration; the prerendered page shows placeholders.
@@ -129,7 +155,7 @@ export function Pricing() {
             index="09"
             eyebrow="Pricing"
             title={metaFees.headline}
-            description={`${metaFees.promise} Start with a ${site.trialDays}-day free trial of Complete, no card required. Plan prices are in INR${gstRate > 0 ? ` and exclude ${gstRate}% GST` : ', with no GST added'}.`}
+            description={`${metaFees.promise} Start with a paid trial of ${trialPlanName}, with no automatic charge after it. Plans are paid by auto-pay. Prices are in INR${gstRate > 0 ? ` and exclude ${gstRate}% GST` : ', with no GST added'}.`}
           />
           <div
             role="group"
@@ -180,8 +206,8 @@ export function Pricing() {
                   ? `Not available with ${billing} billing`
                   : 'Price shown after sign-up'
                 : billing === 'annual'
-                  ? `Billed ${formatINR(annualTotal!)} yearly`
-                  : 'Billed monthly, cancel anytime'
+                  ? `Billed ${formatINR(annualTotal!)} yearly by auto-pay`
+                  : 'Billed monthly by auto-pay'
 
             return (
               <Reveal as="li" key={plan.id} delay={i * 100} className="flex">
@@ -225,11 +251,11 @@ export function Pricing() {
                         wrapperClassName="mt-7 flex"
                         className="w-full"
                       >
-                        Start free trial
+                        {TRIAL_CTA}
                       </MagneticButton>
                     ) : (
                       <Button href={site.links.signup} variant="secondary" className="mt-7 w-full">
-                        Start free trial
+                        {TRIAL_CTA}
                       </Button>
                     )}
 
@@ -260,6 +286,8 @@ export function Pricing() {
           onSelect={showPlan}
           className="md:hidden"
         />
+
+        <TrialTermsPanel trial={prices?.trial ?? null} gstRate={gstRate} />
 
         <Reveal className="mt-4 flex flex-col justify-between gap-5 rounded-xl border border-line bg-card p-6 md:mt-5 md:flex-row md:items-center md:p-7">
           <div>

@@ -7,6 +7,8 @@ import { Reveal } from '../../../components/ui/Reveal'
 import { SplitReveal } from '../../../components/ui/SplitReveal'
 import { usePointerTilt } from '../../../components/ui/usePointerTilt'
 import { site } from '../../../config/site'
+import { usePublicPrices } from '../lib/pricing'
+import { TRIAL_CTA, trialShortLine } from '../lib/trialCopy'
 import { useOnScreen } from '../lib/useOnScreen'
 import './FinalCta.css'
 
@@ -67,6 +69,11 @@ function CtaBubbles() {
 }
 
 export function FinalCta() {
+  // The trial's price and days arrive with the pricing section's request, after hydration.
+  const pricing = usePublicPrices()
+  const trial = pricing.status === 'ready' ? pricing.prices.trial : null
+  const gstRate = pricing.status === 'ready' ? pricing.prices.gstRatePercent : site.gstRate
+
   return (
     <section className="pb-16 md:pb-28">
       <Container>
@@ -89,14 +96,16 @@ export function FinalCta() {
             </p>
             <div className="mt-9 flex flex-wrap gap-3">
               <MagneticButton href={site.links.signup} variant="inverse" size="lg">
-                Start {site.trialDays}-day free trial
+                {TRIAL_CTA}
                 <ArrowRight className="size-4 transition-transform duration-300 group-hover:translate-x-0.5" aria-hidden="true" />
               </MagneticButton>
               <Button href={site.links.contactSales} variant="outline-inverse" size="lg">
                 Talk to sales
               </Button>
             </div>
-            <p className="mt-6 font-mono text-[12px] text-paper/60">No card required · Cancel anytime · Setup help included</p>
+            <p data-testid="final-cta-terms" className="mt-6 font-mono text-[12px] text-paper/60">
+              {trialShortLine(trial, gstRate)} · No automatic charge after the trial · Setup help included
+            </p>
           </div>
         </Reveal>
       </Container>

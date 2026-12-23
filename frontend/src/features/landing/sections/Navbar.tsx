@@ -6,6 +6,7 @@ import { Container } from '../../../components/ui/Container'
 import { Logo } from '../../../components/ui/Logo'
 import { isLandingPath, isPricingCalculatorPath, sectionHref, site } from '../../../config/site'
 import { cn } from '../../../lib/cn'
+import { TRIAL_CTA } from '../lib/trialCopy'
 
 type NavLink = (typeof site.nav)[number]
 const isPageLink = (item: NavLink): item is Extract<NavLink, { href: string }> => 'href' in item
@@ -107,7 +108,7 @@ export function Navbar() {
             Log in
           </Button>
           <MagneticButton href={site.links.signup} size="sm" max={6}>
-            Start free trial
+            {TRIAL_CTA}
           </MagneticButton>
         </div>
 
@@ -146,7 +147,7 @@ export function Navbar() {
               <Button href={site.links.login} variant="secondary">
                 Log in
               </Button>
-              <Button href={site.links.signup}>Start free trial</Button>
+              <Button href={site.links.signup}>{TRIAL_CTA}</Button>
             </div>
           </Container>
         </div>

@@ -50,7 +50,6 @@ export const site = {
     sales: 'sales@upchatz.com',
     support: 'support@upchatz.com',
   },
-  trialDays: 14,
   /**
    * Shows "Meta Tech Provider" in the hero's trust line. Set to false while that status isn't active;
    * the line then says only "Official WhatsApp Business API". Never claim Meta approval, partnership
@@ -177,6 +176,12 @@ export type Plan = {
   features: string[]
   recommended?: boolean
 }
+
+/**
+ * The plan the paid trial gives (the backend's TRIAL_PLAN_SLUG). The trial's price, length and
+ * first-month offer are not here: they come from `public-plans.trial`.
+ */
+export const trialPlanId = 'complete'
 
 export const plans: Plan[] = [
   {

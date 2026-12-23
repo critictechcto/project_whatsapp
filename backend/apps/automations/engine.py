@@ -10,8 +10,9 @@ Flow (``process_inbound``):
 3. The conversation row is locked for the whole evaluation, which serialises processing per
    conversation so cooldowns, the hourly cap and the run log stay exact.
 4. A rule that already has a run for this message is not executed again (redelivery is a no-op).
-   Otherwise its guards run (plan feature for keyword rules, cooldown, hourly send cap); a guard
-   records a ``skipped`` run. Then its actions run in order.
+   Otherwise its guards run (plan feature for keyword rules, sending allowed for rules that send
+   (not while the subscription awaits payment), cooldown, hourly send cap); a guard records a
+   ``skipped`` run. Then its actions run in order.
 5. ``stop_processing`` on a matched rule (whatever its run status) stops lower-priority rules.
 
 Messages claimed by commerce (``common.commerce.is_claimed_by_commerce``: carts, ``upc:`` replies,
@@ -250,6 +251,12 @@ def skip_reason(
     ):
         return "Keyword automations are not included in this workspace's plan."
 
+    sends = sum(1 for action in rule.actions or () if action.get("type") in SEND_ACTIONS)
+    if sends and not entitlements.can_send(message.workspace):
+        # Awaiting payment: nothing can be sent, so a rule that sends doesn't run at all (a
+        # skipped run doesn't count toward the cooldown, so it runs normally once paid).
+        return sending.TrialRequired.default_detail
+
     if rule.cooldown_minutes:
         ran_recently = AutomationRun.objects.filter(
             rule=rule,
@@ -263,7 +270,6 @@ def skip_reason(
                 f"{rule.cooldown_minutes} minute(s)."
             )
 
-    sends = sum(1 for action in rule.actions or () if action.get("type") in SEND_ACTIONS)
     if sends:
         recent = Message.objects.filter(
             conversation=conversation,

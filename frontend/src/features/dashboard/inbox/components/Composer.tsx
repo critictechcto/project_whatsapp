@@ -4,6 +4,8 @@ import { errorMessage } from '../../../../api/errors'
 import { Button } from '../../../../components/app/Button'
 import { cn } from '../../../../lib/cn'
 import { useWorkspace } from '../../../../lib/workspace'
+import { useSendGate } from '../../billing/sendGate'
+import { SendBlockedNotice } from '../../billing/TrialGate'
 import {
   attachmentAccept,
   formatBytes,
@@ -50,6 +52,9 @@ export function Composer({ conversation, now, send, onOpenTemplate }: ComposerPr
   const fileRef = useRef<HTMLInputElement>(null)
   const uploadRef = useRef<AbortController | null>(null)
   const closedNoticeId = useId()
+  const trialNoticeId = useId()
+  // Before the trial or a plan is paid nothing can be sent (`can_send`); internal notes still work.
+  const { blocked: sendBlocked } = useSendGate()
 
   useEffect(() => () => uploadRef.current?.abort(), [])
 
@@ -65,7 +70,7 @@ export function Composer({ conversation, now, send, onOpenTemplate }: ComposerPr
   const remaining = windowRemainingMs(conversation, now)
   const windowOpen = remaining > 0
   const optedOut = conversation.contact.marketing_opt_in_status === 'opted_out'
-  const replyBlocked = mode === 'reply' && !windowOpen
+  const replyBlocked = mode === 'reply' && (!windowOpen || sendBlocked)
   const captionAllowed = attachment?.kind !== 'audio'
 
   const resize = () => {
@@ -140,13 +145,15 @@ export function Composer({ conversation, now, send, onOpenTemplate }: ComposerPr
   const placeholder =
     mode === 'note'
       ? 'Write a note for your team. Customers never see notes.'
-      : replyBlocked
-        ? 'Free-form replies are unavailable right now'
-        : attachment
-          ? captionAllowed
-            ? 'Add a caption (optional)'
-            : "Voice messages can't have a caption"
-          : 'Type a reply'
+      : sendBlocked
+        ? 'Start your trial to send messages'
+        : replyBlocked
+          ? 'Free-form replies are unavailable right now'
+          : attachment
+            ? captionAllowed
+              ? 'Add a caption (optional)'
+              : "Voice messages can't have a caption"
+            : 'Type a reply'
 
   const KindIcon = attachment ? kindIcons[attachment.kind] : null
 
@@ -162,7 +169,13 @@ export function Composer({ conversation, now, send, onOpenTemplate }: ComposerPr
         </div>
       )}
 
-      {mode === 'reply' && !windowOpen && (
+      {mode === 'reply' && sendBlocked && (
+        <div id={trialNoticeId} className="border-b border-line-2 px-3 py-2.5 sm:px-4">
+          <SendBlockedNotice>Replies and templates can&apos;t be sent until the trial or a plan is paid.</SendBlockedNotice>
+        </div>
+      )}
+
+      {mode === 'reply' && !windowOpen && !sendBlocked && (
         <div className="flex flex-col gap-2 border-b border-line-2 bg-paper-2/70 px-4 py-2.5 sm:flex-row sm:items-center">
           <p id={closedNoticeId} className="flex flex-1 items-start gap-2 text-[12.5px] text-ink-2">
             <Lock className="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden="true" />
@@ -294,7 +307,7 @@ export function Composer({ conversation, now, send, onOpenTemplate }: ComposerPr
                   if (file) startUpload(file)
                 }}
               />
-              <Button variant="ghost" size="icon-sm" aria-label="Choose a template" onClick={onOpenTemplate}>
+              <Button variant="ghost" size="icon-sm" aria-label="Choose a template" disabled={sendBlocked} onClick={onOpenTemplate}>
                 <LayoutTemplate className="size-4" aria-hidden="true" />
               </Button>
             </>
@@ -308,7 +321,7 @@ export function Composer({ conversation, now, send, onOpenTemplate }: ComposerPr
             rows={1}
             value={text}
             disabled={replyBlocked || (mode === 'reply' && Boolean(attachment) && !captionAllowed)}
-            aria-describedby={replyBlocked ? closedNoticeId : undefined}
+            aria-describedby={mode === 'reply' && sendBlocked ? trialNoticeId : replyBlocked ? closedNoticeId : undefined}
             placeholder={placeholder}
             onChange={(event) => {
               setText(event.target.value)
