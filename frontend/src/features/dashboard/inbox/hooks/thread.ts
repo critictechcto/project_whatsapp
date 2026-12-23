@@ -5,6 +5,7 @@ import { useCursorQuery } from '../../../../api/pagination'
 import type { CursorPage } from '../../../../api/types'
 import { useWorkspace } from '../../../../lib/workspace'
 import { inboxKeys, toSendError, type Message, type MessageStatus, type MessageType, type SendError, type SendMessageRequest } from '../api'
+import { useTrialRequiredFallback } from '../../billing/sendGate'
 
 type MessagePages = InfiniteData<CursorPage<Message>>
 
@@ -134,6 +135,7 @@ export function newestCachedMessage(queryClient: QueryClient, workspaceId: strin
 export function useSendMessage(conversationId: string) {
   const { workspaceId } = useWorkspace()
   const queryClient = useQueryClient()
+  const trialRequired = useTrialRequiredFallback()
 
   const run = useCallback(
     async (entry: OutboxEntry) => {
@@ -156,9 +158,11 @@ export function useSendMessage(conversationId: string) {
         void queryClient.invalidateQueries({ queryKey: inboxKeys.lists(workspaceId) })
       } catch (error) {
         patch({ state: 'failed', error: toSendError(error) })
+        // A stale subscription: refresh it so the composer shows the trial gate.
+        trialRequired(error)
       }
     },
-    [queryClient, workspaceId, conversationId],
+    [queryClient, workspaceId, conversationId, trialRequired],
   )
 
   const send = useCallback(

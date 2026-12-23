@@ -6,7 +6,7 @@ import { formatDate } from '../../../lib/datetime'
 import { server } from '../../../mocks/node'
 import { daysAgo, ids } from '../../../mocks/seed'
 import { apiUrl, errorResponse, http } from '../../../mocks/utils'
-import { fill, renderDashboard, signIn } from '../../../test/render'
+import { fill, findDialog, renderDashboard, signIn } from '../../../test/render'
 import { setMockWorkspaceGoals } from '../onboarding/mocks'
 import { setMockCheckoutProvider, setMockPlan } from './mocks'
 
@@ -60,13 +60,11 @@ async function fillSharmaProfile(user: Awaited<ReturnType<typeof renderDashboard
 const kaveriPeriodEnd = () => daysAgo(-325)
 
 describe('billing', () => {
-  it('defaults to auto-pay, collects billing details without a phone, and waits for the subscription to activate', async () => {
+  it('pays by auto-pay, collects billing details without a phone, and waits for the subscription to activate', async () => {
     signIn()
     const { user, router } = renderDashboard(`/app/w/${ids.sharmaSweets}/billing/plans`)
 
-    expect(await screen.findByRole('radio', { name: 'Auto-pay' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByRole('radio', { name: 'Pay once' })).toHaveAttribute('aria-checked', 'false')
-    expect(screen.getByText(/Charged automatically each month or year by UPI AutoPay or card/)).toBeInTheDocument()
+    expect(await screen.findByText(/Plans are charged by auto-pay \(UPI AutoPay or card\) each month or year until you cancel/)).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: 'Choose Complete' }))
 
     // billing_profile_required → billing details form
@@ -80,8 +78,11 @@ describe('billing', () => {
     await fillSharmaProfile(user)
     await user.click(screen.getByRole('button', { name: 'Save and continue' }))
 
-    // Back on plans with a resume prompt
+    // Back on plans with a resume prompt, then the terms before Razorpay opens
     await user.click(await screen.findByRole('button', { name: 'Continue to payment' }))
+    const terms = await findDialog({ name: 'Confirm your Complete plan' })
+    expect(razorpayOpened).not.toHaveBeenCalled()
+    await user.click(within(terms).getByRole('button', { name: 'Pay ₹1,999.00 and approve auto-pay' }))
 
     // Verified, but Razorpay hasn't confirmed the charge yet
     expect(await screen.findByRole('heading', { level: 1, name: 'Billing' })).toBeInTheDocument()
@@ -102,49 +103,21 @@ describe('billing', () => {
     expect(screen.getAllByText('Active').length).toBeGreaterThan(0)
   }, 30_000)
 
-  it('pays once with Razorpay and activates a prepaid plan at once', async () => {
-    signIn()
-    const { user } = renderDashboard(`/app/w/${ids.sharmaSweets}/billing/plans`)
-
-    await user.click(await screen.findByRole('radio', { name: 'Pay once' }))
-    expect(screen.getByText(/Pay for a month or a year at a time; nothing is charged automatically/)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Choose Complete' }))
-
-    // The chosen payment mode survives the billing details detour.
-    expect(await screen.findByRole('heading', { level: 1, name: 'Billing details' })).toBeInTheDocument()
-    await fillSharmaProfile(user)
-    await user.click(screen.getByRole('button', { name: 'Save and continue' }))
-    expect(await screen.findByRole('radio', { name: 'Pay once' })).toHaveAttribute('aria-checked', 'true')
-    await user.click(await screen.findByRole('button', { name: 'Continue to payment' }))
-
-    expect(await screen.findByText("You're on the Complete plan")).toBeInTheDocument()
-    expect(razorpayOpened).toHaveBeenCalledWith(
-      expect.objectContaining({ provider: 'razorpay', payment_mode: 'one_time', order_id: expect.stringMatching(/^order_/), subscription_id: null }),
-    )
-    expect(await screen.findByText(/^Paid until .*Nothing is charged automatically/)).toBeInTheDocument()
-    expect(screen.queryByText(/Renews automatically/)).not.toBeInTheDocument()
-    expect(screen.getByText('Razorpay, paid once')).toBeInTheDocument()
-
-    // Renew pays once again for the same plan and cycle.
-    razorpayOpened.mockClear()
-    await user.click(screen.getByRole('button', { name: 'Renew' }))
-    expect(await screen.findByText(/^Your Complete plan is paid until/)).toBeInTheDocument()
-    expect(razorpayOpened).toHaveBeenCalledWith(expect.objectContaining({ payment_mode: 'one_time' }))
-  }, 30_000)
-
-  it('keeps a pay-once plan from switching to auto-pay until its period ends', async () => {
-    setMockPlan(ids.kaveriClinic, 'seller')
+  it('starts a new auto-pay plan when a prepaid plan ends, with the UPI limit from the amount', async () => {
     signIn(ids.farhan)
     const { user } = renderDashboard(`/app/w/${ids.kaveriClinic}/billing/plans?interval=annual`)
 
-    expect(await screen.findByText('You can switch to auto-pay when your paid period ends.')).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Choose Complete' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Current plan' })).toBeDisabled()
+    const periodEnd = formatDate(kaveriPeriodEnd(), 'Asia/Kolkata')
+    expect(await screen.findByText(`Your current plan runs until ${periodEnd}`)).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Choose Complete' }))
 
-    await user.click(screen.getByRole('radio', { name: 'Pay once' }))
-    expect(screen.queryByText('You can switch to auto-pay when your paid period ends.')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Choose Complete' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Renew Seller' })).toBeEnabled()
+    const dialog = await findDialog({ name: 'Confirm your Complete plan' })
+    expect(within(dialog).getByText('Nothing today')).toBeInTheDocument()
+    expect(within(dialog).getByText(`₹19,190.00 on ${periodEnd}`)).toBeInTheDocument()
+    expect(within(dialog).getByText('₹19,190.00 every year by auto-pay')).toBeInTheDocument()
+    expect(within(dialog).getByText(/above ₹15,000, so UPI AutoPay can't be used/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Not now' }))
+    expect(razorpayOpened).not.toHaveBeenCalled()
   })
 
   it('requires a valid phone, pays with Cashfree and activates the plan at once', async () => {
@@ -202,7 +175,7 @@ describe('billing', () => {
     signIn(ids.farhan)
     const { user, router } = renderDashboard(`/app/w/${ids.kaveriClinic}/billing/plans`)
 
-    expect(await screen.findByText("Your new plan starts now. Unused days on the current plan aren't refunded.", { exact: false })).toBeInTheDocument()
+    expect(await screen.findByText(/^Your current plan runs until/)).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: 'Choose Complete' }))
 
     expect(await screen.findByText('Payment not completed')).toBeInTheDocument()
@@ -213,22 +186,16 @@ describe('billing', () => {
     expect(screen.getByRole('button', { name: 'Choose Seller' })).toBeInTheDocument()
   })
 
-  it('renews a Cashfree plan from the end of the paid period', async () => {
-    setMockCheckoutProvider('cashfree')
+  it('shows a prepaid plan without a renew button, continued by choosing an auto-pay plan', async () => {
     setMockPlan(ids.kaveriClinic, 'seller')
     signIn(ids.farhan)
-    const { user } = renderDashboard(`/app/w/${ids.kaveriClinic}/billing`)
+    renderDashboard(`/app/w/${ids.kaveriClinic}/billing`)
 
     const periodEnd = formatDate(kaveriPeriodEnd(), 'Asia/Kolkata')
-    expect(await screen.findByText(new RegExp(`^Paid until ${periodEnd}`))).toBeInTheDocument()
+    expect(await screen.findByText(new RegExp(`^Paid until ${periodEnd}. Nothing is charged automatically; choose a plan with auto-pay`))).toBeInTheDocument()
     expect(screen.queryByText(/Your plan ends in/)).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Renew' }))
-
-    const renewedEnd = formatDate(new Date(new Date(kaveriPeriodEnd()).getTime() + 365 * 86_400_000).toISOString(), 'Asia/Kolkata')
-    expect(await screen.findByText(`Your Seller plan is paid until ${renewedEnd}.`)).toBeInTheDocument()
-    expect(cashfreeOpened).toHaveBeenCalledTimes(1)
-    expect(await screen.findByText(new RegExp(`^Paid until ${renewedEnd}`))).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Renew' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Change plan' })).toBeInTheDocument()
   })
 
   it('shows the three plans in order with the saving from each plan’s own prices', async () => {
@@ -310,7 +277,7 @@ describe('billing', () => {
   })
 
   it('shows an interval without a price as not available and blocks its checkout', async () => {
-    const base = { limits: { whatsapp_numbers: 2, members: 5, contacts: 25000 }, features: [] }
+    const base = { limits: { whatsapp_numbers: 2, members: 5, contacts: 25000 }, features: [], first_month_offer: null }
     server.use(
       http.untyped.get(apiUrl('/api/v1/billing/plans/'), () =>
         Response.json([
@@ -338,7 +305,7 @@ describe('billing', () => {
     server.use(
       http.untyped.get(apiUrl('/api/v1/billing/subscription/'), () =>
         Response.json({
-          plan: { id: 'starter', name: 'Starter', monthly_price_paise: 99900, annual_price_paise: 999000, limits: { whatsapp_numbers: 1, members: 2, contacts: 5000 }, features: [] },
+          plan: { id: 'starter', name: 'Starter', monthly_price_paise: 99900, annual_price_paise: 999000, limits: { whatsapp_numbers: 1, members: 2, contacts: 5000 }, features: [], first_month_offer: null },
           status: 'active',
           interval: 'monthly',
           trial_ends_at: null,
@@ -350,6 +317,17 @@ describe('billing', () => {
           auto_renews: false,
           gst_rate_percent: 0,
           checkout_provider: 'cashfree',
+          can_send: true,
+          trial_offer: {
+            can_buy_trial: false,
+            trial_unavailable_reason: 'not_needed',
+            trial: null,
+            purchased: false,
+            trial_ends_at: null,
+            offer: null,
+            offer_used: false,
+          },
+          next_charge: null,
         } satisfies Schemas['Subscription']),
       ),
     )
@@ -357,7 +335,8 @@ describe('billing', () => {
     renderDashboard(`/app/w/${ids.kaveriClinic}/billing`)
 
     expect(await screen.findByText('Your plan ends in 3 days')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Renew' })).toBeInTheDocument()
+    expect(screen.getByText(/Choose a plan with auto-pay before/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Renew' })).not.toBeInTheDocument()
   })
 
   it('verifies a Cashfree order when the browser returns with cf_order_id', async () => {

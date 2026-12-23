@@ -46,9 +46,10 @@ export function useBillingProfile() {
   })
 }
 
-export function useInvoices() {
+export function useInvoices({ enabled = true }: { enabled?: boolean } = {}) {
   const { workspaceId } = useWorkspace()
   return useCursorQuery<Schemas['Invoice']>({
+    enabled,
     queryKey: billingKeys.list(workspaceId, { kind: 'invoices' }),
     queryFn: ({ cursor, signal }) => unwrap(api.GET('/api/v1/billing/invoices/', { params: { query: { cursor } }, signal })),
   })
@@ -58,4 +59,14 @@ export function isProfileComplete(profile: Schemas['BillingProfile'] | undefined
   return Boolean(
     profile && profile.legal_name && profile.email && profile.address_line1 && profile.city && profile.state_code && profile.postal_code,
   )
+}
+
+/** The public plans response: the trial's first-month offer terms (percent, days after the trial). */
+export function usePublicPlans() {
+  const { workspaceId } = useWorkspace()
+  return useQuery({
+    queryKey: billingKeys.custom(workspaceId, 'public-plans'),
+    queryFn: ({ signal }) => unwrap(api.GET('/api/v1/billing/public-plans/', { signal })),
+    staleTime: 10 * 60_000,
+  })
 }

@@ -7,7 +7,8 @@ export type GatedFeature = 'campaigns' | 'commerce'
 /** Entitled statuses, as in the backend's `entitlements.has_feature`. */
 const ENTITLED: readonly string[] = ['trialing', 'active', 'pending']
 
-export type PlanFeatureState = 'pending' | 'included' | 'missing'
+/** `trial_required`: the workspace hasn't paid for its trial or a plan yet (`awaiting_payment`), so no feature is on. */
+export type PlanFeatureState = 'pending' | 'included' | 'missing' | 'trial_required'
 
 /**
  * Whether the workspace's plan includes a feature. Fails open (`included`) when the subscription
@@ -18,6 +19,7 @@ export function usePlanFeature(feature: string): PlanFeatureState {
   if (subscription.isPending) return 'pending'
   if (subscription.isError) return 'included'
   const { status, plan } = subscription.data
+  if (status === 'awaiting_payment') return 'trial_required'
   return ENTITLED.includes(status) && plan.features.includes(feature) ? 'included' : 'missing'
 }
 

@@ -251,12 +251,15 @@ export function SubscriptionCard() {
             <span className="font-display text-lg font-semibold tracking-[-0.01em] text-ink">{data.plan.name}</span>
             <StatusBadge status={data.status} />
           </div>
+          {data.status === 'awaiting_payment' && (
+            <p className="text-sm text-ink-2">Start your trial to send messages and open your store.</p>
+          )}
           {daysLeft !== null && (
             <p className="text-sm text-ink-2">
               {daysLeft === 0 ? 'Your trial ends today.' : `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left in your trial.`}
             </p>
           )}
-          {data.status !== 'trialing' && data.current_period_end && (
+          {data.status !== 'trialing' && data.status !== 'awaiting_payment' && data.current_period_end && (
             <p className="text-[13px] text-muted">
               {data.cancel_at_period_end ? 'Ends on' : data.provider === 'cashfree' ? 'Paid until' : 'Renews on'}{' '}
               {formatDate(data.current_period_end, timeZone)}

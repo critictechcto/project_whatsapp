@@ -18,6 +18,7 @@ export const mockPlans: Plan[] = [
     annual_price_paise: 959_000,
     limits: { whatsapp_numbers: 1, members: 3, contacts: null },
     features: [...marketing, 'analytics'],
+    first_month_offer: null,
   },
   {
     id: 'seller',
@@ -26,6 +27,7 @@ export const mockPlans: Plan[] = [
     annual_price_paise: 1_439_000,
     limits: { whatsapp_numbers: 1, members: 3, contacts: null },
     features: ['commerce', 'analytics', 'chatbot_flows'],
+    first_month_offer: null,
   },
   {
     id: 'complete',
@@ -34,6 +36,7 @@ export const mockPlans: Plan[] = [
     annual_price_paise: 1_919_000,
     limits: { whatsapp_numbers: 2, members: 5, contacts: null },
     features: ['commerce', ...marketing, 'analytics', 'chatbot_flows'],
+    first_month_offer: null,
   },
 ]
 
@@ -48,6 +51,7 @@ export const mockLegacyPlans: Plan[] = [
     annual_price_paise: 999_000,
     limits: { whatsapp_numbers: 1, members: 2, contacts: 5000 },
     features: ['commerce'],
+    first_month_offer: null,
   },
   {
     id: 'growth',
@@ -56,6 +60,7 @@ export const mockLegacyPlans: Plan[] = [
     annual_price_paise: 2_499_000,
     limits: { whatsapp_numbers: 2, members: 5, contacts: 25000 },
     features: legacyAll,
+    first_month_offer: null,
   },
   {
     id: 'pro',
@@ -64,6 +69,7 @@ export const mockLegacyPlans: Plan[] = [
     annual_price_paise: 5_999_000,
     limits: { whatsapp_numbers: 5, members: 15, contacts: 100000 },
     features: legacyAll,
+    first_month_offer: null,
   },
 ]
 

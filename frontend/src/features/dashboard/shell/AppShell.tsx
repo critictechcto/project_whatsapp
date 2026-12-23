@@ -4,6 +4,7 @@ import { Drawer } from '../../../components/app'
 import { cn } from '../../../lib/cn'
 import { site } from '../../../config/site'
 import { useWorkspace } from '../../../lib/workspace'
+import { TrialBanner, TrialCheckoutProvider } from '../billing/TrialGate'
 import { OnboardingGate } from '../onboarding/OnboardingGate'
 import { TourProvider } from '../onboarding/tour/TourProvider'
 import { EmailVerificationBanner } from './EmailVerificationBanner'
@@ -39,7 +40,9 @@ function SidebarContent({ onNavigate, className }: { onNavigate?: () => void; cl
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     <TourProvider>
-      <ShellFrame>{children}</ShellFrame>
+      <TrialCheckoutProvider>
+        <ShellFrame>{children}</ShellFrame>
+      </TrialCheckoutProvider>
     </TourProvider>
   )
 }
@@ -80,6 +83,7 @@ function ShellFrame({ children }: { children: ReactNode }) {
         </header>
 
         <EmailVerificationBanner />
+        <TrialBanner />
 
         <main
           id="main"

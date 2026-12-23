@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft } from 'lucide-react'
 import { useForm } from 'react-hook-form'
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { api, unwrap } from '../../../api/client'
 import { applyApiErrorToForm } from '../../../api/errors'
 import type { Schemas } from '../../../api/types'
@@ -15,7 +15,6 @@ import { Notice } from '../settings/ui/Notice'
 import { SectionCard } from '../settings/ui/SectionCard'
 import { billingProfileSchemaFor, GST_STATES, normalizeGstin, stateFromGstin, type BillingProfileValues } from './gst'
 import { billingKeys, profileKey, useBillingProfile, useSubscription } from './queries'
-import { isPaymentMode } from './useCheckout'
 
 const stateOptions = GST_STATES.map((state) => ({ value: state.code, label: `${state.name} (${state.code})` }))
 
@@ -66,9 +65,9 @@ function BillingProfileForm({ profile, phoneRequired }: { profile: Schemas['Bill
   const navigate = useNavigate()
   const { toast } = useToast()
   const [params] = useSearchParams()
-  // Carries an applied promo code back to the plans page (see `promoCodes.ts`).
-  const { state } = useLocation()
+  // Back to the plan checkout (`next=plans`) or the trial checkout (`next=trial`) after saving.
   const resumeCheckout = params.get('next') === 'plans'
+  const resumeTrial = params.get('next') === 'trial'
 
   const {
     register,
@@ -103,9 +102,9 @@ function BillingProfileForm({ profile, phoneRequired }: { profile: Schemas['Bill
       toast({ title: 'Billing details saved', tone: 'success' })
       if (resumeCheckout) {
         const next = new URLSearchParams({ plan: params.get('plan') ?? '', interval: params.get('interval') ?? 'monthly', resume: '1' })
-        const paymentMode = params.get('payment_mode')
-        if (isPaymentMode(paymentMode)) next.set('payment_mode', paymentMode)
-        navigate(`/app/w/${workspaceId}/billing/plans?${next}`, { state })
+        navigate(`/app/w/${workspaceId}/billing/plans?${next}`)
+      } else if (resumeTrial) {
+        navigate(`/app/w/${workspaceId}/billing?start_trial=1`)
       } else {
         reset({ ...saved, phone: saved.phone ?? '' })
       }
@@ -122,7 +121,7 @@ function BillingProfileForm({ profile, phoneRequired }: { profile: Schemas['Bill
 
   return (
     <>
-      {resumeCheckout && canEdit && (
+      {(resumeCheckout || resumeTrial) && canEdit && (
         <Notice tone="info" title="Add your billing details to continue">
           Checkout opens after you save. Invoices include these details.
         </Notice>
@@ -193,8 +192,8 @@ function BillingProfileForm({ profile, phoneRequired }: { profile: Schemas['Bill
             <Link to={`/app/w/${workspaceId}/billing`} className="inline-flex h-10 items-center rounded-lg px-4 text-sm font-medium text-ink-2 hover:bg-ink/5">
               Cancel
             </Link>
-            <Button type="submit" loading={isSubmitting} disabled={!isDirty && !resumeCheckout}>
-              {resumeCheckout ? 'Save and continue' : 'Save billing details'}
+            <Button type="submit" loading={isSubmitting} disabled={!isDirty && !resumeCheckout && !resumeTrial}>
+              {resumeCheckout || resumeTrial ? 'Save and continue' : 'Save billing details'}
             </Button>
           </div>
         )}
