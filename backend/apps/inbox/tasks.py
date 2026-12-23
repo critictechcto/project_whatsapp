@@ -83,6 +83,7 @@ def dispatch_message(self, message_id: str) -> str | None:
         logger.info("Message %s is not queued; skipping dispatch", message_id)
         return None
     message = Message.objects.select_related(
+        "workspace",
         "conversation__contact",
         "conversation__phone_number__waba",
         "template",
