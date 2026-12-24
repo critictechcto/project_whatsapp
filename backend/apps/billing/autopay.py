@@ -342,11 +342,12 @@ def _create_at_razorpay(client, workspace, draft: Draft) -> dict:
 def first_payment(
     checkout: AutopayCheckout, charged_payment: dict | None = None
 ) -> razorpay.FirstPayment | None:
-    """The offer checkout's first payment: with ``offer_id`` the first ``subscription.charged``
-    payment when given, otherwise the subscription's first paid invoice. Raises
-    ``RazorpayError`` when Razorpay can't be reached."""
+    """The checkout's first captured payment: the ``subscription.charged`` payment when given
+    (an ``offer_id`` offer or a full-price plan is charged at approval; the ``addon`` offer's
+    charge events come only later, at ``start_at``), otherwise the subscription's first paid
+    invoice. Raises ``RazorpayError`` when Razorpay can't be reached."""
     if (
-        checkout.mechanism == Mechanism.OFFER_ID
+        checkout.mechanism != Mechanism.ADDON
         and charged_payment
         and charged_payment.get("status") == "captured"
     ):
@@ -378,11 +379,14 @@ def confirm(
     if entity.get("status") not in services.RAZORPAY_ACTIVE_STATUSES:
         return "waiting"
     payment = None
-    if checkout.is_offer:
+    if not checkout.is_scheduled:
+        # Approving the mandate isn't paying: a captured first payment is required (the offer
+        # month, or the first cycle of a full-price plan). A plan change is charged later, at
+        # its start (``take_over``).
         payment = first_payment(checkout, charged_payment)
         if payment is None:
             logger.info(
-                "Offer checkout %s is approved but its first payment isn't paid yet",
+                "Checkout %s is approved but its first payment isn't captured yet",
                 checkout.razorpay_subscription_id,
             )
             return "waiting"
@@ -502,7 +506,22 @@ def _apply(checkout_pk, entity: dict, payment, now: datetime) -> str:
             )
         _grant_offer(checkout, subscription, purchase, payment, entity, now)
     else:
-        services.activate(subscription, entity)
+        services.activate(subscription, entity, paid=True)
+        if subscription.current_period_end is None or subscription.current_period_end <= now:
+            # Razorpay's period isn't in this entity yet: one period from the payment.
+            subscription.current_period_start = now
+            subscription.current_period_end = services.period_end_after(now, checkout.interval)
+            subscription.save()
+        services.create_paid_invoice(
+            subscription=subscription,
+            payment_id=payment.payment_id,
+            issued_at=now,
+            period_start=subscription.current_period_start or now,
+            period_end=subscription.current_period_end,
+            razorpay_invoice_id=payment.invoice_id,
+            amount_paid_paise=payment.amount_paise,
+        )
+        checkout.first_payment_id = payment.payment_id
     checkout.status = CheckoutStatus.AUTHENTICATED
     checkout.authenticated_at = now
     checkout.save()
@@ -631,9 +650,15 @@ def pending_change(workspace) -> AutopayCheckout | None:
     )
 
 
-def take_over(checkout_pk, *, now: datetime | None = None) -> bool:
+def take_over(
+    checkout_pk, *, paid: bool, entity: dict | None = None, now: datetime | None = None
+) -> bool:
     """Make an approved plan change the workspace's subscription from its ``starts_at`` (the
-    old period's end), with no gap. Idempotent."""
+    old period's end), with no gap. Idempotent.
+
+    With ``paid`` (its first charge is captured) it is ``active`` for its period (Razorpay's,
+    from ``entity``, else one interval). Otherwise it is ``pending`` only for the fixed
+    payment grace from ``starts_at``; the hourly task halts it if the charge never comes."""
     now = now or timezone.now()
     with transaction.atomic():
         checkout = (
@@ -662,9 +687,19 @@ def take_over(checkout_pk, *, now: datetime | None = None) -> bool:
         subscription.checkout_plan = None
         subscription.checkout_interval = ""
         subscription.current_period_start = checkout.starts_at
-        subscription.current_period_end = services.period_end_after(
-            checkout.starts_at, checkout.interval
-        )
+        if paid:
+            subscription.status = Status.ACTIVE
+            subscription.payment_grace_ends_at = None
+            subscription.current_period_end = services.period_end_after(
+                checkout.starts_at, checkout.interval
+            )
+            if entity:
+                services.apply_period(subscription, entity)
+        else:
+            grace_end = checkout.starts_at + services.PAYMENT_GRACE
+            subscription.status = Status.PENDING
+            subscription.payment_grace_ends_at = grace_end
+            subscription.current_period_end = grace_end
         subscription.save()
         checkout.applied_at = now
         checkout.save(update_fields=["applied_at", "updated_at"])
@@ -923,16 +958,37 @@ def end_cancelled_autopay(*, now: datetime | None = None) -> dict[str, int]:
     at period end whose period is over (and whose Razorpay subscription has ended) become
     ``cancelled``."""
     now = now or timezone.now()
-    counts = {"changed": 0, "cancelled": 0}
+    counts = {"changed": 0, "cancelled": 0, "dropped": 0, "halted": 0}
+    client = razorpay.get_razorpay_client()
     due = AutopayCheckout.objects.filter(
         status=CheckoutStatus.AUTHENTICATED,
         starts_at__isnull=False,
         starts_at__lte=now,
         applied_at__isnull=True,
-    ).values_list("pk", flat=True)
-    for checkout_pk in list(due):
-        if take_over(checkout_pk, now=now):
+    )
+    for checkout in list(due):
+        try:
+            remote = client.fetch_subscription(checkout.razorpay_subscription_id)
+        except razorpay.RazorpayError as exc:
+            logger.warning("Could not check plan change %s: %s", checkout.pk, exc)
+            continue  # the old plan stays until the next run
+        remote_status = remote.get("status")
+        if remote_status in ENDED_RAZORPAY_STATUSES or remote_status == "halted":
+            # Its mandate failed or ended at Razorpay: dropped; the old plan then ends below.
+            AutopayCheckout.objects.filter(pk=checkout.pk, applied_at__isnull=True).update(
+                status=CheckoutStatus.ABANDONED, updated_at=now
+            )
+            cancel_at_razorpay(checkout.razorpay_subscription_id)
+            counts["dropped"] += 1
+            continue
+        paid = remote_status == "active" and not services.entity_unpaid(remote)
+        if take_over(checkout.pk, paid=paid, entity=remote if paid else None, now=now):
             counts["changed"] += 1
+
+    # Failed renewals (and changes whose first charge never came) end at their fixed grace.
+    counts["halted"] = Subscription.objects.filter(
+        status=Status.PENDING, payment_grace_ends_at__lte=now
+    ).update(status=Status.HALTED, updated_at=now)
 
     # Auto-pay rows from before ``provider`` existed have it blank.
     ended = Subscription.objects.filter(
@@ -943,7 +999,6 @@ def end_cancelled_autopay(*, now: datetime | None = None) -> dict[str, int]:
         current_period_end__lte=now,
         razorpay_subscription_id__isnull=False,
     )
-    client = razorpay.get_razorpay_client()
     for subscription in ended:
         if pending_change(subscription.workspace) is not None:
             continue

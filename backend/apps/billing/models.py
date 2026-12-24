@@ -178,6 +178,10 @@ class Subscription(UUIDTimeStampedModel):
     prepaid = models.BooleanField(default=False)
     # "<period end iso>:<days>" of the last renewal reminder, so each is sent once per period.
     renewal_reminder_key = models.CharField(max_length=64, blank=True)
+    # While a charge is retried (Razorpay ``pending``) or a plan change's first charge is
+    # awaited: access lasts until this moment, then the hourly task halts the plan. Set once per
+    # retry; a new checkout never moves it. Cleared by a captured charge.
+    payment_grace_ends_at = models.DateTimeField(null=True, blank=True)
 
     class Meta(UUIDTimeStampedModel.Meta):
         indexes = [
