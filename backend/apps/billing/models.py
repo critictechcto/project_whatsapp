@@ -182,6 +182,8 @@ class Subscription(UUIDTimeStampedModel):
     # awaited: access lasts until this moment, then the hourly task halts the plan. Set once per
     # retry; a new checkout never moves it. Cleared by a captured charge.
     payment_grace_ends_at = models.DateTimeField(null=True, blank=True)
+    # When the last captured charge was taken: a failure event created at or before it is stale.
+    last_charged_at = models.DateTimeField(null=True, blank=True)
 
     class Meta(UUIDTimeStampedModel.Meta):
         indexes = [
@@ -796,6 +798,8 @@ class AutopayCheckout(TenantScopedModel):
     # When Razorpay confirmed this subscription is cancelled (or ended): a checkout we gave up on
     # is cancelled there until this is set (``autopay.cancel_at_razorpay``, retried by reconcile).
     razorpay_cancelled_at = models.DateTimeField(null=True, blank=True)
+    # When ``replaces_razorpay_subscription_id`` was confirmed cancelled at Razorpay.
+    replaced_cancelled_at = models.DateTimeField(null=True, blank=True)
     first_charge_email_sent_at = models.DateTimeField(null=True, blank=True)
 
     class Meta(TenantScopedModel.Meta):
@@ -822,6 +826,29 @@ class AutopayCheckout(TenantScopedModel):
         from .promo_codes import discount_for
 
         return discount_for(self.list_price_paise, self.discount_percent or 0)
+
+
+class StrayPayment(UUIDTimeStampedModel):
+    """A captured payment on a Razorpay subscription we no longer honour (an abandoned,
+    refunded or replaced checkout): refunded in full, retried by the reconcile task until
+    Razorpay confirms."""
+
+    payment_id = models.CharField(max_length=64, unique=True)
+    razorpay_subscription_id = models.CharField(max_length=64, blank=True)
+    workspace = models.ForeignKey(
+        "tenants.Workspace", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    reason = models.CharField(max_length=64)
+    refund_id = models.CharField(max_length=64, blank=True)
+    refunded_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=255, blank=True)
+
+    class Meta(UUIDTimeStampedModel.Meta):
+        verbose_name = "stray payment"
+        verbose_name_plural = "stray payments"
+
+    def __str__(self) -> str:
+        return f"{self.payment_id} ({'refunded' if self.refund_id else 'refund due'})"
 
 
 class RazorpayEvent(UUIDTimeStampedModel):

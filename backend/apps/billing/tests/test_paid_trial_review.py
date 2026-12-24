@@ -316,9 +316,11 @@ def test_a_number_of_another_business_trial_removes_the_offer(trialing, fake_raz
     assert start_plan(workspace)["terms"]["discount_percent"] is None
 
 
-def test_a_number_connected_after_the_offer_checkout_is_refunded_at_confirm(
+def test_a_number_connected_after_the_offer_checkout_is_honoured_and_flagged(
     trialing, fake_razorpay
 ):
+    """Decision (lead, review 3): the customer saw and paid the half-price month, so it is
+    granted; the checkout is flagged for the owner, nothing is refunded."""
     other, _ = new_business("Other")
     PhoneNumberFactory(waba__workspace=other, display_phone_number="+91 90000 44444")
     buy_trial(other, fake_razorpay, payment_id="pay_other")
@@ -328,13 +330,14 @@ def test_a_number_connected_after_the_offer_checkout_is_refunded_at_confirm(
     PhoneNumberFactory(waba__workspace=workspace, display_phone_number="+91 90000 44444")
     entity = fake_razorpay.authenticate_subscription(session["subscription_id"])
 
-    assert autopay.confirm(checkout_for(session), entity) == "refunding"
-    assert autopay.refund_checkout(checkout_for(session).pk, "number_used")
+    assert autopay.confirm(checkout_for(session), entity) == "confirmed"
 
-    assert checkout_for(session).status == "refunded"
-    assert fake_razorpay.subscriptions[session["subscription_id"]]["status"] == "cancelled"
-    assert TrialPurchase.objects.get(workspace=workspace).offer_used_at is None
-    assert subscription_row(workspace).status == "trialing"
+    checkout = checkout_for(session)
+    assert checkout.status == "authenticated"
+    assert checkout.problem.startswith("Needs attention")
+    assert not fake_razorpay.calls_to("refund_payment")
+    assert TrialPurchase.objects.get(workspace=workspace).offer_used_at is not None
+    assert subscription_row(workspace).status == "active"
 
 
 def test_numbers_are_added_to_the_purchase_at_offer_time(trialing, fake_razorpay):

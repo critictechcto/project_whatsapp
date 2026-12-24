@@ -11,6 +11,7 @@ from .models import (
     Plan,
     RazorpayEvent,
     RazorpayPlan,
+    StrayPayment,
     Subscription,
     TrialPurchase,
     TrialSettings,
@@ -138,6 +139,11 @@ class RazorpayPlanAdmin(admin.ModelAdmin):
 
 @admin.register(Subscription)
 class SubscriptionAdmin(admin.ModelAdmin):
+    """Billing state is read-only here: it changes only through ``apps.billing.transitions``
+    (payments, webhooks, the scheduled tasks). To end a workspace's access by hand, select it
+    and run "End access now"; to give access, the business pays (or a refund/credit is handled
+    in Razorpay). Limits on a plan are edited on the plan."""
+
     list_display = (
         "workspace",
         "plan",
@@ -145,15 +151,48 @@ class SubscriptionAdmin(admin.ModelAdmin):
         "interval",
         "trial_ends_at",
         "current_period_end",
+        "payment_grace_ends_at",
     )
     list_filter = ("status", "provider", "plan", "interval")
     raw_id_fields = ("workspace",)
     readonly_fields = (
+        "plan",
+        "status",
+        "interval",
+        "trial_ends_at",
+        "current_period_start",
+        "current_period_end",
+        "cancel_at_period_end",
+        "payment_grace_ends_at",
+        "last_charged_at",
+        "provider",
+        "prepaid",
+        "checkout_plan",
+        "checkout_interval",
         "razorpay_subscription_id",
         "razorpay_customer_id",
         "activated_at",
         "renewal_reminder_key",
     )
+    actions = ("end_access_now",)
+
+    @admin.action(description="End access now (cancelled; nothing is refunded)")
+    def end_access_now(self, request, queryset):
+        from django.db import transaction
+
+        from . import entitlements, transitions
+
+        ended = 0
+        for subscription in queryset:
+            with transaction.atomic():
+                locked = Subscription.objects.select_for_update().get(pk=subscription.pk)
+                if locked.status in transitions.ENDED:
+                    continue
+                transitions.end_access(locked, Subscription.Status.CANCELLED)
+                locked.save()
+            entitlements.clear_cache(subscription.workspace)
+            ended += 1
+        self.message_user(request, f"Ended access for {ended} workspace(s).")
 
 
 @admin.register(BillingProfile)
@@ -295,6 +334,25 @@ class RazorpayEventAdmin(admin.ModelAdmin):
 class UsageRecordAdmin(admin.ModelAdmin):
     list_display = ("workspace", "metric", "amount", "key", "created_at")
     raw_id_fields = ("workspace",)
+
+
+@admin.register(StrayPayment)
+class StrayPaymentAdmin(admin.ModelAdmin):
+    """Payments taken on Razorpay subscriptions we no longer honour; refunded automatically
+    (retried every 10 minutes). One without a refund id needs a look."""
+
+    list_display = ("payment_id", "workspace", "reason", "refund_id", "refunded_at", "last_error")
+    list_filter = ("reason",)
+    search_fields = ("payment_id", "razorpay_subscription_id", "refund_id")
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False
 
 
 @admin.register(TrialSettings)

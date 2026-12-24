@@ -348,6 +348,7 @@ def test_a_wrong_first_payment_amount_is_not_granted(trialing, fake_razorpay, cl
         "abandoned": 0,
         "cancelled": 1,
         "trial_refunds": 0,
+        "stray_refunds": 0,
     }
     assert not fake_razorpay.calls_to("refund_payment")
 
@@ -751,12 +752,8 @@ def test_change_during_the_offer_month_starts_at_its_end_at_full_price(
 
     # At the old period end the new plan takes over, with no gap, once its first charge is
     # captured (Razorpay charges it at start_at).
-    assert autopay.end_cancelled_autopay(now=offer_end - timedelta(minutes=5)) == {
-        "changed": 0,
-        "cancelled": 0,
-        "dropped": 0,
-        "halted": 0,
-    }
+    counts = autopay.end_cancelled_autopay(now=offer_end - timedelta(minutes=5))
+    assert not any(counts.values()), counts
     fake_razorpay.subscriptions[new_id].update(
         status="active",
         paid_count=1,
@@ -793,6 +790,9 @@ def test_the_first_charge_of_a_change_takes_over_before_the_hourly_task(
     )
     assert checkout_for(session).status == "authenticated"
 
+    # Razorpay charges it at its start (here: its start has just come).
+    offer_end = timezone.now().replace(microsecond=0) - timedelta(minutes=1)
+    AutopayCheckout.objects.filter(razorpay_subscription_id=new_id).update(starts_at=offer_end)
     fake_razorpay.subscriptions[new_id].update(
         status="active",
         current_start=ts(offer_end),

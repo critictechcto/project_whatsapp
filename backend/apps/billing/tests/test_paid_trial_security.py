@@ -54,9 +54,15 @@ def paid_invoice(subscription, payment_id="pay_period1"):
     )
 
 
-def legacy_active(workspace):
+def legacy_active(workspace, *, renewal_due: bool = False):
+    """An activated auto-pay plan; with ``renewal_due`` its period has just ended (a renewal
+    charge is due, which is when Razorpay reports a failure)."""
     subscription = make_active(workspace)
-    Subscription.objects.filter(pk=subscription.pk).update(provider="razorpay")
+    fields = {"provider": "razorpay"}
+    if renewal_due:
+        end = timezone.now() - timedelta(minutes=30)
+        fields.update(current_period_start=end - timedelta(days=30), current_period_end=end)
+    Subscription.objects.filter(pk=subscription.pk).update(**fields)
     subscription.refresh_from_db()
     return subscription
 
@@ -153,11 +159,11 @@ def test_a_halted_or_cancelled_change_is_dropped(change_due, fake_razorpay):
 
 
 def test_halted_for_a_due_change_is_not_ignored(change_due, fake_razorpay, client):
-    workspace, _, new_id, _starts_at = change_due
-    AutopayCheckout.objects.filter(razorpay_subscription_id=new_id).update(
-        starts_at=timezone.now() - timedelta(minutes=5)
-    )
-    post_webhook(client, event_for(fake_razorpay, "subscription.halted", new_id, paid_count=0))
+    import time_machine
+
+    workspace, _, new_id, starts_at = change_due
+    with time_machine.travel(starts_at + timedelta(hours=2)):
+        post_webhook(client, event_for(fake_razorpay, "subscription.halted", new_id, paid_count=0))
     row = subscription_row(workspace)
     assert (row.razorpay_subscription_id, row.status) == (new_id, "halted")
 
@@ -210,7 +216,7 @@ def test_the_hourly_task_takes_over_a_paid_change_when_its_webhooks_are_late(
 
 def test_a_new_checkout_doesnt_extend_a_failed_renewal(client, fake_razorpay):
     workspace, _ = new_business()
-    subscription = legacy_active(workspace)
+    subscription = legacy_active(workspace, renewal_due=True)
     post_webhook(
         client, subscription_event("subscription.pending", subscription.razorpay_subscription_id)
     )
@@ -225,7 +231,7 @@ def test_a_new_checkout_doesnt_extend_a_failed_renewal(client, fake_razorpay):
 
 def test_a_retry_that_succeeds_keeps_the_plan(client):
     workspace, _ = new_business()
-    subscription = legacy_active(workspace)
+    subscription = legacy_active(workspace, renewal_due=True)
     sub_id = subscription.razorpay_subscription_id
     post_webhook(client, subscription_event("subscription.pending", sub_id), event_id="p1")
     now = timezone.now()
@@ -247,7 +253,7 @@ def test_a_retry_that_succeeds_keeps_the_plan(client):
 
 def test_a_late_successful_retry_restores_a_halted_plan(client):
     workspace, _ = new_business()
-    subscription = legacy_active(workspace)
+    subscription = legacy_active(workspace, renewal_due=True)
     sub_id = subscription.razorpay_subscription_id
     post_webhook(client, subscription_event("subscription.pending", sub_id), event_id="p1")
     autopay.end_cancelled_autopay(now=timezone.now() + GRACE + timedelta(hours=1))

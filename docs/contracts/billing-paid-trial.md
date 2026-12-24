@@ -355,3 +355,127 @@ changing existing customers' plans, trial abuse beyond the checks above.
   never go there: our dialog, screens and emails state the discounted amount paid and the next charge.
 - Still a go-live blocker: Razorpay support must confirm add-ons work in live mode (the FAQ calls them
   deprecated). The `offer_id` fallback stays implemented.
+
+## State machine
+
+Every change of `Subscription.status` goes through `apps/billing/transitions.py`. Its rules:
+
+- **Access needs money.** A workspace becomes `active` only through `grant_paid_period`: a
+  captured payment (the first payment of a checkout, a `subscription.charged` with a captured
+  payment) or a paid order (prepaid). A paid trial becomes `trialing` through `start_trial`.
+  Approving a mandate (`subscription.authenticated`, or `activated` with `paid_count` 0) is
+  never a payment. `grant_paid_period` always clears `payment_grace_ends_at`.
+- **A grace is short, fixed and only for a paying customer.** `start_payment_grace` moves an
+  activated subscription (never a checkout in progress, never a halted one) to `pending` until
+  `payment_grace_ends_at` = first failure + 4 days (Razorpay retries on T+1..T+3, plus a day
+  for a slow webhook). It is set once and never moved, by later events or by new checkouts.
+  A plan change whose first charge isn't captured when it starts gets the same grace from its
+  start. The hourly `billing.end_cancelled_autopay` halts `pending` rows past it.
+- **A checkout never grants anything.** `start_checkout` records the open Razorpay
+  subscription; only a trial shows `pending` meanwhile (a trial is entitled anyway). Razorpay's
+  `pending`/`halted` for a checkout in progress change nothing. `forget_checkout` drops it.
+- **Ending clears what kept access.** `end_access` sets `halted`, `cancelled` or `expired` and
+  clears `cancel_at_period_end` and the grace.
+- **A paying customer keeps what was paid.** A cancellation (by the owner, at Razorpay, by the
+  bank) during a period that a captured payment covers keeps `active` with
+  `cancel_at_period_end` until that period ends (`keep_until_period_end`); later `pending`/
+  `halted` for it are ignored. A charge never shortens a paid period. A charge that arrives
+  after the plan was cancelled or expired (a delayed webhook) restores `active` until
+  Razorpay's period end, without renewal. `activated` for an already activated subscription
+  changes nothing: only the captured charge moves the period, whichever arrives first.
+- Unknown Razorpay subscription ids are ignored (states without one: awaiting payment, a trial
+  without a checkout, prepaid). Every webhook may arrive twice or out of order; tasks may run
+  twice. The outcome is the same.
+
+Entitled (plan features and limits): `trialing`, `pending`, `active`. Restricted: `halted`,
+`cancelled`, `expired`, and `awaiting_payment` (one WhatsApp number). Sending: every status but
+`awaiting_payment`.
+
+States used below: `awaiting` (new workspace), `awaiting_checkout` (with a full-price checkout
+open), `trial_paid` / `trial_free` (paid trial / legacy free trial), `trial_checkout` (a
+checkout open during a trial: `pending`), `retry` (an activated plan whose renewal failed:
+`pending` with a grace), `change_pending` (a plan change that started before its first charge:
+`pending` with a grace), `active_autopay` (paid period, invoice covers it), `active_unpaid`
+(an `active` row with no captured payment for its period), `active_prepaid`, `offer_month`,
+`active_cancelling` (paid, cancelled at period end), `active_with_change` (paid, cancelled at
+period end, with an approved plan change), `halted`, `cancelled`, `expired`.
+
+Events: Razorpay webhooks `authenticated`, `activated`, `charged` (captured / not captured),
+`pending`, `halted`, `cancelled`, `completed`; `checkout_started`; `abandoned` (reconcile, 24 h
+without a payment); `verify_paid` (Checkout's return, payment captured); the hourly task at a
+plan change's start (`change_due_paid` / `_unpaid` / `_ended` at Razorpay), at a grace's end
+(`grace_expiry`) and at a cancelled plan's period end (`period_end`); `trial_expiry`;
+`prepaid_expiry`.
+
+| State | Event | Status after | Invoice | Grace after |
+|---|---|---|---|---|
+| awaiting | checkout_started | awaiting_payment | no | none |
+| awaiting | charged (unknown subscription) | awaiting_payment | no | none |
+| awaiting | trial_expiry, grace_expiry | awaiting_payment | no | none |
+| awaiting_checkout | authenticated, activated (no captured payment) | awaiting_payment | no | none |
+| awaiting_checkout | charged (captured) | active | yes | none |
+| awaiting_checkout | charged (not captured) | awaiting_payment | no | none |
+| awaiting_checkout | pending, halted | awaiting_payment | no | none |
+| awaiting_checkout | cancelled, completed | awaiting_payment (checkout forgotten) | no | none |
+| awaiting_checkout | verify_paid | active | yes | none |
+| awaiting_checkout | abandoned | awaiting_payment | no | none |
+| trial_paid / trial_free | checkout_started | pending | no | none |
+| trial_paid / trial_free | trial_expiry | expired | no | none |
+| trial_paid | grace_expiry; charged (unknown subscription) | trialing | no | none |
+| trial_checkout | authenticated; charged (not captured) | pending | no | none |
+| trial_checkout | verify_paid (offer approved and paid) | active | yes | none |
+| trial_checkout | pending, halted | pending (unchanged) | no | none |
+| trial_checkout | cancelled; abandoned | trialing | no | none |
+| trial_checkout | trial_expiry | expired | no | none |
+| trial_checkout | grace_expiry | pending (unchanged) | no | none |
+| retry | authenticated, activated; charged (not captured); pending; checkout_started | pending | no | unchanged |
+| retry | charged (captured) | active | yes | none |
+| retry | halted; grace_expiry | halted | no | none |
+| retry | cancelled | cancelled | no | none |
+| change_pending | activated | pending | no | unchanged |
+| change_pending | charged (captured) | active | yes | none |
+| change_pending | halted; grace_expiry | halted | no | none |
+| active_autopay | authenticated, activated; charged (not captured) | active (period unchanged) | no | none |
+| active_autopay | charged (captured, renewal) | active (period moved on) | yes | none |
+| active_autopay | pending | pending | no | set |
+| active_autopay | halted | halted | no | none |
+| active_autopay | cancelled, completed (period paid) | active, cancel at period end | no | none |
+| active_autopay | checkout_started | active (409 `subscription_active`) | no | none |
+| active_autopay | grace_expiry, trial_expiry | active | no | none |
+| active_unpaid | cancelled | cancelled | no | none |
+| active_unpaid | halted | halted | no | none |
+| active_prepaid | checkout_started | active (a plan change from its period end) | no | none |
+| active_prepaid | prepaid_expiry | expired | no | none |
+| active_prepaid | charged (unknown subscription) | active | no | none |
+| offer_month | authenticated, activated | active (period unchanged) | no | none |
+| offer_month | cancelled | active, cancel at period end | no | none |
+| offer_month | pending (first full charge failed) | pending | no | set |
+| offer_month | charged (first full charge) | active (period moved on) | yes | none |
+| offer_month | grace_expiry | active | no | none |
+| active_cancelling | pending, halted, cancelled | active (paid, ignored) | no | none |
+| active_cancelling | period_end | cancelled | no | none |
+| active_with_change | cancelled (old subscription) | active | no | none |
+| active_with_change | change_due_paid | active (new plan, its period) | no | none |
+| active_with_change | change_due_unpaid | pending (new plan, grace from its start) | no | set |
+| active_with_change | change_due_ended (new halted/ended) | cancelled (change dropped) | no | none |
+| halted | authenticated, activated, pending | halted | no | none |
+| halted | charged (captured) | active | yes | none |
+| halted | cancelled | cancelled | no | none |
+| halted | checkout_started; then pending for that checkout | halted | no | none |
+| cancelled / expired | activated, pending, halted; checkout_started; trial_expiry | unchanged | no | none |
+| cancelled / expired | charged (captured, delayed) | active until Razorpay's period end, no renewal | yes | none |
+
+Impossible or ignored, and why:
+- Razorpay events for `awaiting`, `trial_paid`, `trial_free`, `active_prepaid`: there is no
+  Razorpay subscription, so an id that reaches us is unknown and ignored (rows above check it).
+- `verify_paid` and `abandoned` exist only for states with an open checkout.
+- `change_due_*` exist only with an approved plan change; `period_end` only with
+  `cancel_at_period_end`; `prepaid_expiry` only for prepaid plans.
+- A `charged` for an `addon` offer checkout before approval can't happen (its upfront amount is
+  an invoice paid at approval; charges start at `start_at`).
+- Refunds don't change status: they happen for payments that were never honoured (a duplicate
+  trial, a superseded or mismatched checkout, a mandate that never became valid, a charge on an
+  abandoned checkout); see "Flows" and the review fixes.
+
+`apps/billing/tests/test_billing_state_machine.py` holds the same table (`TABLE`) and runs every
+row with each event delivered twice.
