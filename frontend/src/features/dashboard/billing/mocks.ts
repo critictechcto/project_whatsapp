@@ -7,6 +7,7 @@ import { authorize, errorResponse, http, mockDelay, notFound, nowIso, paginate, 
 import type { AreaMockHandlers } from '../registry/types'
 import { phoneNumbersFor } from '../whatsapp/mockState'
 import { GST_STATES, GSTIN_PATTERN, normalizePhone, PHONE_PATTERN } from './gst'
+import { offerDiscount } from './trial'
 
 /**
  * Billing handlers (docs/contracts/billing-paid-trial.md on top of billing-razorpay.md).
@@ -327,7 +328,7 @@ function firstMonthOffer(record: BillingRecord, plan: Plan): FirstMonthOffer | n
   const offer = openOffer(record)
   const list = plan.monthly_price_paise
   if (!offer || list === null) return null
-  const subtotal = list - Math.floor((list * offer.percent) / 100)
+  const subtotal = list - offerDiscount(list, offer.percent)
   const firstCharge = taxes(subtotal, record.profile.state_code).total_paise
   if (firstCharge < 100) return null
   return {
@@ -444,7 +445,7 @@ function confirmOffer(record: BillingRecord, checkout: AutopayCheckout) {
     payment_mode: 'autopay',
   }
   record.recurringPaise = checkout.recurringPaise
-  const discountPaise = Math.floor((checkout.listPaise * (checkout.discountPercent ?? 0)) / 100)
+  const discountPaise = offerDiscount(checkout.listPaise, checkout.discountPercent ?? 0)
   addInvoice(record, checkout.listPaise, now, end, { listPaise: checkout.listPaise, discountPaise })
   if (record.trial) record.trial.offerUsedAt = now.toISOString()
   record.offerPeriodEnd = end.toISOString()
