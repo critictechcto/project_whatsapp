@@ -4,6 +4,21 @@
 Every commerce message is sent with source ``commerce`` and ``source_ref`` ``order:<id>``. Pass
 an idempotency key derived from the triggering inbound message or state change, so a
 redelivered event never sends twice.
+
+**After the workspace's access ended** (billing-paid-trial.md, "When access ends") nothing is
+sent, except the updates marked ``order_update=True``: system-generated messages about an order
+placed before access ended, which the buyer still needs (the buyer isn't at fault). Exactly
+these, and nothing else may pass the flag:
+
+- ``notifications.notify_buyer``: order status updates (confirmed, packed, shipped, delivered,
+  cancelled), booking confirmed / rescheduled / cancelled, booking reminders (hours before and
+  the day before) and payment reminders with the open payment link;
+- ``checkout.create_and_send_payment_link``: the payment link for an order awaiting payment;
+- ``checkout._checkout_done``: after a payment, the booking-request acknowledgement (an order's
+  confirmation goes through ``notify_buyer``);
+- ``checkout._flag_paid_order``: "we received your payment" for a paid order needing a check.
+
+Checkout steps, the shop menu, order views and replies to the buyer's taps are not updates.
 """
 
 import logging
@@ -66,8 +81,13 @@ def key(*parts: object) -> str:
     return ":".join(["orders", *(str(part) for part in parts)])[:IDEMPOTENCY_KEY_MAX_LENGTH]
 
 
-def send_to_buyer(order: Order, content, *, idempotency_key: str | None = None) -> Message | None:
-    """Send ``content`` to the order's buyer on the order's number; None when not allowed."""
+def send_to_buyer(
+    order: Order, content, *, idempotency_key: str | None = None, order_update: bool = False
+) -> Message | None:
+    """Send ``content`` to the order's buyer on the order's number; None when not allowed.
+
+    ``order_update``: a system update about this order, still sent after access ended when the
+    order was placed before (only the senders listed in the module docstring pass it)."""
     conversation = order.conversation
     if conversation is not None and conversation.phone_number_id != order.phone_number_id:
         conversation = None
@@ -79,6 +99,7 @@ def send_to_buyer(order: Order, content, *, idempotency_key: str | None = None) 
         content=content,
         ref=source_ref(order),
         idempotency_key=idempotency_key,
+        update=sending.OrderUpdate(order_placed_at=order.created_at) if order_update else None,
     )
 
 
@@ -96,7 +117,9 @@ def send_in_conversation(
     )
 
 
-def _send(*, workspace, contact, conversation, phone_number, content, ref, idempotency_key):
+def _send(
+    *, workspace, contact, conversation, phone_number, content, ref, idempotency_key, update=None
+):
     try:
         return sending.send_message(
             workspace=workspace,
@@ -107,6 +130,7 @@ def _send(*, workspace, contact, conversation, phone_number, content, ref, idemp
             source=SOURCE,
             source_ref=ref,
             idempotency_key=idempotency_key,
+            order_update=update,
         )
     except (sending.SendPolicyError, InvalidInteractiveContent, ValidationError) as exc:
         logger.info("Commerce message to contact %s not sent (%s): %s", contact.pk, ref, exc)
