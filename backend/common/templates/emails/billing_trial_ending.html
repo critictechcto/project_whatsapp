@@ -12,6 +12,6 @@
 <p style="margin:0;">{% if first_month_after_trial %}Your first month starts when your trial ends, so you don't lose any trial days.{% else %}Your first month starts on the day you set up auto-pay.{% endif %}</p>
 {% endif %}
 {% include "emails/_button.html" with url=link label="Choose a plan" %}
-<p style="margin:0;color:#5f636b;">If you don't choose a plan, your data stays, but the plan's features (campaigns, automations and the store) stop when the trial ends.</p>
+<p style="margin:0;color:#5f636b;">If you don't choose a plan, your chats, contacts and history stay, but when the trial ends you can no longer reply to customers or send any WhatsApp message from {{ brand }}, and the plan's features (campaigns, automations and the store) stop.</p>
 {% endblock %}
 {% block reason %}{{ email }} is an owner or billing contact of a {{ brand }} workspace{% endblock %}

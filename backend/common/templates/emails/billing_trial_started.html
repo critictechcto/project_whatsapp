@@ -4,7 +4,7 @@
 {% block content %}
 <h1 style="margin:0 0 16px 0;font-size:22px;line-height:30px;color:#16181d;">Your trial has started</h1>
 <p style="margin:0 0 16px 0;">Thank you for your payment of <strong>{{ amount_paid }}</strong>. Your {{ days }}-day trial of the <strong>{{ plan }}</strong> plan for <strong>{{ workspace }}</strong> has started.</p>
-<p style="margin:0 0 16px 0;">Your trial ends on <strong>{{ trial_ends_on }}</strong>. Nothing is charged automatically after the trial.</p>
+<p style="margin:0 0 16px 0;">Your trial ends on <strong>{{ trial_ends_on }}</strong>. Nothing is charged automatically after the trial. If you don't choose a plan by then, replies and other messages to customers stop when the trial ends; your chats and contacts stay.</p>
 <p style="margin:0;">Until <strong>{{ offer_ends_on }}</strong>, you can choose a monthly plan with <strong>{{ discount_percent }}% off your first month</strong>. You pay the first month when you set up auto-pay; from the second month the plan's full price is charged by auto-pay. Your GST invoice is in Billing.</p>
 {% include "emails/_button.html" with url=link label="See the plans" %}
 {% endblock %}

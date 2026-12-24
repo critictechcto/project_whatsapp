@@ -53,12 +53,12 @@ const faqs: AccordionItem[] = [
   {
     question: 'How does the trial work?',
     answer:
-      `The trial is a single payment for the ${trialPlanName} plan, and nothing is charged automatically when it ends. If you then subscribe monthly to any plan within the offer window, your first month is discounted, and after that the plan’s normal price is charged by auto-pay. The pricing section shows the current trial price, length and discount.`,
+      `The trial is a single payment for the ${trialPlanName} plan, and nothing is charged automatically when it ends. If you then subscribe monthly to any plan within the offer window, your first month is discounted, and after that the plan’s normal price is charged by auto-pay. If you don’t choose a plan, replies and other messages to your customers stop when the trial ends; your chats and contacts stay. The pricing section shows the current trial price, length and discount.`,
   },
   {
     question: 'Can I cancel anytime?',
     answer:
-      'Yes. Cancel in your dashboard at any time: auto-pay stops, you aren’t charged again, and you keep access until the end of the month or year you’ve paid for. Because your WhatsApp Business Account belongs to you, you keep your number, templates and verification if you leave.',
+      'Yes. Cancel in your dashboard at any time: auto-pay stops, you aren’t charged again, and you keep access until the end of the month or year you’ve paid for. After that, replies to customers stop until you choose a plan again; your chats and contacts stay. Because your WhatsApp Business Account belongs to you, you keep your number, templates and verification if you leave.',
   },
 ]
 

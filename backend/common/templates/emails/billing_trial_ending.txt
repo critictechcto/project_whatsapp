@@ -8,6 +8,6 @@ Choose a monthly plan before {{ offer_ends_on }} and your first month is {{ disc
 {% endif %}
 {{ link }}
 
-If you don't choose a plan, your data stays, but the plan's features (campaigns, automations and the store) stop when the trial ends.
+If you don't choose a plan, your chats, contacts and history stay, but when the trial ends you can no longer reply to customers or send any WhatsApp message from {{ brand }}, and the plan's features (campaigns, automations and the store) stop.
 
 {{ brand }} · {{ support_email }}{% endautoescape %}
