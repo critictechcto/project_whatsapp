@@ -374,6 +374,8 @@ def test_autopay_after_a_prepaid_period_ends_clears_prepaid(
         .json()["subscription_id"]
     )
     now = timezone.now()
+    # Razorpay activates it once the first cycle is charged (a captured payment).
+    fake_razorpay.authenticate_subscription(subscription_id, status="active")
 
     post_webhook(
         client,

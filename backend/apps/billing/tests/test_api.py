@@ -393,11 +393,11 @@ def test_verify_accepts_a_valid_signature(auth_client, profile):
 def test_verify_syncs_an_authorised_subscription(auth_client, workspace, profile, fake_razorpay):
     subscription_id = start_checkout(auth_client, "seller", "monthly")
     now = timezone.now()
+    # Approved and its first cycle charged (a captured payment on the first invoice).
+    fake_razorpay.authenticate_subscription(subscription_id, status="active", customer_id="cust_9")
     fake_razorpay.subscriptions[subscription_id].update(
-        status="active",
         current_start=int(now.timestamp()),
         current_end=int((now + timedelta(days=30)).timestamp()),
-        customer_id="cust_9",
     )
 
     response = auth_client().post(VERIFY, verify_body(subscription_id), format="json")

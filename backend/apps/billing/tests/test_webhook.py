@@ -320,6 +320,7 @@ def test_cancellation_during_the_paid_period_keeps_access_until_it_ends(client, 
     from apps.billing import autopay
 
     subscription = make_active(workspace)
+    paid_for_the_period(subscription)
     subscription.cancel_at_period_end = True
     subscription.save()
     payload = subscription_event(
@@ -343,6 +344,7 @@ def test_cancellation_in_razorpay_during_the_paid_period_keeps_access_too(client
     from apps.billing import autopay
 
     subscription = make_active(workspace)
+    paid_for_the_period(subscription)
     payload = subscription_event(
         "subscription.cancelled",
         subscription.razorpay_subscription_id,
@@ -404,6 +406,7 @@ def test_late_events_dont_restrict_a_cancelled_paid_up_period(client, workspace)
     """Razorpay cancelled during a paid period: access lasts to its end, and a later halted
     or pending event for that subscription (nothing is charged any more) changes nothing."""
     subscription = make_active(workspace)
+    paid_for_the_period(subscription)
     razorpay_id = subscription.razorpay_subscription_id
     end = ts(subscription.current_period_end)
 
@@ -437,3 +440,17 @@ def test_payment_failed_is_logged_and_keeps_the_status(client, workspace, caplog
     assert response.json() == {"status": "logged"}
     assert reload(subscription).status == "active"
     assert "pay_fail1" in caplog.text
+
+
+def paid_for_the_period(subscription) -> None:
+    """The invoice of a captured charge covering the current period (a paying customer)."""
+    from apps.billing import services
+
+    services.create_paid_invoice(
+        subscription=subscription,
+        payment_id=f"pay_period_{subscription.pk.hex[:8]}",
+        issued_at=subscription.current_period_start,
+        period_start=subscription.current_period_start,
+        period_end=subscription.current_period_end,
+        amount_paid_paise=199_900,
+    )

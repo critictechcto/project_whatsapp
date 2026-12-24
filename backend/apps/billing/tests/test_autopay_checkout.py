@@ -685,7 +685,8 @@ def test_full_price_checkout_confirms_through_the_usual_flow(fake_razorpay, clie
     body = verify(api(owner, workspace), sub_id).json()
     assert (body["status"], body["interval"], body["can_send"]) == ("active", "annual", True)
     assert checkout_for(session).status == "authenticated"
-    assert checkout_for(session).first_payment_id is None
+    # The first cycle's captured payment is what grants it.
+    assert checkout_for(session).first_payment_id == "pay_auth000001"
 
 
 # --- Plan changes ---------------------------------------------------------------------------
@@ -748,11 +749,20 @@ def test_change_during_the_offer_month_starts_at_its_end_at_full_price(
     post_webhook(client, event_for(fake_razorpay, "subscription.cancelled", old_id), event_id="c1")
     assert subscription_row(workspace).status == "active"
 
-    # At the old period end the new plan takes over, with no gap.
+    # At the old period end the new plan takes over, with no gap, once its first charge is
+    # captured (Razorpay charges it at start_at).
     assert autopay.end_cancelled_autopay(now=offer_end - timedelta(minutes=5)) == {
         "changed": 0,
         "cancelled": 0,
+        "dropped": 0,
+        "halted": 0,
     }
+    fake_razorpay.subscriptions[new_id].update(
+        status="active",
+        paid_count=1,
+        current_start=ts(offer_end),
+        current_end=ts(offer_end + timedelta(days=365 if interval == "annual" else 30)),
+    )
     assert autopay.end_cancelled_autopay(now=offer_end + timedelta(minutes=1))["changed"] == 1
     subscription = subscription_row(workspace)
     assert (subscription.plan_id, subscription.interval) == (plan, interval)
@@ -874,6 +884,7 @@ def test_a_prepaid_plan_moves_to_autopay_at_its_end(fake_razorpay):
 
     after_end = subscription.current_period_end + timedelta(minutes=1)
     assert services.expire_prepaid(now=after_end) == 0  # handed over instead
+    fake_razorpay.subscriptions[new_id].update(status="active", paid_count=1)  # charged
     assert autopay.end_cancelled_autopay(now=after_end)["changed"] == 1
     subscription = subscription_row(workspace)
     assert (subscription.plan_id, subscription.prepaid, subscription.status) == (
