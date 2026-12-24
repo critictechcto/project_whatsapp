@@ -193,14 +193,19 @@ def entity_unpaid(entity: dict) -> bool:
 
 
 def period_paid(subscription: Subscription, *, tolerance: timedelta = timedelta(hours=1)) -> bool:
-    """A captured payment (an issued invoice with a payment id) covers the current period."""
+    """A captured payment (an issued invoice with a payment id) covers the current period: its
+    invoice starts no earlier than the period (an older period's invoice doesn't count) and
+    ends no earlier than it."""
     if subscription.current_period_end is None:
         return False
-    return Invoice.objects.filter(
+    invoices = Invoice.objects.filter(
         subscription=subscription,
         payment_id__isnull=False,
         period_end__gte=subscription.current_period_end - tolerance,
-    ).exists()
+    )
+    if subscription.current_period_start is not None:
+        invoices = invoices.filter(period_start__gte=subscription.current_period_start - tolerance)
+    return invoices.exists()
 
 
 def activate(subscription: Subscription, entity: dict, *, paid: bool = False) -> bool:

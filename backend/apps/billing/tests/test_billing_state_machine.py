@@ -16,7 +16,7 @@ import pytest
 from django.utils import timezone
 
 from apps.billing import autopay, entitlements, services, tasks
-from apps.billing.models import AutopayCheckout, Invoice, Subscription
+from apps.billing.models import AutopayCheckout, BillingOrder, Invoice, Subscription
 
 from .helpers import (
     charge_prices_without_gst,
@@ -83,14 +83,29 @@ def _paid_invoice(subscription, payment_id):
     )
 
 
-def _legacy(ctx, *, status="active", paid=True, **fields):
-    subscription = make_active(ctx.workspace, razorpay_id=f"sub_legacy_{ctx.workspace.pk.hex[:8]}")
+def _legacy(ctx, *, status="active", paid=True, ended=False, **fields):
+    """An activated auto-pay plan (Razorpay knows it). With ``ended`` its paid period has just
+    ended, which is when a renewal is charged and a failure is reported; otherwise 25 paid
+    days are left."""
+    razorpay_id = f"sub_legacy_{ctx.workspace.pk.hex[:8]}"
+    subscription = make_active(ctx.workspace, razorpay_id=razorpay_id)
+    if ended:
+        end = timezone.now() - timedelta(minutes=30)
+        fields.update(current_period_start=end - timedelta(days=30), current_period_end=end)
     Subscription.objects.filter(pk=subscription.pk).update(
         provider="razorpay", status=status, **fields
     )
     subscription.refresh_from_db()
     if paid:
         _paid_invoice(subscription, f"pay_period_{ctx.workspace.pk.hex[:8]}")
+    remote_status = {"halted": "halted", "cancelled": "cancelled", "expired": "completed"}
+    ctx.fake.subscriptions[razorpay_id] = {
+        "id": razorpay_id,
+        "status": remote_status.get(status, "active"),
+        "plan_id": "plan_test_complete_monthly",
+        "paid_count": 1,
+    }
+    ctx.fake.invoices[razorpay_id] = []
     ctx.sub_id = subscription.razorpay_subscription_id
 
 
@@ -132,13 +147,15 @@ def setup_state(name, ctx):
         buy_trial(workspace, ctx.fake)
         ctx.sub_id = start_plan(workspace)["subscription_id"]
     elif name == "retry":
-        _legacy(ctx)
+        _legacy(ctx, ended=True)
         post_webhook(
             ctx.client, subscription_event("subscription.pending", ctx.sub_id), event_id="setup"
         )
         assert ctx.row().status == "pending"
     elif name == "active_autopay":
         _legacy(ctx)
+    elif name == "active_due":
+        _legacy(ctx, ended=True)
     elif name == "active_unpaid":
         _legacy(ctx, paid=False)
     elif name == "active_prepaid":
@@ -149,6 +166,12 @@ def setup_state(name, ctx):
         ctx.sub_id = session["subscription_id"]
         entity = ctx.fake.authenticate_subscription(ctx.sub_id)
         autopay.confirm(checkout_for(session), entity)
+    elif name == "offer_month_due":
+        setup_state("offer_month", ctx)
+        # Its first full charge is due now (the discounted month has just ended).
+        Subscription.objects.filter(workspace=workspace).update(
+            current_period_end=timezone.now() - timedelta(minutes=30)
+        )
     elif name == "active_cancelling":
         _legacy(ctx, cancel_at_period_end=True)
     elif name == "active_with_change":
@@ -159,7 +182,7 @@ def setup_state(name, ctx):
         ctx.sub_id = ctx.change_id
         assert ctx.row().status == "pending"
     elif name in ("halted", "cancelled", "expired"):
-        _legacy(ctx, status=name)
+        _legacy(ctx, status=name, ended=True)
     else:
         raise AssertionError(name)
 
@@ -173,6 +196,8 @@ def _plan_id(ctx):
 
 
 def _webhook(ctx, event, *, status, paid_count, payment=None, current=True):
+    # Razorpay's event time: the state's own "now" (a plan change's start), never earlier.
+    happened = max(timezone.now(), ctx.base) + timedelta(seconds=1)
     start = timezone.now().replace(microsecond=0) + timedelta(minutes=1)
     body = subscription_event(
         event,
@@ -184,6 +209,7 @@ def _webhook(ctx, event, *, status, paid_count, payment=None, current=True):
         payment=payment,
     )
     body["payload"]["subscription"]["entity"]["paid_count"] = paid_count
+    body["created_at"] = ts(happened)
     post_webhook(ctx.client, body, event_id=ctx.event_id())
 
 
@@ -233,6 +259,19 @@ def run_event(name, ctx):
             created_at=timezone.now() - timedelta(hours=25)
         )
         tasks.reconcile_autopay_checkouts()
+    elif name in ("owner_cancel_now", "owner_cancel_end"):
+        with contextlib.suppress(services.BillingUnavailable):
+            services.cancel_subscription(
+                workspace=ctx.workspace, at_period_end=name == "owner_cancel_end"
+            )
+    elif name == "trial_order_paid":
+        with contextlib.suppress(Exception):
+            buy_trial(ctx.workspace, ctx.fake, payment_id=f"pay_t_{ctx.counter}")
+        ctx.counter += 1
+    elif name == "trial_paid_again":
+        _pay_a_second_trial_order(ctx)
+    elif name == "safety_net":
+        autopay.end_cancelled_autopay(now=timezone.now() + timedelta(hours=3))
     elif name == "grace_expiry":
         autopay.end_cancelled_autopay(now=ctx.base + GRACE + timedelta(hours=1))
     elif name == "trial_expiry":
@@ -260,12 +299,42 @@ def run_event(name, ctx):
         raise AssertionError(name)
 
 
+def _pay_a_second_trial_order(ctx):
+    """Another tab's trial order, paid after the first (a duplicate)."""
+    ctx.counter += 1
+    order_id = f"order_dup_{ctx.workspace.pk.hex[:8]}_{ctx.counter}"
+    BillingOrder.objects.create(
+        workspace=ctx.workspace,
+        kind="trial",
+        provider="razorpay",
+        order_id=order_id,
+        plan_id="complete",
+        interval="monthly",
+        amount_paise=9900,
+        trial_price_paise=9900,
+        trial_days=14,
+        trial_discount_percent=50,
+        trial_offer_days_after_trial=7,
+    )
+    payment_id = f"pay_dup_{ctx.counter}"
+    ctx.fake.payment_by_id[payment_id] = {
+        "id": payment_id,
+        "amount": 9900,
+        "status": "captured",
+        "amount_refunded": 0,
+    }
+    services.fulfil_order(order_id, payment_id=payment_id)
+
+
 # --- The table (mirrors docs/contracts/billing-paid-trial.md, "State machine") ---------------
 
 TABLE = [
-    # state, event, status after, invoices issued, grace after
+    # state, event, status after, invoices issued, grace after[, refunds]
     ("awaiting", "checkout_started", "awaiting_payment", 0, "none"),
     ("awaiting", "charged", "awaiting_payment", 0, "none"),  # unknown subscription: ignored
+    ("awaiting", "trial_order_paid", "trialing", 1, "none"),
+    ("awaiting", "owner_cancel_now", "awaiting_payment", 0, "none"),
+    ("awaiting", "owner_cancel_end", "awaiting_payment", 0, "none"),
     ("awaiting", "trial_expiry", "awaiting_payment", 0, "none"),
     ("awaiting", "grace_expiry", "awaiting_payment", 0, "none"),
     ("awaiting_checkout", "authenticated", "awaiting_payment", 0, "none"),
@@ -278,7 +347,11 @@ TABLE = [
     ("awaiting_checkout", "completed", "awaiting_payment", 0, "none"),
     ("awaiting_checkout", "verify_paid", "active", 1, "none"),
     ("awaiting_checkout", "abandoned", "awaiting_payment", 0, "none"),
+    ("awaiting_checkout", "owner_cancel_now", "awaiting_payment", 0, "none"),
     ("trial_paid", "checkout_started", "pending", 0, "none"),
+    ("trial_paid", "trial_paid_again", "trialing", 0, "none", 1),
+    ("trial_paid", "owner_cancel_end", "trialing", 0, "none"),
+    ("trial_paid", "owner_cancel_now", "cancelled", 0, "none"),
     ("trial_paid", "trial_expiry", "expired", 0, "none"),
     ("trial_paid", "grace_expiry", "trialing", 0, "none"),
     ("trial_paid", "charged", "trialing", 0, "none"),  # unknown subscription: ignored
@@ -291,6 +364,8 @@ TABLE = [
     ("trial_checkout", "halted", "pending", 0, "none"),
     ("trial_checkout", "cancelled", "trialing", 0, "none"),
     ("trial_checkout", "abandoned", "trialing", 0, "none"),
+    ("trial_checkout", "owner_cancel_end", "trialing", 0, "none"),
+    ("trial_checkout", "owner_cancel_now", "cancelled", 0, "none"),
     ("trial_checkout", "trial_expiry", "expired", 0, "none"),
     ("trial_checkout", "grace_expiry", "pending", 0, "none"),
     ("retry", "authenticated", "pending", 0, "same"),
@@ -299,38 +374,61 @@ TABLE = [
     ("retry", "charged_uncaptured", "pending", 0, "same"),
     ("retry", "pending", "pending", 0, "same"),
     ("retry", "halted", "halted", 0, "none"),
-    ("retry", "cancelled", "cancelled", 0, "none"),
+    ("retry", "cancelled", "expired", 0, "none"),
     ("retry", "checkout_started", "pending", 0, "same"),
+    ("retry", "owner_cancel_now", "cancelled", 0, "none"),
+    ("retry", "owner_cancel_end", "cancelled", 0, "none"),
     ("retry", "grace_expiry", "halted", 0, "none"),
     ("change_pending", "activated", "pending", 0, "same"),
     ("change_pending", "charged", "active", 1, "none"),
+    ("change_pending", "pending", "pending", 0, "same"),
     ("change_pending", "halted", "halted", 0, "none"),
+    ("change_pending", "cancelled", "cancelled", 0, "none"),
+    ("change_pending", "checkout_started", "pending", 0, "same"),
     ("change_pending", "grace_expiry", "halted", 0, "none"),
     ("active_autopay", "authenticated", "active", 0, "none"),
     ("active_autopay", "activated", "active", 0, "none"),
     ("active_autopay", "charged", "active", 1, "none"),
     ("active_autopay", "charged_uncaptured", "active", 0, "none"),
-    ("active_autopay", "pending", "pending", 0, "set"),
-    ("active_autopay", "halted", "halted", 0, "none"),
+    # A failure for a period that is paid and running is stale (e.g. redelivered): ignored.
+    ("active_autopay", "pending", "active", 0, "none"),
+    ("active_autopay", "halted", "active", 0, "none"),
     ("active_autopay", "cancelled", "active", 0, "none"),
     ("active_autopay", "completed", "active", 0, "none"),
     ("active_autopay", "checkout_started", "active", 0, "none"),
+    ("active_autopay", "owner_cancel_end", "active", 0, "none"),
+    ("active_autopay", "owner_cancel_now", "cancelled", 0, "none"),
     ("active_autopay", "grace_expiry", "active", 0, "none"),
     ("active_autopay", "trial_expiry", "active", 0, "none"),
+    ("active_autopay", "safety_net", "active", 0, "none"),
+    ("active_due", "pending", "pending", 0, "set"),
+    ("active_due", "halted", "halted", 0, "none"),
+    ("active_due", "charged", "active", 1, "none"),
+    ("active_due", "safety_net", "pending", 0, "set"),
     ("active_unpaid", "cancelled", "cancelled", 0, "none"),
     ("active_unpaid", "halted", "halted", 0, "none"),
     ("active_prepaid", "checkout_started", "active", 0, "none"),
+    ("active_prepaid", "owner_cancel_end", "active", 0, "none"),
+    ("active_prepaid", "owner_cancel_now", "cancelled", 0, "none"),
     ("active_prepaid", "prepaid_expiry", "expired", 0, "none"),
     ("active_prepaid", "charged", "active", 0, "none"),  # unknown subscription: ignored
     ("offer_month", "authenticated", "active", 0, "none"),
     ("offer_month", "activated", "active", 0, "none"),
     ("offer_month", "cancelled", "active", 0, "none"),
-    ("offer_month", "pending", "pending", 0, "set"),
+    ("offer_month", "pending", "active", 0, "none"),
+    ("offer_month", "halted", "active", 0, "none"),
     ("offer_month", "charged", "active", 1, "none"),
+    ("offer_month", "owner_cancel_end", "active", 0, "none"),
+    ("offer_month", "owner_cancel_now", "cancelled", 0, "none"),
     ("offer_month", "grace_expiry", "active", 0, "none"),
+    ("offer_month_due", "pending", "pending", 0, "set"),
+    ("offer_month_due", "halted", "halted", 0, "none"),
+    ("offer_month_due", "charged", "active", 1, "none"),
+    ("offer_month_due", "safety_net", "pending", 0, "set"),
     ("active_cancelling", "halted", "active", 0, "none"),
     ("active_cancelling", "pending", "active", 0, "none"),
     ("active_cancelling", "cancelled", "active", 0, "none"),
+    ("active_cancelling", "checkout_started", "active", 0, "none"),
     ("active_cancelling", "period_end", "cancelled", 0, "none"),
     ("active_with_change", "cancelled", "active", 0, "none"),
     ("active_with_change", "change_due_paid", "active", 0, "none"),
@@ -340,9 +438,10 @@ TABLE = [
     ("halted", "activated", "halted", 0, "none"),
     ("halted", "pending", "halted", 0, "none"),
     ("halted", "charged", "active", 1, "none"),
-    ("halted", "cancelled", "cancelled", 0, "none"),
+    ("halted", "cancelled", "expired", 0, "none"),
     ("halted", "checkout_started", "halted", 0, "none"),
     ("halted", "checkout_then_pending", "halted", 0, "none"),
+    ("halted", "owner_cancel_now", "cancelled", 0, "none"),
     ("cancelled", "activated", "cancelled", 0, "none"),
     ("cancelled", "pending", "cancelled", 0, "none"),
     ("cancelled", "halted", "cancelled", 0, "none"),
@@ -356,20 +455,34 @@ TABLE = [
 
 
 @pytest.mark.parametrize(
-    "state, event, status, invoices, grace",
-    TABLE,
+    "state, event, status, invoices, grace, refunds",
+    [(*row, 0) if len(row) == 5 else row for row in TABLE],
     ids=[f"{row[0]}--{row[1]}" for row in TABLE],
 )
-def test_state_machine(fake_razorpay, client, state, event, status, invoices, grace):
+def test_state_machine(
+    fake_razorpay,
+    client,
+    django_capture_on_commit_callbacks,
+    state,
+    event,
+    status,
+    invoices,
+    grace,
+    refunds,
+):
     workspace, owner = new_business(f"{state} {event}")
     ctx = Ctx(workspace=workspace, owner=owner, fake=fake_razorpay, client=client)
     setup_state(state, ctx)
     before = ctx.row()
     invoices_before = Invoice.objects.filter(workspace=workspace).count()
+    refunds_before = len(fake_razorpay.calls_to("refund_payment"))
 
-    run_event(event, ctx)
-    if event != "checkout_then_pending":
-        run_event(event, ctx)  # delivered (or run) twice
+    with django_capture_on_commit_callbacks(execute=True):
+        run_event(event, ctx)
+    if event not in ("checkout_then_pending", "trial_paid_again"):
+        with django_capture_on_commit_callbacks(execute=True):
+            run_event(event, ctx)  # delivered (or run) twice
+    assert len(fake_razorpay.calls_to("refund_payment")) - refunds_before == refunds
 
     after = ctx.row()
     assert after.status == status, (state, event, after.status)
@@ -405,8 +518,10 @@ def test_the_table_covers_every_state_and_event_of_the_contract():
         "retry",
         "change_pending",
         "active_autopay",
+        "active_due",
         "active_prepaid",
         "offer_month",
+        "offer_month_due",
         "active_cancelling",
         "active_with_change",
         "halted",
@@ -432,4 +547,9 @@ def test_the_table_covers_every_state_and_event_of_the_contract():
         "trial_expiry",
         "prepaid_expiry",
         "period_end",
+        "owner_cancel_now",
+        "owner_cancel_end",
+        "trial_order_paid",
+        "trial_paid_again",
+        "safety_net",
     }

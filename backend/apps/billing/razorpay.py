@@ -368,6 +368,13 @@ class FakeRazorpayClient:
         return dict(entity)
 
     def _plan_amount(self, plan_id: str) -> int:
+        """What Razorpay charges per cycle: the saved copy of the plan when the test has one
+        (that is the amount the checkout snapshot), else the fake's plan."""
+        from .models import RazorpayPlan
+
+        saved = RazorpayPlan.objects.filter(pk=plan_id).values_list("amount_paise", flat=True)
+        if saved:
+            return int(saved[0])
         entity = self.plans.get(plan_id) or self._default_plan(plan_id)
         return int(entity["item"]["amount"]) if entity else 0
 

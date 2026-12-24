@@ -44,9 +44,11 @@ def grant_paid_period(
     razorpay_subscription_id=_KEEP,
     customer_id: str | None = None,
     cancel_at_period_end: bool | None = None,
+    charged_at: datetime | None = None,
 ) -> None:
-    """``active``: a captured payment (or a paid order) covers the period. Clears the grace and
-    the open checkout. Only the period bounds given are changed."""
+    """``active``: a captured payment (or a paid order) covers the period. Clears the grace,
+    the open checkout and the trial end. Only the period bounds given are changed.
+    ``charged_at`` records when the captured charge was taken (see :func:`record_charge`)."""
     if plan is not None:
         subscription.plan = plan
     if interval is not None:
@@ -58,6 +60,9 @@ def grant_paid_period(
     subscription.checkout_plan = None
     subscription.checkout_interval = ""
     subscription.payment_grace_ends_at = None
+    subscription.trial_ends_at = None
+    if charged_at is not None:
+        record_charge(subscription, charged_at)
     if razorpay_subscription_id is not _KEEP:
         subscription.razorpay_subscription_id = razorpay_subscription_id
     if period_start is not None:
@@ -68,6 +73,12 @@ def grant_paid_period(
         subscription.razorpay_customer_id = customer_id[:64]
     if cancel_at_period_end is not None:
         subscription.cancel_at_period_end = cancel_at_period_end
+
+
+def record_charge(subscription: Subscription, charged_at: datetime) -> None:
+    """Remember the latest captured charge: failure events created before it are stale."""
+    if subscription.last_charged_at is None or charged_at > subscription.last_charged_at:
+        subscription.last_charged_at = charged_at
 
 
 def start_trial(
@@ -93,17 +104,32 @@ def can_start_payment_grace(subscription: Subscription) -> bool:
     )
 
 
+def grace_deadline(subscription: Subscription, failed_at: datetime) -> datetime:
+    """``PAYMENT_GRACE`` from the later of the paid period's end and the failure: never from
+    the moment a late webhook happens to be processed."""
+    period_end = subscription.current_period_end
+    start = max(period_end, failed_at) if period_end is not None else failed_at
+    return start + PAYMENT_GRACE
+
+
 def start_payment_grace(
-    subscription: Subscription, *, now: datetime, deadline: datetime | None = None
+    subscription: Subscription,
+    *,
+    now: datetime,
+    failed_at: datetime | None = None,
+    deadline: datetime | None = None,
 ) -> bool:
-    """``pending`` until a fixed deadline while a charge is retried. Set once: a deadline that
-    is already there is never moved. Returns False (and changes nothing) for a subscription
-    that may not have one."""
+    """``pending`` until a fixed deadline while a charge is retried: ``deadline``, else
+    :func:`grace_deadline` from ``failed_at`` (or ``now``). Set once: a deadline that is
+    already there is never moved. Returns False (and changes nothing) for a subscription that
+    may not have one."""
     if not can_start_payment_grace(subscription):
         return False
     subscription.status = Status.PENDING
     if subscription.payment_grace_ends_at is None:
-        subscription.payment_grace_ends_at = deadline or now + PAYMENT_GRACE
+        subscription.payment_grace_ends_at = deadline or grace_deadline(
+            subscription, failed_at or now
+        )
     return True
 
 
@@ -131,6 +157,18 @@ def end_access_rows(queryset, status: str, *, now: datetime | None = None) -> in
 def keep_until_period_end(subscription: Subscription) -> None:
     """Stays ``active`` (paid) and ends at its period end."""
     subscription.cancel_at_period_end = True
+
+
+def keeps_live_subscription(subscription: Subscription) -> bool:
+    """A Razorpay subscription that is still retrying a failed charge (an activated plan in
+    its grace) stays the workspace's until a new checkout is paid: a checkout must not cancel
+    the mandate that may still pay."""
+    return (
+        subscription.status == Status.PENDING
+        and subscription.activated_at is not None
+        and bool(subscription.razorpay_subscription_id)
+        and subscription.payment_grace_ends_at is not None
+    )
 
 
 def start_checkout(

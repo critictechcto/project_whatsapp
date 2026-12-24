@@ -120,12 +120,12 @@ def refund_autopay_checkout(self, checkout_pk: str, reason: str) -> bool:
 
 
 @shared_task(bind=True, name="billing.refund_stray_payment", max_retries=REFUND_MAX_RETRIES)
-def refund_stray_payment(self, payment_id: str, razorpay_subscription_id: str) -> str:
-    """Refund a charge taken on an auto-pay checkout we gave up on (idempotent at Razorpay)."""
+def refund_stray_payment(self, payment_id: str) -> bool:
+    """Refund a recorded stray payment (``StrayPayment``) once; reconcile retries it too."""
     from . import autopay, razorpay
 
     try:
-        return autopay.refund_stray_payment(payment_id, razorpay_subscription_id)
+        return autopay.refund_stray_payment(payment_id)
     except razorpay.RazorpayError as exc:
         raise self.retry(exc=exc, countdown=REFUND_RETRY_SECONDS) from exc
 

@@ -121,7 +121,11 @@ def test_the_offer_grant_clears_a_stale_grace(fake_razorpay, client):
     autopay.confirm(checkout_for(session), entity)
     assert subscription_row(workspace).payment_grace_ends_at is None
 
-    # A later failed charge gets its full grace, not the stale one.
+    # A later failed charge (the first full one, at the offer month's end) gets its full grace,
+    # not the stale one.
+    Subscription.objects.filter(workspace=workspace).update(
+        current_period_end=timezone.now() - timedelta(minutes=30)
+    )
     post_webhook(
         client,
         subscription_event("subscription.pending", session["subscription_id"]),

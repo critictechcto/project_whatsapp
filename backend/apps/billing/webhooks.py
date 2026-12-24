@@ -96,6 +96,12 @@ def process_event(event_type: str, payload: Mapping[str, Any]) -> str:
         .first()
     )
     if subscription is None:
+        if event_type == "subscription.charged":
+            from . import autopay
+
+            outcome = autopay.stray_charge_on_replaced(razorpay_id, payload)
+            if outcome is not None:
+                return outcome
         logger.warning("Razorpay %s event for unknown subscription %s", event_type, razorpay_id)
         return "unknown_subscription"
     handler(subscription, entity, payload)
@@ -226,16 +232,34 @@ def _activated(subscription: Subscription, entity: dict, payload: Mapping[str, A
 
 
 def _charged(subscription: Subscription, entity: dict, payload: Mapping[str, Any]) -> None:
+    """A charge: only a captured payment with an id grants or extends anything. The add-on
+    payment of the first-month offer (already granted and invoiced at confirm) never moves the
+    offer month or its invoice."""
     payment = _entity(payload, "payment")
     status = payment.get("status")
-    if status is not None and status != "captured":
+    raw_id = payment.get("id")
+    if status != "captured" or not isinstance(raw_id, str) or not raw_id:
         logger.warning(
-            "subscription.charged for %s with a %r payment %s; nothing applied",
+            "subscription.charged for %s with a %r payment %r; nothing applied",
             subscription.pk,
             status,
-            payment.get("id"),
+            raw_id,
         )
         return
+    offer_checkout = AutopayCheckout.objects.filter(
+        razorpay_subscription_id=subscription.razorpay_subscription_id,
+        first_payment_id=raw_id[:64],
+        discount_percent__isnull=False,
+    ).first()
+    if offer_checkout is not None:
+        logger.info("subscription.charged for the offer's add-on payment %s ignored", raw_id)
+        return
+    # Razorpay's clock (seconds), like the failure events it is compared with.
+    charged_at = (
+        services.timestamp_to_datetime(payment.get("created_at"))
+        or services.timestamp_to_datetime(payload.get("created_at"))
+        or timezone.now()
+    )
     if not services.activate(subscription, entity, paid=True):
         # Cancelled or expired before this delayed charge was processed: the customer paid for
         # Razorpay's period, so it runs to its end and doesn't renew.
@@ -252,6 +276,8 @@ def _charged(subscription: Subscription, entity: dict, payload: Mapping[str, Any
                 cancel_at_period_end=True,
             )
             subscription.save()
+    transitions.record_charge(subscription, charged_at)
+    subscription.save(update_fields=["last_charged_at", "updated_at"])
     payment_id = payment.get("id")
     if not isinstance(payment_id, str) or not payment_id:
         logger.warning("subscription.charged for %s without a payment id", subscription.pk)
@@ -299,6 +325,8 @@ def _set_status(status: str) -> Handler:
     halted plan (only a captured charge does). The period isn't moved: it is the paid one."""
 
     def handler(subscription: Subscription, entity: dict, payload: Mapping[str, Any]) -> None:
+        now = timezone.now()
+        failed_at = services.timestamp_to_datetime(payload.get("created_at")) or now
         if subscription.status in (Status.CANCELLED, Status.EXPIRED, Status.AWAITING_PAYMENT):
             logger.info(
                 "Ignoring %s for %s subscription %s", status, subscription.status, subscription.pk
@@ -307,18 +335,21 @@ def _set_status(status: str) -> Handler:
         if subscription.checkout_in_progress:
             logger.info("Ignoring %s for the open checkout of %s", status, subscription.pk)
             return
+        if subscription.last_charged_at is not None and failed_at <= subscription.last_charged_at:
+            # A failure from before the latest captured charge (a redelivered webhook).
+            logger.info("Ignoring a stale %s for %s", status, subscription.pk)
+            return
         if (
-            subscription.status == Status.ACTIVE
-            and subscription.cancel_at_period_end
-            and subscription.current_period_end is not None
-            and subscription.current_period_end > timezone.now()
+            subscription.current_period_end is not None
+            and subscription.current_period_end > now
             and services.period_paid(subscription)
         ):
-            # Cancelled at Razorpay, paid until its period end: nothing is charged any more.
-            logger.info("Ignoring %s for cancelled, paid-up %s", status, subscription.pk)
+            # The running period is paid: a failure can only be about a later charge, and
+            # the safety net or the next failure after the period end handles that.
+            logger.info("Ignoring %s for paid-up %s", status, subscription.pk)
             return
         if status == Status.PENDING:
-            if not transitions.start_payment_grace(subscription, now=timezone.now()):
+            if not transitions.start_payment_grace(subscription, now=now, failed_at=failed_at):
                 logger.info("Ignoring pending for %s %s", subscription.status, subscription.pk)
                 return
         else:
