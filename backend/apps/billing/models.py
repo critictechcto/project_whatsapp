@@ -646,7 +646,8 @@ class TrialSettings(models.Model):
     trial_on_sale = models.BooleanField(
         "trial on sale",
         default=True,
-        help_text="Untick to stop selling the trial. Businesses that already bought it keep it.",
+        help_text="Untick to stop selling the trial. Businesses that already bought it keep it. "
+        "A checkout opened before you untick it can still be paid; that buyer gets the trial.",
     )
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -788,6 +789,9 @@ class AutopayCheckout(TenantScopedModel):
     refund_id = models.CharField(max_length=64, blank=True)
     # Why a captured payment wasn't accepted (e.g. an amount mismatch), for the owner to check.
     problem = models.CharField(max_length=255, blank=True)
+    # When Razorpay confirmed this subscription is cancelled (or ended): a checkout we gave up on
+    # is cancelled there until this is set (``autopay.cancel_at_razorpay``, retried by reconcile).
+    razorpay_cancelled_at = models.DateTimeField(null=True, blank=True)
     first_charge_email_sent_at = models.DateTimeField(null=True, blank=True)
 
     class Meta(TenantScopedModel.Meta):

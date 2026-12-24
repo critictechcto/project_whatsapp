@@ -448,6 +448,7 @@ class FakeRazorpayClient:
                 "captured": True,
                 "invoice_id": invoice["id"],
                 "amount_refunded": 0,
+                "created_at": int(time.time()),
             }
             invoice["payment_id"] = payment_id
             if paid:
@@ -784,6 +785,7 @@ class FirstPayment:
     payment_id: str
     amount_paise: int
     invoice_id: str
+    created_at: int | None = None  # unix seconds, when Razorpay says
 
 
 def first_paid_invoice(subscription_id: str) -> FirstPayment | None:

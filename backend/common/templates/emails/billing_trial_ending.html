@@ -9,9 +9,9 @@
 <ul style="margin:0 0 16px 0;padding-left:20px;">
 {% for row in offers %}<li style="margin:0 0 4px 0;"><strong>{{ row.plan }}</strong>: {{ row.first_month }} for the first month, then {{ row.monthly }} a month by auto-pay</li>
 {% endfor %}</ul>
-<p style="margin:0;">Your first month starts when your trial ends, so you don't lose any trial days.</p>
+<p style="margin:0;">{% if first_month_after_trial %}Your first month starts when your trial ends, so you don't lose any trial days.{% else %}Your first month starts on the day you set up auto-pay.{% endif %}</p>
 {% endif %}
 {% include "emails/_button.html" with url=link label="Choose a plan" %}
-<p style="margin:0;color:#5f636b;">If you don't choose a plan, your data stays, but sending and your plan's features stop when the trial ends.</p>
+<p style="margin:0;color:#5f636b;">If you don't choose a plan, your data stays, but the plan's features (campaigns, automations and the store) stop when the trial ends.</p>
 {% endblock %}
 {% block reason %}{{ email }} is an owner or billing contact of a {{ brand }} workspace{% endblock %}

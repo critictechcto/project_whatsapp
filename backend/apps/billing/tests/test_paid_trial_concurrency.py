@@ -130,3 +130,42 @@ def test_verify_and_order_paid_webhook_racing_fulfil_the_trial_once(fake_razorpa
         assert TrialPurchase.objects.filter(workspace=workspace).count() == 1
         assert Invoice.objects.filter(payment_id=payment_id).count() == 1
         assert not AutopayCheckout.objects.filter(workspace=workspace).exists()
+
+
+def test_plan_change_checkout_racing_a_confirm_and_a_cancel_never_deadlocks(fake_razorpay):
+    """L1: checkout rows are locked (by primary key) before the subscription everywhere."""
+    for number in range(ROUNDS):
+        workspace, _ = new_business(f"Locks {number}")
+        buy_trial(workspace, fake_razorpay, payment_id=f"pay_lock{number}")
+        session = start_plan(workspace)
+        entity = fake_razorpay.authenticate_subscription(
+            session["subscription_id"], payment_id=f"pay_lockaddon{number}"
+        )
+        autopay.confirm(checkout_for(session), entity)
+        services.cancel_subscription(workspace=workspace, at_period_end=True)
+        first = start_plan(workspace, plan="seller")
+        second = start_plan(workspace, plan="marketer")
+        for change in (first, second):
+            fake_razorpay.authenticate_subscription(change["subscription_id"])
+        entities = {
+            change["subscription_id"]: dict(fake_razorpay.subscriptions[change["subscription_id"]])
+            for change in (first, second)
+        }
+
+        def confirm_one(sub_id=first["subscription_id"], entities=entities):
+            return autopay.confirm(
+                AutopayCheckout.objects.get(razorpay_subscription_id=sub_id), entities[sub_id]
+            )
+
+        def confirm_other(sub_id=second["subscription_id"], entities=entities):
+            return autopay.confirm(
+                AutopayCheckout.objects.get(razorpay_subscription_id=sub_id), entities[sub_id]
+            )
+
+        def new_change(w=workspace):
+            return start_plan(w, interval="annual")["subscription_id"]
+
+        results = race(confirm_one, confirm_other, new_change)
+
+        assert not any(isinstance(result, Exception) for result in results), results
+        assert subscription_row(workspace).status == "active"
