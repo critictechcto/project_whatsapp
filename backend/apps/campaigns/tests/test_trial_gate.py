@@ -139,6 +139,29 @@ def test_a_due_scheduled_campaign_pauses_with_the_plan_ended_reason(
     assert fake_graph.calls_to("send_message") == []
 
 
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        ("expired", services.PLAN_ENDED_PAUSED),
+        ("awaiting_payment", services.TRIAL_REQUIRED_PAUSED),
+    ],
+)
+def test_a_message_stopped_at_dispatch_pauses_the_campaign_at_once(
+    queued, workspace, commit, fake_graph, status, reason
+):
+    campaign, recipients = queued(2)
+    set_status(workspace, status)
+
+    with commit():
+        dispatch_message.apply(args=[str(recipients[0].message_id)], throw=False)
+
+    campaign.refresh_from_db()
+    assert (campaign.status, campaign.last_error) == (Campaign.Status.PAUSED, reason)
+    recipients[0].refresh_from_db()
+    assert recipients[0].error_code == ("plan_ended" if status == "expired" else "trial_required")
+    assert fake_graph.calls_to("send_message") == []
+
+
 def test_messages_queued_before_the_end_fail_with_plan_ended(queued, workspace, commit, fake_graph):
     _, recipients = queued(1)
     set_status(workspace, "halted")

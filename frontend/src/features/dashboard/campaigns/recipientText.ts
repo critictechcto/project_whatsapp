@@ -1,3 +1,4 @@
+import { describeDeliveryError } from '../../../components/app/whatsapp/deliveryError'
 import type { CampaignRecipient } from './api'
 
 export const skipReasonText: Record<string, string> = {
@@ -25,6 +26,9 @@ export function recipientDetail(recipient: Pick<CampaignRecipient, 'status' | 's
     return skipReasonText[recipient.skip_reason] ?? `Skipped: ${recipient.skip_reason.replace(/_/g, ' ')}.`
   }
   if (recipient.error_code) {
+    // Stopped by UpChatz before WhatsApp (the plan had ended, or no trial yet): not a Meta error.
+    const stopped = describeDeliveryError(recipient.error_code)
+    if (stopped.notSent) return `${stopped.summary}. ${stopped.action ?? ''}`.trim()
     return errorCodeText[recipient.error_code] ?? `Meta returned error ${recipient.error_code}.`
   }
   return ''

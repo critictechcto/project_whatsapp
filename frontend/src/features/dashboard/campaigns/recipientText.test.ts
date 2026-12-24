@@ -1,0 +1,28 @@
+import { describe, expect, it } from 'vitest'
+import { NOT_SENT_CODES, failureLabel } from '../analytics/format'
+import { recipientDetail } from './recipientText'
+
+describe('recipientDetail', () => {
+  it('says a recipient stopped because the plan had ended was not sent, not a Meta error', () => {
+    const detail = recipientDetail({ status: 'failed', skip_reason: '', error_code: 'plan_ended' })
+    expect(detail).toBe('Not sent: your plan had ended. Choose a plan to send messages again.')
+    expect(detail).not.toMatch(/Meta/)
+  })
+
+  it('says the same kind of thing before the trial is paid', () => {
+    expect(recipientDetail({ status: 'failed', skip_reason: '', error_code: 'trial_required' })).toMatch(/^Not sent: the trial or a plan/)
+  })
+
+  it('still explains Meta codes', () => {
+    expect(recipientDetail({ status: 'failed', skip_reason: '', error_code: '999' })).toBe('Meta returned error 999.')
+  })
+})
+
+describe('analytics failure labels', () => {
+  it('labels messages UpChatz stopped as not sent, without a code', () => {
+    expect(failureLabel('plan_ended')).toBe('Not sent: your plan had ended')
+    expect(failureLabel('trial_required')).toBe("Not sent: the trial or a plan wasn't paid yet")
+    expect(NOT_SENT_CODES.has('plan_ended')).toBe(true)
+    expect(NOT_SENT_CODES.has('131049')).toBe(false)
+  })
+})
