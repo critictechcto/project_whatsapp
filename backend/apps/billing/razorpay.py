@@ -261,6 +261,8 @@ class FakeRazorpayClient:
         self.refunds: list[JSON] = []
         # Razorpay Offers: first-cycle amount (paise, as charged) per offer id.
         self.offer_first_amounts: dict[str, int] = {}
+        # Optional: the amount Razorpay charges for a plan id (None: unknown).
+        self.plan_amount_lookup = None
         self.calls: list[tuple[str, dict]] = []
         self.fail_with: RazorpayError | None = None
         self._ids = itertools.count(1)
@@ -368,13 +370,13 @@ class FakeRazorpayClient:
         return dict(entity)
 
     def _plan_amount(self, plan_id: str) -> int:
-        """What Razorpay charges per cycle: the saved copy of the plan when the test has one
-        (that is the amount the checkout snapshot), else the fake's plan."""
-        from .models import RazorpayPlan
-
-        saved = RazorpayPlan.objects.filter(pk=plan_id).values_list("amount_paise", flat=True)
-        if saved:
-            return int(saved[0])
+        """What Razorpay charges per cycle: ``plan_amount_lookup`` (tests with a database set
+        it to the saved copy of the plan, the amount the checkout snapshot) when it knows the
+        plan, else the fake's plan. The fake itself never touches the database."""
+        if self.plan_amount_lookup is not None:
+            amount = self.plan_amount_lookup(plan_id)
+            if amount is not None:
+                return int(amount)
         entity = self.plans.get(plan_id) or self._default_plan(plan_id)
         return int(entity["item"]["amount"]) if entity else 0
 
