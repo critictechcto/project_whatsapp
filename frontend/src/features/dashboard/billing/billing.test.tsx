@@ -318,6 +318,7 @@ describe('billing', () => {
           gst_rate_percent: 0,
           checkout_provider: 'cashfree',
           can_send: true,
+          send_block_reason: null,
           trial_offer: {
             can_buy_trial: false,
             trial_unavailable_reason: 'not_needed',

@@ -35,7 +35,9 @@ export function AutomationsNav() {
         ))}
       </nav>
       {/* Before the trial is paid, rules and flows can be set up but send nothing. */}
-      <SendBlockedNotice>Rules and flows don&apos;t send replies until the trial or a plan is paid.</SendBlockedNotice>
+      <SendBlockedNotice planEnded="Rules and flows don't send replies until a plan is active.">
+        Rules and flows don&apos;t send replies until the trial or a plan is paid.
+      </SendBlockedNotice>
     </>
   )
 }

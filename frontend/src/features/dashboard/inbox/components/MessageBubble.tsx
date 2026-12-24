@@ -358,7 +358,7 @@ function DeliveryFailure({ message }: { message: Message }) {
     <>
       <p title={error.known && message.error_message ? message.error_message : undefined}>
         {error.summary}
-        {message.error_code && <span className="font-mono"> ({message.error_code})</span>}
+        {message.error_code && !error.notSent && <span className="font-mono"> ({message.error_code})</span>}
       </p>
       {error.action && <p className="mt-0.5 text-ink-2">{error.action}</p>}
     </>

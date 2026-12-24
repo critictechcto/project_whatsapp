@@ -5809,6 +5809,8 @@ export interface components {
              */
             readonly starts_at: string;
         };
+        /** @enum {string} */
+        SendBlockReasonEnum: "trial_required" | "plan_ended";
         /** @description Body of ``POST conversations/{id}/messages/``; required fields depend on ``type``. */
         SendMessageRequest: {
             type: components["schemas"]["SendMessageTypeEnum"];
@@ -5951,8 +5953,10 @@ export interface components {
             readonly gst_rate_percent: number;
             /** @description The gateway a new checkout uses. */
             readonly checkout_provider: components["schemas"]["PaymentProviderEnum"];
-            /** @description False while the workspace awaits payment: nothing can be sent. */
+            /** @description False while the workspace awaits payment or once its access has ended (halted, cancelled, expired): nothing can be sent. */
             readonly can_send: boolean;
+            /** @description Why nothing can be sent: trial_required (awaiting payment), plan_ended (access ended); null while sending is allowed. */
+            readonly send_block_reason: (components["schemas"]["SendBlockReasonEnum"] | components["schemas"]["NullEnum"]) | null;
             readonly trial_offer: components["schemas"]["TrialOffer"];
             /** @description The next automatic charge of an auto-pay plan (or of an approved plan change, at its start); null when nothing will be charged. */
             readonly next_charge: components["schemas"]["NextCharge"] | null;

@@ -204,20 +204,19 @@ function SubscriptionDetails({ subscription }: { subscription: Subscription }) {
         )}
         {status === 'halted' && (
           <Notice tone="danger" title="Razorpay couldn't collect your last payment">
-            Razorpay may retry the charge. Check the payment method on your mandate, or choose a plan again to pay now. Contact{' '}
-            {site.email.support} if you need help.
+            Replies to customers have stopped until a payment goes through. Razorpay may retry the charge. Check the payment method on
+            your mandate, or choose a plan again to pay now. Contact {site.email.support} if you need help.
           </Notice>
         )}
         {status === 'cancelled' && (
           <Notice tone="warning" title="Subscription cancelled">
-            {isFutureDate(subscription.current_period_end)
-              ? `You keep access until ${periodEnd}. Choose a plan to subscribe again.`
-              : 'Choose a plan to subscribe again.'}
+            Replies to customers and paid features have stopped. Your chats, contacts and history stay here. Choose a plan to subscribe
+            again.
           </Notice>
         )}
         {status === 'expired' && (
           <Notice tone="warning" title={subscription.trial_ends_at && !subscription.current_period_end ? 'Your trial has ended' : 'Your plan has expired'}>
-            Choose a plan to continue using {site.name}.
+            Replies to customers have stopped. Your chats, contacts and history stay here. Choose a plan to continue using {site.name}.
           </Notice>
         )}
 
