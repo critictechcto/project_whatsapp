@@ -1,0 +1,435 @@
+"""The billing state machine, driven by the table in docs/contracts/billing-paid-trial.md
+("State machine"). One case per cell: a starting state, an event (each delivered twice, as
+Razorpay retries webhooks and tasks run again), and what must hold after it.
+
+Columns of ``TABLE``: state, event, status after, invoices issued, grace after
+(``none``/``set``/``same``). Access follows from the status (entitled: trialing, pending,
+active; sending: anything but awaiting_payment) and is checked through ``entitlements``.
+A paying customer never loses access to a late or repeated event; an unpaid path never gains
+it."""
+
+import contextlib
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+import pytest
+from django.utils import timezone
+
+from apps.billing import autopay, entitlements, services, tasks
+from apps.billing.models import AutopayCheckout, Invoice, Subscription
+
+from .helpers import (
+    charge_prices_without_gst,
+    make_active,
+    make_razorpay_prepaid_active,
+    post_webhook,
+    subscription_event,
+    ts,
+)
+from .paid_trial_helpers import (
+    api,
+    buy_trial,
+    charge_payment,
+    checkout_for,
+    new_business,
+    start_plan,
+    verify,
+)
+
+pytestmark = pytest.mark.django_db
+
+GRACE = services.PAYMENT_GRACE
+ENTITLED = {"trialing", "pending", "active"}
+
+
+@pytest.fixture(autouse=True)
+def _paid_trial(settings):
+    settings.BILLING_NEW_SUBSCRIPTION_STATUS = "awaiting_payment"
+    settings.BILLING_OFFER_MECHANISM = "addon"
+    charge_prices_without_gst(settings)
+
+
+@dataclass
+class Ctx:
+    workspace: object
+    owner: object
+    fake: object
+    client: object
+    sub_id: str = "sub_not_known_here"
+    base: datetime = field(default_factory=timezone.now)
+    starts_at: datetime | None = None
+    change_id: str = ""
+    counter: int = 0
+
+    def event_id(self) -> str:
+        self.counter += 1
+        return f"evt_{self.counter}"
+
+    def row(self) -> Subscription:
+        return Subscription.objects.get(workspace=self.workspace)
+
+
+# --- States -----------------------------------------------------------------------------------
+
+
+def _paid_invoice(subscription, payment_id):
+    services.create_paid_invoice(
+        subscription=subscription,
+        payment_id=payment_id,
+        issued_at=subscription.current_period_start,
+        period_start=subscription.current_period_start,
+        period_end=subscription.current_period_end,
+        amount_paid_paise=199_900,
+    )
+
+
+def _legacy(ctx, *, status="active", paid=True, **fields):
+    subscription = make_active(ctx.workspace, razorpay_id=f"sub_legacy_{ctx.workspace.pk.hex[:8]}")
+    Subscription.objects.filter(pk=subscription.pk).update(
+        provider="razorpay", status=status, **fields
+    )
+    subscription.refresh_from_db()
+    if paid:
+        _paid_invoice(subscription, f"pay_period_{ctx.workspace.pk.hex[:8]}")
+    ctx.sub_id = subscription.razorpay_subscription_id
+
+
+def _change_scheduled(ctx):
+    """A paid full-price plan cancelled at period end, with an approved plan change."""
+    session = start_plan(ctx.workspace)
+    sub_id = session["subscription_id"]
+    now = timezone.now()
+    ctx.fake.authenticate_subscription(sub_id, status="active", payment_id="pay_first")
+    ctx.fake.subscriptions[sub_id].update(
+        paid_count=1, current_start=ts(now), current_end=ts(now + timedelta(days=30))
+    )
+    verify(api(ctx.owner, ctx.workspace), sub_id, "pay_first")
+    services.cancel_subscription(workspace=ctx.workspace, at_period_end=True)
+    change = start_plan(ctx.workspace, interval="annual")
+    new_id = change["subscription_id"]
+    ctx.fake.authenticate_subscription(new_id)
+    autopay.confirm(checkout_for(change), ctx.fake.subscriptions[new_id])
+    ctx.starts_at = checkout_for(change).starts_at
+    ctx.base = ctx.starts_at
+    ctx.change_id = new_id
+    ctx.sub_id = sub_id
+
+
+def setup_state(name, ctx):
+    workspace = ctx.workspace
+    if name == "awaiting":
+        services.get_subscription(workspace)
+    elif name == "awaiting_checkout":
+        ctx.sub_id = start_plan(workspace)["subscription_id"]
+    elif name == "trial_paid":
+        buy_trial(workspace, ctx.fake)
+    elif name == "trial_free":
+        services.get_subscription(workspace)
+        Subscription.objects.filter(workspace=workspace).update(
+            status="trialing", trial_ends_at=timezone.now() + timedelta(days=14)
+        )
+    elif name == "trial_checkout":
+        buy_trial(workspace, ctx.fake)
+        ctx.sub_id = start_plan(workspace)["subscription_id"]
+    elif name == "retry":
+        _legacy(ctx)
+        post_webhook(
+            ctx.client, subscription_event("subscription.pending", ctx.sub_id), event_id="setup"
+        )
+        assert ctx.row().status == "pending"
+    elif name == "active_autopay":
+        _legacy(ctx)
+    elif name == "active_unpaid":
+        _legacy(ctx, paid=False)
+    elif name == "active_prepaid":
+        make_razorpay_prepaid_active(workspace, days_left=10)
+    elif name == "offer_month":
+        buy_trial(workspace, ctx.fake)
+        session = start_plan(workspace)
+        ctx.sub_id = session["subscription_id"]
+        entity = ctx.fake.authenticate_subscription(ctx.sub_id)
+        autopay.confirm(checkout_for(session), entity)
+    elif name == "active_cancelling":
+        _legacy(ctx, cancel_at_period_end=True)
+    elif name == "active_with_change":
+        _change_scheduled(ctx)
+    elif name == "change_pending":
+        _change_scheduled(ctx)
+        autopay.end_cancelled_autopay(now=ctx.starts_at + timedelta(minutes=1))
+        ctx.sub_id = ctx.change_id
+        assert ctx.row().status == "pending"
+    elif name in ("halted", "cancelled", "expired"):
+        _legacy(ctx, status=name)
+    else:
+        raise AssertionError(name)
+
+
+# --- Events ----------------------------------------------------------------------------------
+
+
+def _plan_id(ctx):
+    remote = ctx.fake.subscriptions.get(ctx.sub_id) or {}
+    return remote.get("plan_id", "plan_test_complete_monthly")
+
+
+def _webhook(ctx, event, *, status, paid_count, payment=None, current=True):
+    start = timezone.now().replace(microsecond=0) + timedelta(minutes=1)
+    body = subscription_event(
+        event,
+        ctx.sub_id,
+        plan_id=_plan_id(ctx),
+        status=status,
+        current_start=ts(start) if current else None,
+        current_end=ts(start + timedelta(days=31)) if current else None,
+        payment=payment,
+    )
+    body["payload"]["subscription"]["entity"]["paid_count"] = paid_count
+    post_webhook(ctx.client, body, event_id=ctx.event_id())
+
+
+def _payment(ctx, status="captured"):
+    payment = charge_payment(f"pay_evt_{ctx.workspace.pk.hex[:8]}", 199_900, ctx.sub_id)
+    payment["status"] = status
+    return payment
+
+
+def run_event(name, ctx):
+    if name == "authenticated":
+        _webhook(
+            ctx, "subscription.authenticated", status="authenticated", paid_count=0, current=False
+        )
+    elif name == "activated":
+        _webhook(ctx, "subscription.activated", status="active", paid_count=1)
+    elif name == "charged":
+        _webhook(ctx, "subscription.charged", status="active", paid_count=1, payment=_payment(ctx))
+    elif name == "charged_uncaptured":
+        _webhook(
+            ctx,
+            "subscription.charged",
+            status="active",
+            paid_count=1,
+            payment=_payment(ctx, "failed"),
+        )
+    elif name in ("pending", "halted", "cancelled", "completed"):
+        _webhook(ctx, f"subscription.{name}", status=name, paid_count=1, current=False)
+    elif name == "verify_paid":
+        if ctx.fake.subscriptions[ctx.sub_id]["status"] == "created":
+            checkout = AutopayCheckout.objects.get(razorpay_subscription_id=ctx.sub_id)
+            ctx.fake.authenticate_subscription(
+                ctx.sub_id,
+                status="authenticated" if checkout.is_offer else "active",
+                payment_id="pay_verify",
+            )
+        verify(api(ctx.owner, ctx.workspace), ctx.sub_id, "pay_verify")
+    elif name == "checkout_started":
+        with contextlib.suppress(services.SubscriptionAlreadyActive):
+            start_plan(ctx.workspace, plan="seller")
+    elif name == "checkout_then_pending":
+        session = start_plan(ctx.workspace, plan="seller")
+        ctx.sub_id = session["subscription_id"]
+        _webhook(ctx, "subscription.pending", status="pending", paid_count=0, current=False)
+    elif name == "abandoned":
+        AutopayCheckout.objects.filter(razorpay_subscription_id=ctx.sub_id).update(
+            created_at=timezone.now() - timedelta(hours=25)
+        )
+        tasks.reconcile_autopay_checkouts()
+    elif name == "grace_expiry":
+        autopay.end_cancelled_autopay(now=ctx.base + GRACE + timedelta(hours=1))
+    elif name == "trial_expiry":
+        services.expire_trials(now=timezone.now() + timedelta(days=30))
+    elif name == "prepaid_expiry":
+        services.expire_prepaid(now=timezone.now() + timedelta(days=400))
+    elif name == "period_end":
+        row = ctx.row()
+        ctx.fake.subscriptions.setdefault(ctx.sub_id, {"id": ctx.sub_id})["status"] = "cancelled"
+        autopay.end_cancelled_autopay(now=row.current_period_end + timedelta(minutes=1))
+    elif name.startswith("change_due_"):
+        new = ctx.fake.subscriptions[ctx.change_id]
+        if name == "change_due_paid":
+            new.update(
+                status="active",
+                paid_count=1,
+                current_start=ts(ctx.starts_at),
+                current_end=ts(ctx.starts_at + timedelta(days=365)),
+            )
+        elif name == "change_due_ended":
+            new["status"] = "halted"
+            ctx.fake.subscriptions[ctx.sub_id]["status"] = "cancelled"
+        autopay.end_cancelled_autopay(now=ctx.starts_at + timedelta(minutes=1))
+    else:
+        raise AssertionError(name)
+
+
+# --- The table (mirrors docs/contracts/billing-paid-trial.md, "State machine") ---------------
+
+TABLE = [
+    # state, event, status after, invoices issued, grace after
+    ("awaiting", "checkout_started", "awaiting_payment", 0, "none"),
+    ("awaiting", "charged", "awaiting_payment", 0, "none"),  # unknown subscription: ignored
+    ("awaiting", "trial_expiry", "awaiting_payment", 0, "none"),
+    ("awaiting", "grace_expiry", "awaiting_payment", 0, "none"),
+    ("awaiting_checkout", "authenticated", "awaiting_payment", 0, "none"),
+    ("awaiting_checkout", "activated", "awaiting_payment", 0, "none"),
+    ("awaiting_checkout", "charged", "active", 1, "none"),
+    ("awaiting_checkout", "charged_uncaptured", "awaiting_payment", 0, "none"),
+    ("awaiting_checkout", "pending", "awaiting_payment", 0, "none"),
+    ("awaiting_checkout", "halted", "awaiting_payment", 0, "none"),
+    ("awaiting_checkout", "cancelled", "awaiting_payment", 0, "none"),
+    ("awaiting_checkout", "completed", "awaiting_payment", 0, "none"),
+    ("awaiting_checkout", "verify_paid", "active", 1, "none"),
+    ("awaiting_checkout", "abandoned", "awaiting_payment", 0, "none"),
+    ("trial_paid", "checkout_started", "pending", 0, "none"),
+    ("trial_paid", "trial_expiry", "expired", 0, "none"),
+    ("trial_paid", "grace_expiry", "trialing", 0, "none"),
+    ("trial_paid", "charged", "trialing", 0, "none"),  # unknown subscription: ignored
+    ("trial_free", "checkout_started", "pending", 0, "none"),
+    ("trial_free", "trial_expiry", "expired", 0, "none"),
+    ("trial_checkout", "authenticated", "pending", 0, "none"),
+    ("trial_checkout", "verify_paid", "active", 1, "none"),
+    ("trial_checkout", "charged_uncaptured", "pending", 0, "none"),
+    ("trial_checkout", "pending", "pending", 0, "none"),
+    ("trial_checkout", "halted", "pending", 0, "none"),
+    ("trial_checkout", "cancelled", "trialing", 0, "none"),
+    ("trial_checkout", "abandoned", "trialing", 0, "none"),
+    ("trial_checkout", "trial_expiry", "expired", 0, "none"),
+    ("trial_checkout", "grace_expiry", "pending", 0, "none"),
+    ("retry", "authenticated", "pending", 0, "same"),
+    ("retry", "activated", "pending", 0, "same"),
+    ("retry", "charged", "active", 1, "none"),
+    ("retry", "charged_uncaptured", "pending", 0, "same"),
+    ("retry", "pending", "pending", 0, "same"),
+    ("retry", "halted", "halted", 0, "none"),
+    ("retry", "cancelled", "cancelled", 0, "none"),
+    ("retry", "checkout_started", "pending", 0, "same"),
+    ("retry", "grace_expiry", "halted", 0, "none"),
+    ("change_pending", "activated", "pending", 0, "same"),
+    ("change_pending", "charged", "active", 1, "none"),
+    ("change_pending", "halted", "halted", 0, "none"),
+    ("change_pending", "grace_expiry", "halted", 0, "none"),
+    ("active_autopay", "authenticated", "active", 0, "none"),
+    ("active_autopay", "activated", "active", 0, "none"),
+    ("active_autopay", "charged", "active", 1, "none"),
+    ("active_autopay", "charged_uncaptured", "active", 0, "none"),
+    ("active_autopay", "pending", "pending", 0, "set"),
+    ("active_autopay", "halted", "halted", 0, "none"),
+    ("active_autopay", "cancelled", "active", 0, "none"),
+    ("active_autopay", "completed", "active", 0, "none"),
+    ("active_autopay", "checkout_started", "active", 0, "none"),
+    ("active_autopay", "grace_expiry", "active", 0, "none"),
+    ("active_autopay", "trial_expiry", "active", 0, "none"),
+    ("active_unpaid", "cancelled", "cancelled", 0, "none"),
+    ("active_unpaid", "halted", "halted", 0, "none"),
+    ("active_prepaid", "checkout_started", "active", 0, "none"),
+    ("active_prepaid", "prepaid_expiry", "expired", 0, "none"),
+    ("active_prepaid", "charged", "active", 0, "none"),  # unknown subscription: ignored
+    ("offer_month", "authenticated", "active", 0, "none"),
+    ("offer_month", "activated", "active", 0, "none"),
+    ("offer_month", "cancelled", "active", 0, "none"),
+    ("offer_month", "pending", "pending", 0, "set"),
+    ("offer_month", "charged", "active", 1, "none"),
+    ("offer_month", "grace_expiry", "active", 0, "none"),
+    ("active_cancelling", "halted", "active", 0, "none"),
+    ("active_cancelling", "pending", "active", 0, "none"),
+    ("active_cancelling", "cancelled", "active", 0, "none"),
+    ("active_cancelling", "period_end", "cancelled", 0, "none"),
+    ("active_with_change", "cancelled", "active", 0, "none"),
+    ("active_with_change", "change_due_paid", "active", 0, "none"),
+    ("active_with_change", "change_due_unpaid", "pending", 0, "set"),
+    ("active_with_change", "change_due_ended", "cancelled", 0, "none"),
+    ("halted", "authenticated", "halted", 0, "none"),
+    ("halted", "activated", "halted", 0, "none"),
+    ("halted", "pending", "halted", 0, "none"),
+    ("halted", "charged", "active", 1, "none"),
+    ("halted", "cancelled", "cancelled", 0, "none"),
+    ("halted", "checkout_started", "halted", 0, "none"),
+    ("halted", "checkout_then_pending", "halted", 0, "none"),
+    ("cancelled", "activated", "cancelled", 0, "none"),
+    ("cancelled", "pending", "cancelled", 0, "none"),
+    ("cancelled", "halted", "cancelled", 0, "none"),
+    ("cancelled", "charged", "active", 1, "none"),  # a delayed paid charge: runs to its end
+    ("cancelled", "checkout_started", "cancelled", 0, "none"),
+    ("expired", "activated", "expired", 0, "none"),
+    ("expired", "pending", "expired", 0, "none"),
+    ("expired", "charged", "active", 1, "none"),
+    ("expired", "trial_expiry", "expired", 0, "none"),
+]
+
+
+@pytest.mark.parametrize(
+    "state, event, status, invoices, grace",
+    TABLE,
+    ids=[f"{row[0]}--{row[1]}" for row in TABLE],
+)
+def test_state_machine(fake_razorpay, client, state, event, status, invoices, grace):
+    workspace, owner = new_business(f"{state} {event}")
+    ctx = Ctx(workspace=workspace, owner=owner, fake=fake_razorpay, client=client)
+    setup_state(state, ctx)
+    before = ctx.row()
+    invoices_before = Invoice.objects.filter(workspace=workspace).count()
+
+    run_event(event, ctx)
+    if event != "checkout_then_pending":
+        run_event(event, ctx)  # delivered (or run) twice
+
+    after = ctx.row()
+    assert after.status == status, (state, event, after.status)
+    assert Invoice.objects.filter(workspace=workspace).count() - invoices_before == invoices
+    if grace == "none":
+        assert after.payment_grace_ends_at is None
+    elif grace == "set":
+        assert after.payment_grace_ends_at is not None
+    else:
+        assert after.payment_grace_ends_at == before.payment_grace_ends_at
+    entitlements.clear_cache(workspace)
+    granted = entitlements.get_entitlements(workspace)
+    assert (not granted.restricted) == (status in ENTITLED)
+    assert entitlements.can_send(workspace) == (status != "awaiting_payment")
+    if (
+        before.status == after.status == "active"
+        and before.razorpay_subscription_id == after.razorpay_subscription_id
+        and before.current_period_end is not None
+    ):
+        # A paying customer's paid period never shrinks because of a late or repeated event.
+        assert after.current_period_end >= before.current_period_end
+
+
+def test_the_table_covers_every_state_and_event_of_the_contract():
+    states = {row[0] for row in TABLE}
+    events = {row[1] for row in TABLE}
+    assert states >= {
+        "awaiting",
+        "awaiting_checkout",
+        "trial_paid",
+        "trial_free",
+        "trial_checkout",
+        "retry",
+        "change_pending",
+        "active_autopay",
+        "active_prepaid",
+        "offer_month",
+        "active_cancelling",
+        "active_with_change",
+        "halted",
+        "cancelled",
+        "expired",
+    }
+    assert events >= {
+        "authenticated",
+        "activated",
+        "charged",
+        "charged_uncaptured",
+        "pending",
+        "halted",
+        "cancelled",
+        "completed",
+        "checkout_started",
+        "abandoned",
+        "verify_paid",
+        "change_due_paid",
+        "change_due_unpaid",
+        "change_due_ended",
+        "grace_expiry",
+        "trial_expiry",
+        "prepaid_expiry",
+        "period_end",
+    }
