@@ -7,6 +7,7 @@ import { server } from '../../../mocks/node'
 import { apiUrl, http } from '../../../mocks/utils'
 import { annualSavingPercent, parsePublicPlans, parseTrial, publicPlansUrl } from '../lib/pricing'
 import { fixtureAnnual, fixtureMonthly, fixtureTrial, publicPlansBody, publicPlansHandler } from '../lib/publicPlansFixture'
+import { annualPlanNote, firstMonthSubtotalPaise, monthlyPlanNote } from '../lib/trialCopy'
 import { CostCalculator } from '../../pricing-calculator/CostCalculator'
 import { Pricing } from './Pricing'
 
@@ -73,7 +74,9 @@ describe('Pricing', () => {
     await screen.findAllByTestId('plan-price')
     expect(shownPrices()).toEqual(annualPerMonth)
     expect(screen.queryByTestId('plan-price-placeholder')).not.toBeInTheDocument()
-    expect(screen.getByText(`Billed ${formatINR(annual('complete'))} yearly by auto-pay`)).toBeInTheDocument()
+    expect(
+      screen.getByText(`Billed ${formatINR(annual('complete'))} yearly by auto-pay. The 50% first-month discount is for monthly plans.`),
+    ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Annual · Save 20%' })).toBeInTheDocument()
   })
 
@@ -305,6 +308,84 @@ describe('Pricing: the paid trial', () => {
     render(<Pricing />)
     expect(await within(panel()).findByText('14-day trial for ₹99 plus GST')).toBeInTheDocument()
     expect(panel()).toHaveTextContent('Subscribe monthly to any plan during the trial. You pay')
+  })
+})
+
+describe('Pricing: the first-month offer on the plan cards', () => {
+  const notes = () => screen.getAllByTestId('plan-note').map((note) => note.textContent)
+
+  it('shows the discounted first month, then the full monthly price by auto-pay', async () => {
+    mockReducedMotion(true)
+    server.use(publicPlans())
+    await renderWithPrices()
+    fireEvent.click(screen.getByRole('button', { name: 'Monthly' }))
+
+    // Marketer ₹999, Seller ₹1,499, Complete ₹1,999 a month at 50% off the first month.
+    expect(notes()).toEqual([
+      'First month ₹499.50 after the trial, then ₹999/month by auto-pay',
+      'First month ₹749.50 after the trial, then ₹1,499/month by auto-pay',
+      'First month ₹999.50 after the trial, then ₹1,999/month by auto-pay',
+    ])
+    expect(document.body.textContent).not.toMatch(/free trial|no card/i)
+  })
+
+  it('says on the annual view (where the section opens) that the discount is for monthly plans', async () => {
+    mockReducedMotion(true)
+    server.use(publicPlans())
+    await renderWithPrices()
+
+    expect(screen.getByRole('button', { name: /Annual/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(notes()).toEqual(
+      plans.map(
+        (plan) =>
+          `Billed ${formatINR(fixtureAnnual[plan.id])} yearly by auto-pay. The 50% first-month discount is for monthly plans.`,
+      ),
+    )
+  })
+
+  it('adds "plus GST" to the offer only when GST is charged', async () => {
+    mockReducedMotion(true)
+    server.use(
+      http.untyped.get(apiUrl('/api/v1/billing/public-plans/'), () =>
+        HttpResponse.json({ ...publicPlansBody(), gst_rate_percent: 18 }),
+      ),
+    )
+    await renderWithPrices()
+    fireEvent.click(screen.getByRole('button', { name: 'Monthly' }))
+    expect(notes()[2]).toBe('First month ₹999.50 after the trial, then ₹1,999/month by auto-pay, plus GST')
+  })
+
+  it('bills without an offer when the trial is off sale or the prices are still loading', async () => {
+    mockReducedMotion(true)
+    server.use(publicPlans({}, { trial: null }))
+    render(<Pricing />)
+    expect(notes()).toEqual(plans.map(() => 'Price shown after sign-up'))
+
+    await screen.findAllByTestId('plan-price')
+    expect(notes()).toEqual(plans.map((plan) => `Billed ${formatINR(fixtureAnnual[plan.id])} yearly by auto-pay`))
+    fireEvent.click(screen.getByRole('button', { name: 'Monthly' }))
+    expect(notes()).toEqual(plans.map(() => 'Billed monthly by auto-pay'))
+  })
+})
+
+describe('first-month offer amounts', () => {
+  const trial = { price: 99, days: 14, firstMonthDiscountPercent: 50, offerDaysAfterTrial: 7 }
+
+  it('rounds the discount half up to the paisa, like the backend', () => {
+    expect(firstMonthSubtotalPaise(199_900, 50)).toBe(99_950)
+    // 99,901 × 50% = 49,950.5 paise off, rounded up to 49,951: ₹499.50 left (flooring would leave ₹499.51).
+    expect(firstMonthSubtotalPaise(99_901, 50)).toBe(49_950)
+    // 1,499 × 33% = 494.67 → 495 off.
+    expect(firstMonthSubtotalPaise(1_499, 33)).toBe(1_004)
+    expect(firstMonthSubtotalPaise(100_000, 90)).toBe(10_000)
+  })
+
+  it('shows no offer below ₹1, and paise only when there are any', () => {
+    expect(monthlyPlanNote(1.5, trial, 0)).toBe('Billed monthly by auto-pay')
+    expect(monthlyPlanNote(2, trial, 0)).toBe('First month ₹1 after the trial, then ₹2/month by auto-pay')
+    expect(monthlyPlanNote(999.01, trial, 0)).toBe('First month ₹499.50 after the trial, then ₹999.01/month by auto-pay')
+    expect(monthlyPlanNote(999, null, 18)).toBe('Billed monthly by auto-pay')
+    expect(annualPlanNote(9590, null)).toBe('Billed ₹9,590 yearly by auto-pay')
   })
 })
 
