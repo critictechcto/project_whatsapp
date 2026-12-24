@@ -378,19 +378,23 @@ Every change of `Subscription.status` goes through `apps/billing/transitions.py`
   activated subscription (never a checkout in progress, never a halted one) to `pending` until
   `payment_grace_ends_at` = the later of the paid period's end and the failure (Razorpay's
   event time) + 4 days (Razorpay retries on T+1..T+3, plus a day for a slow webhook). It is set
-  once and never moved, by later events or by new checkouts. A plan change whose first charge
-  isn't captured when it starts gets the same grace from its start. The hourly
-  `billing.end_cancelled_autopay` halts `pending` rows past it, and gives a deadline to any
-  activated `pending` row that has none (rows from before this rule: also the data migration
-  `0017_backfill_payment_grace`).
+  once and never moved while `pending`, by later events or by new checkouts (a deadline left on
+  an `active` row by older code is replaced). A plan change whose first charge isn't captured
+  when it starts gets the same grace from its start. At a grace's end the hourly
+  `billing.end_cancelled_autopay` asks Razorpay first: a paid retry whose webhook was lost is
+  recorded (invoice and period); otherwise the row is `halted`. If Razorpay can't be reached
+  it tries again each hour and halts anyway 24 hours after the deadline. It also gives a
+  deadline (now + 4 days) to any activated `pending` row that has none (rows from before this
+  rule: also the data migration `0017_backfill_payment_grace`).
 - **A failure never takes away a paid period.** `pending`/`halted` are ignored while the
   running period is covered by a captured payment's invoice, and when Razorpay created the
   failure at or before the last captured charge (`Subscription.last_charged_at`): a redelivered
   old failure changes nothing.
 - **Access never outlasts the paid period by more than the grace, even with no webhooks.**
   Every hour, an active auto-pay plan whose period ended more than 2 hours ago is checked at
-  Razorpay: a newer paid cycle (a paid invoice with a captured payment we haven't recorded) is
-  recorded as usual; a subscription Razorpay ended is `expired`; anything else (no answer,
+  Razorpay: a payment for the new cycle (a paid invoice we haven't recorded, with a captured
+  payment, starting no earlier than the period end, of exactly the plan's charge; an older
+  cycle's unrecorded payment never pays a new one) is recorded as usual; a subscription Razorpay ended is `expired`; anything else (no answer,
   `pending`, `halted`, `paused`) starts the grace from the period end. This covers the offer
   month whose first full charge never arrives. A plan cancelled at period end ends when its
   period is over and Razorpay shows it cancelled, completed, expired, halted, pending or paused.
@@ -424,8 +428,14 @@ Every change of `Subscription.status` goes through `apps/billing/transitions.py`
   without a checkout, prepaid). Every webhook may arrive twice or out of order; tasks may run
   twice. The outcome is the same.
 - The admin shows a subscription's billing fields read-only; "End access now" (an admin
-  action) ends access through `end_access`. Giving access by hand isn't possible: the business
-  pays.
+  action) ends access (`cancelled`), drops waiting plan changes and cancels the auto-pay at
+  Razorpay (recorded, retried until confirmed). A charge that still arrives afterwards is
+  refunded as a stray payment and never restores the plan. Giving access by hand isn't
+  possible: the business pays.
+- A plan change takes over only while the workspace is still on the subscription it replaces
+  (otherwise it is dropped and cancelled); a new immediate checkout drops waiting changes. A
+  change Razorpay doesn't know is dropped; one that can't be checked for a whole grace takes
+  over unpaid, so its grace ends it.
 
 Entitled (plan features and limits): `trialing`, `pending`, `active`. Restricted: `halted`,
 `cancelled`, `expired`, and `awaiting_payment` (one WhatsApp number). Sending: every status but
