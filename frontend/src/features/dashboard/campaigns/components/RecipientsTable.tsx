@@ -3,6 +3,7 @@ import { api, unwrap } from '../../../../api/client'
 import { errorMessage } from '../../../../api/errors'
 import { useCursorQuery } from '../../../../api/pagination'
 import { EmptyState, StatusBadge, statusInfo, Table, Tabs, type Column, type TabOption } from '../../../../components/app'
+import { describeDeliveryError } from '../../../../components/app/whatsapp/deliveryError'
 import { formatDateTime } from '../../../../lib/datetime'
 import { useWorkspace } from '../../../../lib/workspace'
 import { campaignKeys, recipientStatuses, type CampaignRecipient, type CampaignStatus, type RecipientStatus } from '../api'
@@ -48,7 +49,9 @@ export function RecipientsTable({ campaignId, campaignStatus }: { campaignId: st
         return detail ? (
           <span className="text-[13px] leading-5 text-ink-2">
             {detail}
-            {recipient.error_code && <span className="ml-1.5 font-mono text-[11.5px] text-muted">({recipient.error_code})</span>}
+            {recipient.error_code && !describeDeliveryError(recipient.error_code).notSent && (
+              <span className="ml-1.5 font-mono text-[11.5px] text-muted">({recipient.error_code})</span>
+            )}
           </span>
         ) : (
           <span className="text-muted">—</span>

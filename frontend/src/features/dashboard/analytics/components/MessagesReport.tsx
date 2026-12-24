@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { EmptyState, LazyTrendChart, Table, type Column } from '../../../../components/app'
 import { cn } from '../../../../lib/cn'
 import { useMessagesReport } from '../api'
-import { categoryLabel, failureCodeLabels, failureLabel, formatNumber, formatRate, sourceLabel } from '../format'
+import { categoryLabel, failureCodeLabels, failureLabel, formatNumber, formatRate, NOT_SENT_CODES, sourceLabel } from '../format'
 import { formatDayLabel, formatRangeLabel } from '../range'
 import type { Schemas } from '../../../../api/types'
 import type { DateRange } from '../range'
@@ -155,7 +155,7 @@ export function MessagesReport({ range }: { range: DateRange }) {
               <li key={row.error_code || 'unknown'} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
                 <div className="min-w-0 flex-1">
                   <p className="text-sm text-ink">{failureLabel(row.error_code)}</p>
-                  {row.error_code && row.error_code in failureCodeLabels && <p className="font-mono text-[12px] text-muted">Code {row.error_code}</p>}
+                  {row.error_code && row.error_code in failureCodeLabels && !NOT_SENT_CODES.has(row.error_code) && <p className="font-mono text-[12px] text-muted">Code {row.error_code}</p>}
                 </div>
                 <div className="flex items-center gap-3 sm:w-64">
                   <ShareBar value={row.count} max={failureMax} tone="signal" />

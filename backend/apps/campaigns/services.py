@@ -59,8 +59,16 @@ POLICY_SKIP_CODES = {
     "contact_opted_out": SkipReason.OPTED_OUT,
     "marketing_opt_in_required": SkipReason.NOT_OPTED_IN,
 }
+# A running or due campaign when the workspace's access ended (billing-paid-trial.md, "When
+# access ends"): paused, never failed, so it can be resumed on a new plan.
+PLAN_ENDED_PAUSED = (
+    "Your plan has ended, so sending was paused. Choose a plan to send the rest of this campaign."
+)
+TRIAL_REQUIRED_PAUSED = "Start your trial to send messages. Sending was paused."
 # Dispatch-time failures that stop the whole campaign.
 BLOCKING_ERROR_MESSAGES = {
+    "plan_ended": PLAN_ENDED_PAUSED,
+    "trial_required": TRIAL_REQUIRED_PAUSED,
     "template_not_approved": "The template is no longer approved by Meta. Sending was paused.",
     "whatsapp_not_connected": "The WhatsApp Business Account must be reconnected. Sending was "
     "paused.",
@@ -91,11 +99,6 @@ SCHEDULING_NOT_AVAILABLE = "Scheduling campaigns isn't included in your plan. Up
 SCHEDULED_START_BLOCKED = (
     "This campaign didn't start at its scheduled time because scheduled campaigns aren't "
     "included in your current plan. Resume it to send now, or upgrade to keep scheduling."
-)
-# A running or due campaign when the workspace's access ended (billing-paid-trial.md, "When
-# access ends"): paused, never failed, so it can be resumed on a new plan.
-PLAN_ENDED_PAUSED = (
-    "Your plan has ended, so sending was paused. Choose a plan to send the rest of this campaign."
 )
 CAMPAIGNS_START_BLOCKED = (
     "This campaign didn't start at its scheduled time because campaigns aren't included in your "

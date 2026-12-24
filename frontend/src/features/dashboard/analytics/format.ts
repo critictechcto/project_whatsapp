@@ -53,7 +53,13 @@ export const failureCodeLabels: Record<string, string> = {
   '131050': 'Customer stopped marketing messages',
   '131056': 'Too many messages to the same number (pair rate limit)',
   '130472': "Customer's number is part of a Meta experiment",
+  // Stopped by UpChatz before reaching WhatsApp (billing-paid-trial.md, "When access ends").
+  plan_ended: 'Not sent: your plan had ended',
+  trial_required: "Not sent: the trial or a plan wasn't paid yet",
 }
+
+/** Codes of messages UpChatz stopped itself: not WhatsApp errors, so no code is shown. */
+export const NOT_SENT_CODES: ReadonlySet<string> = new Set(['plan_ended', 'trial_required'])
 
 /** Label of a failure code; unknown codes show the raw code. */
 export function failureLabel(code: string): string {
