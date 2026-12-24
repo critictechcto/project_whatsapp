@@ -518,3 +518,17 @@ def test_subscription_status_is_read_only_in_admin(rf, admin_user):
     for field in ("status", "payment_grace_ends_at", "current_period_end", "cancel_at_period_end"):
         assert field in readonly
     assert "end_access_now" in model_admin.get_actions(request)
+
+
+def test_a_retry_without_a_deadline_gets_one_from_the_hourly_task():
+    """Rolling deploy: a row old code moved to pending (no grace) still ends."""
+    workspace, _ = new_business()
+    legacy(workspace, ended_ago=timedelta(hours=1), status="pending")
+    assert subscription_row(workspace).payment_grace_ends_at is None
+
+    autopay.end_cancelled_autopay()
+
+    deadline = subscription_row(workspace).payment_grace_ends_at
+    assert deadline is not None
+    autopay.end_cancelled_autopay(now=deadline + timedelta(minutes=1))
+    assert subscription_row(workspace).status == "halted"
