@@ -13,11 +13,62 @@ concurrency:
 permissions:
   contents: read
 
+# Backend test shards by folder (relative to backend/). The "Every test is in exactly one shard"
+# step fails when a folder is missing or listed twice. Keep testpaths in pyproject.toml covered.
+env:
+  SHARD_1: apps/billing apps/accounts apps/tenants apps/analytics apps/developer_api common config
+  SHARD_2: apps/inbox apps/automations apps/campaigns apps/contacts apps/message_templates apps/webhooks apps/whatsapp
+  SHARD_3: apps/orders apps/payments apps/shop apps/catalog apps/offers apps/seller_alerts tests
+
 jobs:
-  backend:
-    name: Backend checks and tests
+  backend-checks:
+    name: Backend checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv python install
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+        if: ${{ !cancelled() }}
+      - run: uv run python manage.py makemigrations --check --dry-run
+        if: ${{ !cancelled() }}
+      - name: OpenAPI schema is valid and up to date
+        if: ${{ !cancelled() }}
+        run: |
+          uv run python manage.py spectacular --validate --fail-on-warn --file openapi.yml
+          git diff --exit-code -- openapi.yml
+      - name: Every test is in exactly one shard
+        if: ${{ !cancelled() }}
+        run: |
+          count() { uv run pytest --collect-only -q -p no:cacheprovider "$@" | grep -c '::' || true; }
+          total=$(count)
+          s1=$(count $SHARD_1); s2=$(count $SHARD_2); s3=$(count $SHARD_3)
+          together=$(count $SHARD_1 $SHARD_2 $SHARD_3)
+          echo "::notice title=Backend shards::all $total = $s1 + $s2 + $s3 (together $together)"
+          if [ "$total" -eq 0 ] || [ "$total" -ne $((s1 + s2 + s3)) ] || [ "$total" -ne "$together" ]; then
+            echo "::error title=Backend shards::The shards don't cover every test exactly once"
+            exit 1
+          fi
+
+  backend-tests:
+    name: Backend tests ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     defaults:
       run:
         working-directory: backend
@@ -56,18 +107,11 @@ jobs:
           cache-dependency-glob: backend/uv.lock
       - run: uv python install
       - run: uv sync --locked
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
+      - name: Tests (shard ${{ matrix.shard }})
+        run: uv run pytest --create-db -o junit_family=xunit1 --junitxml=junit.xml ${{ env[format('SHARD_{0}', matrix.shard)] }}
+      - name: Test results as annotations
         if: ${{ !cancelled() }}
-      - run: uv run python manage.py makemigrations --check --dry-run
-        if: ${{ !cancelled() }}
-      - name: OpenAPI schema is valid and up to date
-        if: ${{ !cancelled() }}
-        run: |
-          uv run python manage.py spectacular --validate --fail-on-warn --file openapi.yml
-          git diff --exit-code -- openapi.yml
-      - run: uv run pytest --create-db
-        if: ${{ !cancelled() }}
+        run: python3 ../.github/scripts/junit_annotations.py junit.xml "Backend tests ${{ matrix.shard }}" backend/
 
   frontend:
     name: Frontend ${{ matrix.check }}
@@ -94,3 +138,10 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run ${{ matrix.check }}
+        if: ${{ matrix.check != 'test' }}
+      - name: Tests
+        if: ${{ matrix.check == 'test' }}
+        run: npm run test -- --reporter=default --reporter=junit --outputFile.junit=junit.xml
+      - name: Test results as annotations
+        if: ${{ matrix.check == 'test' && !cancelled() }}
+        run: python3 ../.github/scripts/junit_annotations.py junit.xml "Frontend tests" frontend/
