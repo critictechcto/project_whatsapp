@@ -1,5 +1,5 @@
 import { http as mswHttp, type HttpHandler } from 'msw'
-import { mockCanSend, mockHasFeature } from '../../features/dashboard/billing/mocks'
+import { mockHasFeature, mockSendBlockReason } from '../../features/dashboard/billing/mocks'
 import { apiUrl, authorize, errorResponse } from '../utils'
 
 /**
@@ -26,13 +26,16 @@ function gate(feature: Feature) {
 }
 
 /**
- * Before the trial or a plan is paid (`awaiting_payment`), the one sending path refuses with 409
- * `trial_required` (`apps.inbox.sending`).
+ * The one sending path (`apps.inbox.sending`) refuses with 409 `trial_required` before the trial or a
+ * plan is paid (`awaiting_payment`) and `plan_ended` once access has ended (halted, cancelled, expired).
  */
 function sendGate({ request }: { request: Request }) {
   const ctx = authorize(request)
-  if (ctx instanceof Response || mockCanSend(ctx.workspace.id)) return undefined
-  return errorResponse(409, 'trial_required', 'Start your trial to send messages.')
+  if (ctx instanceof Response) return undefined
+  const reason = mockSendBlockReason(ctx.workspace.id)
+  if (reason === 'trial_required') return errorResponse(409, 'trial_required', 'Start your trial to send messages.')
+  if (reason === 'plan_ended') return errorResponse(409, 'plan_ended', 'Your plan has ended. Choose a plan to reply.')
+  return undefined
 }
 
 /** Without `commerce`: the catalog, store, orders and offers endpoints. */

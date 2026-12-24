@@ -18,15 +18,32 @@ export function isAwaitingPayment(subscription: Pick<Subscription, 'status'> | u
   return subscription?.status === 'awaiting_payment'
 }
 
+/** Statuses whose access has ended (docs/contracts/billing-paid-trial.md, "When access ends"). */
+const ACCESS_ENDED: ReadonlySet<string> = new Set(['halted', 'cancelled', 'expired'])
+
+/** Why nothing can be sent: before the first payment, or once the plan has ended. */
+export type SendBlockReason = 'trial_required' | 'plan_ended'
+
 /**
- * Whether the workspace may send messages: `can_send` from the API, with the status as a fallback
- * for a response without it. Unknown (not loaded) counts as allowed; the API still refuses with 409
- * `trial_required`.
+ * Why the workspace can't send, or null when it can: `send_block_reason` from the API, with the
+ * status as a fallback for a response without it. Unknown (not loaded) counts as allowed; the API
+ * still refuses with 409 `trial_required` / `plan_ended`.
  */
-export function canSend(subscription: Pick<Subscription, 'status' | 'can_send'> | undefined): boolean {
+export function sendBlockReason(
+  subscription: Pick<Subscription, 'status' | 'can_send' | 'send_block_reason'> | undefined,
+): SendBlockReason | null {
+  if (!subscription) return null
+  if (subscription.send_block_reason !== undefined) return subscription.send_block_reason ?? null
+  if (subscription.can_send === true) return null
+  if (isAwaitingPayment(subscription)) return 'trial_required'
+  return ACCESS_ENDED.has(subscription.status) ? 'plan_ended' : null
+}
+
+/** Whether the workspace may send messages (see `sendBlockReason`). */
+export function canSend(subscription: Pick<Subscription, 'status' | 'can_send' | 'send_block_reason'> | undefined): boolean {
   if (!subscription) return true
   if (typeof subscription.can_send === 'boolean') return subscription.can_send
-  return !isAwaitingPayment(subscription)
+  return sendBlockReason(subscription) === null
 }
 
 /**

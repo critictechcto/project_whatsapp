@@ -62,7 +62,7 @@ export function CancelSubscriptionDialog({
         {
           value: false,
           title: 'Immediately',
-          description: `Paid features stop now. For questions about the unused period, email ${site.email.support}.`,
+          description: `Paid features and replies to customers stop now. For questions about the unused period, email ${site.email.support}.`,
         },
       ]
 

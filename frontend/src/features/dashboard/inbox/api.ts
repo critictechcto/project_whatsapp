@@ -63,6 +63,7 @@ export const sendErrorCopy: Record<string, string> = {
   quota_exceeded: "You've reached a limit of your plan. Upgrade the plan to keep going.",
   insufficient_role: "Your role in this workspace can't send messages.",
   trial_required: 'Start your trial to send messages. Nothing is sent until the trial or a plan is paid.',
+  plan_ended: 'Your plan has ended, so this message was not sent. Choose a plan to reply.',
   network_error: 'Could not reach the server. Check your connection and retry.',
 }
 

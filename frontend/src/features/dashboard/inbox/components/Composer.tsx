@@ -5,7 +5,7 @@ import { Button } from '../../../../components/app/Button'
 import { cn } from '../../../../lib/cn'
 import { useWorkspace } from '../../../../lib/workspace'
 import { useSendGate } from '../../billing/sendGate'
-import { SendBlockedNotice } from '../../billing/TrialGate'
+import { PlanEndedNotice, SendBlockedNotice } from '../../billing/TrialGate'
 import {
   attachmentAccept,
   formatBytes,
@@ -53,8 +53,10 @@ export function Composer({ conversation, now, send, onOpenTemplate }: ComposerPr
   const uploadRef = useRef<AbortController | null>(null)
   const closedNoticeId = useId()
   const trialNoticeId = useId()
-  // Before the trial or a plan is paid nothing can be sent (`can_send`); internal notes still work.
-  const { blocked: sendBlocked } = useSendGate()
+  // Before the trial or a plan is paid, and once the plan has ended, nothing can be sent
+  // (`can_send`); internal notes still work. When the plan has ended the reply box is replaced.
+  const { blocked: sendBlocked, reason: blockReason } = useSendGate()
+  const planEnded = blockReason === 'plan_ended'
 
   useEffect(() => () => uploadRef.current?.abort(), [])
 
@@ -169,7 +171,7 @@ export function Composer({ conversation, now, send, onOpenTemplate }: ComposerPr
         </div>
       )}
 
-      {mode === 'reply' && sendBlocked && (
+      {mode === 'reply' && sendBlocked && !planEnded && (
         <div id={trialNoticeId} className="border-b border-line-2 px-3 py-2.5 sm:px-4">
           <SendBlockedNotice>Replies and templates can&apos;t be sent until the trial or a plan is paid.</SendBlockedNotice>
         </div>
@@ -232,84 +234,88 @@ export function Composer({ conversation, now, send, onOpenTemplate }: ComposerPr
           )}
         </div>
 
-        {attachment && mode === 'reply' && KindIcon && (
-          <div className="mb-2 flex items-center gap-2.5 rounded-lg border border-line bg-paper-2/60 px-2.5 py-2">
-            <KindIcon className="size-5 shrink-0 text-muted" aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[13px] font-medium text-ink">{attachment.file.name}</p>
-              {attachment.status === 'uploading' ? (
-                <div
-                  role="progressbar"
-                  aria-label={`Uploading ${attachment.file.name}`}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(attachment.progress * 100)}
-                  className="mt-1.5 h-1 overflow-hidden rounded-full bg-line"
-                >
-                  <div className="h-full bg-accent motion-safe:transition-[width]" style={{ width: `${attachment.progress * 100}%` }} />
+        {mode === 'reply' && planEnded ? (
+          <PlanEndedNotice />
+        ) : (
+          <>
+            {attachment && mode === 'reply' && KindIcon && (
+              <div className="mb-2 flex items-center gap-2.5 rounded-lg border border-line bg-paper-2/60 px-2.5 py-2">
+                <KindIcon className="size-5 shrink-0 text-muted" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[13px] font-medium text-ink">{attachment.file.name}</p>
+                  {attachment.status === 'uploading' ? (
+                    <div
+                      role="progressbar"
+                      aria-label={`Uploading ${attachment.file.name}`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(attachment.progress * 100)}
+                      className="mt-1.5 h-1 overflow-hidden rounded-full bg-line"
+                    >
+                      <div className="h-full bg-accent motion-safe:transition-[width]" style={{ width: `${attachment.progress * 100}%` }} />
+                    </div>
+                  ) : attachment.status === 'error' ? (
+                    <p role="alert" className="text-[12px] text-signal">
+                      Upload failed. {attachment.error}
+                    </p>
+                  ) : (
+                    <p className="text-[12px] text-muted">{formatBytes(attachment.file.size)} · Ready to send</p>
+                  )}
                 </div>
-              ) : attachment.status === 'error' ? (
-                <p role="alert" className="text-[12px] text-signal">
-                  Upload failed. {attachment.error}
-                </p>
-              ) : (
-                <p className="text-[12px] text-muted">{formatBytes(attachment.file.size)} · Ready to send</p>
-              )}
-            </div>
-            {attachment.status === 'error' && (
-              <Button size="sm" variant="ghost" onClick={() => startUpload(attachment.file)}>
-                Retry upload
-              </Button>
+                {attachment.status === 'error' && (
+                  <Button size="sm" variant="ghost" onClick={() => startUpload(attachment.file)}>
+                    Retry upload
+                  </Button>
+                )}
+                <Button variant="ghost" size="icon-sm" aria-label={`Remove ${attachment.file.name}`} onClick={removeAttachment}>
+                  <X className="size-4" aria-hidden="true" />
+                </Button>
+              </div>
             )}
-            <Button variant="ghost" size="icon-sm" aria-label={`Remove ${attachment.file.name}`} onClick={removeAttachment}>
-              <X className="size-4" aria-hidden="true" />
-            </Button>
-          </div>
-        )}
-        {attachmentError && mode === 'reply' && (
-          <p role="alert" className="mb-2 text-[12.5px] text-signal">
-            {attachmentError}
-          </p>
-        )}
-        {noteError && mode === 'note' && (
-          <p role="alert" className="mb-2 text-[12.5px] text-signal">
-            Couldn't add the note. {noteError}
-          </p>
-        )}
+            {attachmentError && mode === 'reply' && (
+              <p role="alert" className="mb-2 text-[12.5px] text-signal">
+                {attachmentError}
+              </p>
+            )}
+            {noteError && mode === 'note' && (
+              <p role="alert" className="mb-2 text-[12.5px] text-signal">
+                Couldn't add the note. {noteError}
+              </p>
+            )}
 
-        <div
-          className={cn(
-            'flex items-end gap-1 rounded-lg border px-1.5 py-1.5 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25',
-            mode === 'note' ? 'border-amber/40 bg-amber-soft/40' : replyBlocked ? 'border-line bg-paper-2' : 'border-line bg-white',
-          )}
-        >
-          {mode === 'reply' && (
-            <>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Attach file"
-                disabled={replyBlocked}
-                onClick={() => fileRef.current?.click()}
-              >
-                <Paperclip className="size-4" aria-hidden="true" />
-              </Button>
-              <input
-                ref={fileRef}
-                type="file"
-                accept={attachmentAccept}
-                aria-label="Attachment file"
-                tabIndex={-1}
-                className="hidden"
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  event.target.value = ''
-                  if (file) startUpload(file)
-                }}
-              />
-              <Button variant="ghost" size="icon-sm" aria-label="Choose a template" disabled={sendBlocked} onClick={onOpenTemplate}>
-                <LayoutTemplate className="size-4" aria-hidden="true" />
-              </Button>
+            <div
+              className={cn(
+                'flex items-end gap-1 rounded-lg border px-1.5 py-1.5 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25',
+                mode === 'note' ? 'border-amber/40 bg-amber-soft/40' : replyBlocked ? 'border-line bg-paper-2' : 'border-line bg-white',
+              )}
+            >
+              {mode === 'reply' && (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Attach file"
+                    disabled={replyBlocked}
+                    onClick={() => fileRef.current?.click()}
+                  >
+                    <Paperclip className="size-4" aria-hidden="true" />
+                  </Button>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept={attachmentAccept}
+                    aria-label="Attachment file"
+                    tabIndex={-1}
+                    className="hidden"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0]
+                      event.target.value = ''
+                      if (file) startUpload(file)
+                    }}
+                  />
+                  <Button variant="ghost" size="icon-sm" aria-label="Choose a template" disabled={sendBlocked} onClick={onOpenTemplate}>
+                    <LayoutTemplate className="size-4" aria-hidden="true" />
+                  </Button>
             </>
           )}
           <label htmlFor={COMPOSER_ID} className="sr-only">
@@ -348,6 +354,8 @@ export function Composer({ conversation, now, send, onOpenTemplate }: ComposerPr
         <p className="mt-1.5 hidden text-[11px] text-muted sm:block">
           {mode === 'note' ? 'Notes are visible to your team only. ' : ''}Enter to send · Shift + Enter for a new line
         </p>
+          </>
+        )}
       </div>
     </div>
   )

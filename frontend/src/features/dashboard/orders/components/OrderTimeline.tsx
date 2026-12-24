@@ -48,12 +48,12 @@ function isUndelivered(event: OrderEvent): boolean {
 }
 
 function UndeliveredHint({ code }: { code: string }) {
-  const { summary, action } = describeDeliveryError(code)
+  const { summary, action, notSent } = describeDeliveryError(code)
   return (
     <div className="mt-1 text-[13px]">
       <p className="text-signal">
         {summary}
-        {code && <span className="ml-1 font-mono text-[11px]">({code})</span>}
+        {code && !notSent && <span className="ml-1 font-mono text-[11px]">({code})</span>}
       </p>
       {action && <p className="text-ink-2">{action}</p>}
     </div>

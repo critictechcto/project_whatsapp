@@ -59,11 +59,48 @@ export function StartTrialButton({
   )
 }
 
+/**
+ * The plan has ended (`plan_ended`): nothing can be sent until a plan is active again. Owners and
+ * admins get "Choose a plan"; other members are told to ask the owner.
+ */
+export function PlanEndedNotice({ children, className }: { children?: ReactNode; className?: string }) {
+  const { workspaceId, can } = useWorkspace()
+  const canChoose = can('admin')
+  return (
+    <Notice
+      tone="warning"
+      icon={<Lock className="size-4 text-amber" aria-hidden="true" />}
+      title="Your plan has ended"
+      className={className}
+      action={
+        canChoose ? (
+          <Link to={`/app/w/${workspaceId}/billing/plans`} className={buttonClasses('primary', 'sm')}>
+            Choose a plan
+          </Link>
+        ) : undefined
+      }
+    >
+      {children ?? "Replies can't be sent until a plan is active. Your chats, contacts and history stay here."}{' '}
+      {canChoose ? '' : 'Ask your workspace owner to choose a plan.'}
+    </Notice>
+  )
+}
+
 /** Inline reason for a disabled send action, with the owner's way out. */
-export function SendBlockedNotice({ children, className }: { children?: ReactNode; className?: string }) {
+export function SendBlockedNotice({
+  children,
+  planEnded,
+  className,
+}: {
+  children?: ReactNode
+  /** The text when the plan has ended (`plan_ended`); `children` is for the trial. */
+  planEnded?: ReactNode
+  className?: string
+}) {
   const { can } = useWorkspace()
-  const { blocked, subscription } = useSendGate()
+  const { blocked, reason, subscription } = useSendGate()
   if (!blocked) return null
+  if (reason === 'plan_ended') return <PlanEndedNotice className={className}>{planEnded}</PlanEndedNotice>
   const isOwner = can('owner')
   const unavailable = trialUnavailableText(subscription?.trial_offer)
   return (

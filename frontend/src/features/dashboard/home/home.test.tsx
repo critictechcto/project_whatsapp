@@ -176,6 +176,7 @@ function useHomeMocks({
         gst_rate_percent: 0,
         checkout_provider: 'cashfree',
         can_send: true,
+        send_block_reason: null,
         trial_offer: { can_buy_trial: false, trial_unavailable_reason: 'not_needed', trial: null, purchased: false, trial_ends_at: null, offer: null, offer_used: false },
         next_charge: null,
         offer_month: null,

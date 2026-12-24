@@ -36,7 +36,7 @@ type CheckoutTerms = Schemas['CheckoutTerms']
 type FirstMonthOffer = Schemas['FirstMonthOffer']
 
 /** What the mock stores; the API adds the derived fields (`present`). */
-type StoredSubscription = Omit<Subscription, 'auto_renews' | 'gst_rate_percent' | 'checkout_provider' | 'can_send' | 'trial_offer' | 'next_charge' | 'offer_month' | 'scheduled_plan'>
+type StoredSubscription = Omit<Subscription, 'auto_renews' | 'gst_rate_percent' | 'checkout_provider' | 'can_send' | 'send_block_reason' | 'trial_offer' | 'next_charge' | 'offer_month' | 'scheduled_plan'>
 
 /** Mock supplier state (Karnataka): same-state customers get CGST + SGST, others IGST. */
 const SUPPLIER_STATE = '29'
@@ -299,6 +299,15 @@ export function setMockAwaitingPayment(workspaceId: string, { trialUsed = false 
   Object.assign(record, newRecord(awaitingPayment()), { profile: record.profile, trialUsedElsewhere: trialUsed })
 }
 
+/**
+ * Test hook: change the workspace's subscription status in place, e.g. `expired` (the plan has
+ * ended: nothing can be sent) and back to `active` (a new plan).
+ */
+export function setMockSubscriptionStatus(workspaceId: string, status: Subscription['status']) {
+  const record = recordFor(workspaceId)
+  record.subscription = { ...record.subscription, status, cancel_at_period_end: false }
+}
+
 const ENTITLED_STATUSES: readonly Subscription['status'][] = ['trialing', 'active', 'pending']
 
 /**
@@ -310,9 +319,22 @@ export function mockHasFeature(workspaceId: string, feature: string): boolean {
   return ENTITLED_STATUSES.includes(subscription.status) && subscription.plan.features.includes(feature)
 }
 
-/** Like `entitlements.can_send`: false only while awaiting payment (409 `trial_required` on sends). */
+/**
+ * Like `entitlements.send_block_reason`: `trial_required` while awaiting payment, `plan_ended` once
+ * access has ended (halted, cancelled, expired), null when sending is allowed.
+ */
+function blockReasonFor(status: Subscription['status']): Subscription['send_block_reason'] {
+  if (status === 'awaiting_payment') return 'trial_required'
+  return ENTITLED_STATUSES.includes(status) ? null : 'plan_ended'
+}
+
+export function mockSendBlockReason(workspaceId: string): Subscription['send_block_reason'] {
+  return blockReasonFor(recordFor(workspaceId).subscription.status)
+}
+
+/** Like `entitlements.can_send` (409 `trial_required` / `plan_ended` on sends). */
 export function mockCanSend(workspaceId: string): boolean {
-  return recordFor(workspaceId).subscription.status !== 'awaiting_payment'
+  return mockSendBlockReason(workspaceId) === null
 }
 
 /** The offer window, while the paid trial's first-month offer can still be used. */
@@ -389,7 +411,8 @@ function present(record: BillingRecord): Subscription {
     auto_renews: subscription.payment_mode === 'autopay' && subscription.status === 'active' && !subscription.cancel_at_period_end,
     gst_rate_percent: site.gstRate,
     checkout_provider: checkoutProvider,
-    can_send: subscription.status !== 'awaiting_payment',
+    can_send: blockReasonFor(subscription.status) === null,
+    send_block_reason: blockReasonFor(subscription.status),
     trial_offer: trialOffer(record),
     next_charge: nextCharge(record),
     offer_month: offerMonth(record),

@@ -50,15 +50,34 @@ const copyByCode: Record<string, DeliveryErrorCopy> = {
   '1026': { reason: "the customer's WhatsApp app can't show this kind of message" },
 }
 
+/**
+ * Messages UpChatz stopped itself before they reached WhatsApp (`apps.inbox.sending`): not a Meta
+ * error, so they say "Not sent" and show no error code.
+ */
+const notSentByCode: Record<string, { summary: string; action: string }> = {
+  plan_ended: {
+    summary: 'Not sent: your plan had ended',
+    action: 'Choose a plan to send messages again.',
+  },
+  trial_required: {
+    summary: "Not sent: the trial or a plan wasn't paid yet",
+    action: 'Start your trial or choose a plan to send messages.',
+  },
+}
+
 export type DeliveryError = {
   /** "Not delivered: …" for the bubble. */
   summary: string
   action?: string
   /** True when the code was recognised (Meta's raw message isn't needed). */
   known: boolean
+  /** True when UpChatz stopped the message itself (no WhatsApp/Meta error code to show). */
+  notSent?: boolean
 }
 
 export function describeDeliveryError(code: string | null | undefined, message?: string | null): DeliveryError {
+  const ours = code ? notSentByCode[code] : undefined
+  if (ours) return { ...ours, known: true, notSent: true }
   const copy = code ? copyByCode[code] : undefined
   if (copy) return { summary: `Not delivered: ${copy.reason}.`, action: copy.action, known: true }
   const detail = message?.trim()

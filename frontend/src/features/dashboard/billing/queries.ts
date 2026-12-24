@@ -18,6 +18,9 @@ export function useSubscription() {
     queryKey: subscriptionKey(workspaceId),
     queryFn: ({ signal }) => unwrap(api.GET('/api/v1/billing/subscription/', { signal })),
     refetchInterval: (query) => (query.state.data?.status === 'pending' ? 3000 : false),
+    // Coming back to the tab always rechecks: a plan bought or ended elsewhere unlocks or gates
+    // sending without a new login.
+    refetchOnWindowFocus: 'always',
   })
 }
 
