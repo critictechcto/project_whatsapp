@@ -122,3 +122,43 @@ def test_a_paid_plan_again_unblocks_sending_and_keeps_the_end_time(workspace):
 
     assert row(workspace).access_ended_at == end
     assert entitlements.can_send(workspace) is True
+
+
+def test_an_unpaid_plan_change_on_a_row_ended_without_an_end_time_records_one(workspace):
+    """Like a new paid period or trial: old queued messages must stay unsent."""
+    set_row(workspace, status="halted", access_ended_at=None)
+    subscription = services.get_subscription(workspace)
+    now = timezone.now()
+
+    transitions.apply_change(
+        subscription,
+        razorpay_subscription_id="sub_change_unpaid",
+        plan=subscription.plan,
+        interval="monthly",
+        starts_at=now,
+        paid=False,
+        period_end=now + timedelta(days=30),
+        now=now,
+    )
+
+    assert (subscription.status, subscription.access_ended_at) == ("pending", now)
+
+
+def test_an_unpaid_plan_change_keeps_a_recorded_end_time(workspace):
+    end = timezone.now() - timedelta(days=3)
+    set_row(workspace, status="halted", access_ended_at=end)
+    subscription = services.get_subscription(workspace)
+    now = timezone.now()
+
+    transitions.apply_change(
+        subscription,
+        razorpay_subscription_id="sub_change_unpaid",
+        plan=subscription.plan,
+        interval="monthly",
+        starts_at=now,
+        paid=False,
+        period_end=now + timedelta(days=30),
+        now=now,
+    )
+
+    assert subscription.access_ended_at == end

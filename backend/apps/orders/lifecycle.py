@@ -10,6 +10,8 @@ from collections.abc import Iterable
 from datetime import datetime, time, timedelta
 from functools import partial
 
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import URLValidator
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -43,6 +45,8 @@ STATUS_TIMESTAMPS = {
     Status.EXPIRED: "expired_at",
 }
 OPEN_LINK_STATUSES = ("creating", "created")
+TRACKING_URL_MAX_LENGTH = 500
+_validate_https_url = URLValidator(schemes=["https"])
 
 
 def lock_order(order_id, *, workspace_id=None) -> Order | None:
@@ -276,13 +280,19 @@ def transition(
         return cancel_order(order, actor=actor, user=user, notify_buyer=notify_buyer)
     courier_name, awb_number = (courier_name or "").strip(), (awb_number or "").strip()
     tracking_url = (tracking_url or "").strip()
-    # Tracking details are optional: small sellers often deliver themselves or have no AWB.
-    if (
-        to_status == Status.SHIPPED
-        and tracking_url
-        and not tracking_url.lower().startswith("https://")
-    ):
-        raise ValidationError({"tracking_url": ["Use an https:// link."]})
+    # Tracking details are optional: small sellers often deliver themselves or have no AWB. Every
+    # caller (the orders API, the seller's WhatsApp reply) gets the same limits here, because the
+    # shipped update sends them to the buyer: courier ≤ 100, AWB ≤ 64 (cut below), and a valid
+    # https link of at most 500 characters.
+    if to_status == Status.SHIPPED and tracking_url:
+        if not tracking_url.lower().startswith("https://"):
+            raise ValidationError({"tracking_url": ["Use an https:// link."]})
+        try:
+            if len(tracking_url) > TRACKING_URL_MAX_LENGTH:
+                raise DjangoValidationError("too long")
+            _validate_https_url(tracking_url)
+        except DjangoValidationError:
+            raise ValidationError({"tracking_url": ["Enter a valid https:// link."]}) from None
     with transaction.atomic():
         order = _locked(order)
         transitions.check_transition(order.status, to_status, kind=order.kind)
