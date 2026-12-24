@@ -10,6 +10,7 @@ Locks are taken in the order billing order -> subscription -> trial purchase (fu
 auto-pay checkout -> subscription -> trial purchase (the offer's confirmation).
 """
 
+import hashlib
 import logging
 import re
 from dataclasses import dataclass
@@ -17,7 +18,7 @@ from datetime import datetime, timedelta
 from functools import partial
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -135,25 +136,19 @@ def _owners(workspace) -> list:
     ]
 
 
-def used_by_business(workspace) -> bool:
-    """Whether this workspace, one of its owners (account or email) or one of its WhatsApp
-    numbers already had a paid trial, in any workspace (deleted ones included)."""
-    purchases = TrialPurchase.objects.all()
-    if purchases.filter(workspace_id_copy=workspace.pk).exists():
-        return True
-    owners = _owners(workspace)
-    emails = [owner.email.lower() for owner in owners if owner.email]
-    if purchases.filter(Q(owner__in=owners) | Q(owner_email__in=emails)).exists():
-        return True
-    numbers = workspace_numbers(workspace)
+def numbers_taken(workspace, numbers: list[str], *, exclude_purchase=None) -> bool:
+    """Whether one of ``numbers`` is on another trial purchase's list, or is connected now to
+    another workspace that bought the trial."""
     if not numbers:
         return False
     in_lists = Q()
     for number in numbers:
         in_lists |= Q(whatsapp_numbers__contains=[number])
-    if purchases.filter(in_lists).exists():
+    purchases = TrialPurchase.objects.filter(in_lists)
+    if exclude_purchase is not None:
+        purchases = purchases.exclude(pk=exclude_purchase.pk)
+    if purchases.exists():
         return True
-    # Numbers now connected to another workspace that bought the trial.
     others = PhoneNumber.objects.exclude(workspace=workspace).filter(
         workspace__billing_trial_purchase__isnull=False
     )
@@ -166,6 +161,52 @@ def used_by_business(workspace) -> bool:
         .values_list("phone_e164", "display_phone_number")
         .iterator()
     )
+
+
+def used_by_business(workspace) -> bool:
+    """Whether this workspace, one of its owners (account or email) or one of its WhatsApp
+    numbers already had a paid trial, in any workspace (deleted ones included)."""
+    purchases = TrialPurchase.objects.all()
+    if purchases.filter(workspace_id_copy=workspace.pk).exists():
+        return True
+    owners = _owners(workspace)
+    emails = [owner.email.lower() for owner in owners if owner.email]
+    if purchases.filter(Q(owner__in=owners) | Q(owner_email__in=emails)).exists():
+        return True
+    return numbers_taken(workspace, workspace_numbers(workspace))
+
+
+def offer_numbers_ok(workspace, purchase: TrialPurchase) -> bool:
+    """The first-month offer is refused when a WhatsApp number connected now belongs to another
+    business's trial (a number connected only after the trial was bought)."""
+    return not numbers_taken(workspace, workspace_numbers(workspace), exclude_purchase=purchase)
+
+
+def remember_numbers(purchase: TrialPurchase, workspace) -> None:
+    """Add the numbers connected now to the purchase's list (the caller holds its lock)."""
+    numbers = list(purchase.whatsapp_numbers or [])
+    added = [number for number in workspace_numbers(workspace) if number not in numbers]
+    if added:
+        purchase.whatsapp_numbers = numbers + added
+        purchase.save(update_fields=["whatsapp_numbers", "updated_at"])
+
+
+def lock_business(workspace) -> None:
+    """Serialise trial fulfilment per owner email and WhatsApp number (transaction-scoped
+    Postgres advisory locks, taken in sorted order), so two workspaces of one business paying at
+    the same moment can't both start a trial."""
+    keys = sorted(
+        {f"trial-owner:{owner.email.lower()}" for owner in _owners(workspace) if owner.email}
+        | {f"trial-number:{number}" for number in workspace_numbers(workspace)}
+    )
+    if not keys:
+        return
+    with connection.cursor() as cursor:
+        for key in keys:
+            digest = hashlib.sha256(key.encode()).digest()[:8]
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(%s)", [int.from_bytes(digest, "big", signed=True)]
+            )
 
 
 # --- Checkout -------------------------------------------------------------------------------
@@ -296,12 +337,23 @@ def fulfil_trial_order(order: BillingOrder, *, payment_id: str, paid_at: datetim
     order.status = OrderStatus.PAID
     order.paid_at = paid_at
     order.payment_id = payment_id
-    if existing is not None or subscription.status != Status.AWAITING_PAYMENT:
+    reason = None
+    if existing is not None:
+        reason = "already has a trial"
+    elif subscription.status != Status.AWAITING_PAYMENT:
+        reason = f"is {subscription.status}"
+    else:
+        # Once per business, checked again now that the money is in: another workspace of the
+        # same owner or number may have been paid since checkout.
+        lock_business(order.workspace)
+        if used_by_business(order.workspace):
+            reason = "belongs to a business that already had a trial"
+    if reason is not None:
         logger.warning(
             "Trial order %s of workspace %s was paid but the workspace %s; refunding it",
             order.order_id,
             order.workspace_id,
-            "already has a trial" if existing else f"is {subscription.status}",
+            reason,
         )
         order.save()
         transaction.on_commit(partial(_queue_refund, order.pk))
@@ -370,6 +422,13 @@ def refund_trial_order(order_pk) -> bool:
         )
         if order is None or order.refund_id or hasattr_purchase(order):
             return False
+        if not order.payment_id.startswith("pay_"):
+            logger.error(
+                "Trial order %s must be refunded by hand: no Razorpay payment id is known (%r)",
+                order.order_id,
+                order.payment_id,
+            )
+            return False
         refund_id = refund_in_full(
             order.payment_id,
             order.amount_paise,
@@ -415,7 +474,8 @@ def unrefunded_duplicate_orders(*, older_than: timedelta = timedelta(minutes=10)
         refund_id="",
         trial_purchase__isnull=True,
         updated_at__lte=timezone.now() - older_than,
-    ).exclude(payment_id="")
+        payment_id__startswith="pay_",
+    )
 
 
 # --- The first-month offer ------------------------------------------------------------------
@@ -459,6 +519,7 @@ def offer_quote(
     now: datetime | None = None,
     purchase: TrialPurchase | None = None,
     buyer_state_code: str | None = None,
+    numbers_ok: bool | None = None,
 ) -> OfferQuote | None:
     """The discounted first month of ``plan`` for ``workspace``, or None when there is no offer
     (no trial bought, offer used or over, not monthly, no price, under Razorpay's minimum, or
@@ -468,6 +529,10 @@ def offer_quote(
     if interval != Subscription.Interval.MONTHLY or not offer_open(purchase, now):
         return None
     if not razorpay.offer_available_for(plan.slug):
+        return None
+    if numbers_ok is None:
+        numbers_ok = offer_numbers_ok(workspace, purchase)
+    if not numbers_ok:
         return None
     try:
         snapshot = prices.razorpay_plan(plan, interval)
@@ -537,7 +602,7 @@ def trial_offer(subscription: Subscription, *, now: datetime | None = None) -> d
             "days": row.trial_days,
         }
     offer = None
-    if offer_open(purchase, now):
+    if offer_open(purchase, now) and offer_numbers_ok(workspace, purchase):
         offer = {
             "discount_percent": purchase.discount_percent,
             "ends_at": purchase.offer_ends_at,
@@ -788,6 +853,7 @@ def email_context(kind: str, object_id: str, key: str, *, now: datetime) -> dict
         if subscription.status != Status.TRIALING or purchase.trial_ending_key != key:
             return None
         context["ends_tomorrow"] = key == "1"
+        context["first_month_after_trial"] = razorpay.offer_starts_later()
     elif kind == "offer_ending":
         if subscription.status == Status.ACTIVE or not offer_open(purchase, now):
             return None

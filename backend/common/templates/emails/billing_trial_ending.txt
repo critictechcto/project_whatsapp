@@ -4,10 +4,10 @@ Choose a monthly plan before {{ offer_ends_on }} and your first month is {{ disc
 {% for row in offers %}
 - {{ row.plan }}: {{ row.first_month }} for the first month, then {{ row.monthly }} a month by auto-pay{% endfor %}
 
-Your first month starts when your trial ends, so you don't lose any trial days.
+{% if first_month_after_trial %}Your first month starts when your trial ends, so you don't lose any trial days.{% else %}Your first month starts on the day you set up auto-pay.{% endif %}
 {% endif %}
 {{ link }}
 
-If you don't choose a plan, your data stays, but sending and your plan's features stop when the trial ends.
+If you don't choose a plan, your data stays, but the plan's features (campaigns, automations and the store) stop when the trial ends.
 
 {{ brand }} · {{ support_email }}{% endautoescape %}

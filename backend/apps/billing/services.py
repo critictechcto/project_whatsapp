@@ -272,16 +272,11 @@ def require_razorpay_plan(plan: Plan, interval: str):
 
 
 def _cancel_quietly(razorpay_subscription_id: str) -> None:
-    try:
-        razorpay.get_razorpay_client().cancel_subscription(
-            razorpay_subscription_id, at_cycle_end=False
-        )
-    except razorpay.RazorpayError as exc:
-        logger.warning(
-            "Could not cancel superseded Razorpay subscription %s: %s",
-            razorpay_subscription_id,
-            exc,
-        )
+    """Cancel a Razorpay subscription we gave up on, now; a failure is logged and, for a
+    recorded checkout, retried by the reconcile task (``autopay.cancel_at_razorpay``)."""
+    from .autopay import cancel_at_razorpay
+
+    cancel_at_razorpay(razorpay_subscription_id)
 
 
 def _checkout_session(
@@ -952,10 +947,25 @@ def cancel_subscription(*, workspace, at_period_end: bool) -> Subscription:
 
     now = timezone.now()
     with transaction.atomic():
+        # Re-read under the lock: a checkout may have started or ended meanwhile, so the
+        # branches use the locked row, and only the Razorpay subscription cancelled above may
+        # be forgotten.
         subscription = get_subscription(workspace, for_update=True)
-        if in_checkout and subscription.razorpay_subscription_id == razorpay_id:
+        same_checkout = (
+            in_checkout
+            and subscription.checkout_in_progress
+            and subscription.razorpay_subscription_id == razorpay_id
+        )
+        if subscription.status == Status.AWAITING_PAYMENT:
+            # Never paid: nothing to end. Only the cancelled checkout is forgotten.
+            if same_checkout:
+                abandon_checkout(subscription, keep_trial=True, now=now)
+        elif same_checkout:
             abandon_checkout(subscription, keep_trial=at_period_end, now=now)
             subscription.cancel_at_period_end = subscription.status == Status.TRIALING
+        elif in_checkout or subscription.checkout_in_progress:
+            # Another checkout replaced the one cancelled above: leave it alone.
+            logger.info("Cancel of workspace %s raced a new checkout; unchanged", workspace.pk)
         elif (subscription.status == Status.TRIALING and at_period_end) or (
             subscription.status == Status.ACTIVE and at_cycle_end
         ):

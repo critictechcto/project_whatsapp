@@ -119,6 +119,17 @@ def refund_autopay_checkout(self, checkout_pk: str, reason: str) -> bool:
         raise self.retry(exc=exc, countdown=REFUND_RETRY_SECONDS) from exc
 
 
+@shared_task(bind=True, name="billing.refund_stray_payment", max_retries=REFUND_MAX_RETRIES)
+def refund_stray_payment(self, payment_id: str, razorpay_subscription_id: str) -> str:
+    """Refund a charge taken on an auto-pay checkout we gave up on (idempotent at Razorpay)."""
+    from . import autopay, razorpay
+
+    try:
+        return autopay.refund_stray_payment(payment_id, razorpay_subscription_id)
+    except razorpay.RazorpayError as exc:
+        raise self.retry(exc=exc, countdown=REFUND_RETRY_SECONDS) from exc
+
+
 TRIAL_EMAIL_TEMPLATES = {
     "trial_started": "billing_trial_started",
     "trial_ending": "billing_trial_ending",

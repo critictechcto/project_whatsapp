@@ -120,6 +120,8 @@ def _checkout_event(
     from . import autopay
 
     if event_type in GRANTING_EVENTS:
+        if checkout.status == AutopayCheckout.Status.CREATED and autopay.is_mismatched(checkout):
+            return autopay.stray_event(checkout, event_type, payload)
         if checkout.status == AutopayCheckout.Status.CREATED:
             charged = _entity(payload, "payment") if event_type == "subscription.charged" else None
             # Network calls (the first payment) before the row locks; a failure raises and
@@ -133,13 +135,8 @@ def _checkout_event(
             if checkout.is_scheduled and event_type == "subscription.authenticated":
                 return outcome
         elif checkout.status != AutopayCheckout.Status.AUTHENTICATED:
-            logger.info(
-                "Razorpay %s for %s checkout %s ignored",
-                event_type,
-                checkout.status,
-                checkout.razorpay_subscription_id,
-            )
-            return "ignored"
+            # Abandoned or refunded: it must not charge. Cancel it and refund this charge.
+            return autopay.stray_event(checkout, event_type, payload)
         if checkout.is_scheduled and checkout.applied_at is None:
             if event_type == "subscription.authenticated":
                 return "duplicate"
@@ -239,8 +236,20 @@ def _charged(subscription: Subscription, entity: dict, payload: Mapping[str, Any
 
 def _set_status(status: str) -> Handler:
     def handler(subscription: Subscription, entity: dict, payload: Mapping[str, Any]) -> None:
-        if subscription.status in (Status.CANCELLED, Status.EXPIRED):
-            logger.info("Ignoring %s for ended subscription %s", status, subscription.pk)
+        if subscription.status in (Status.CANCELLED, Status.EXPIRED, Status.AWAITING_PAYMENT):
+            # Awaiting payment never paid: an open checkout's retries change nothing.
+            logger.info(
+                "Ignoring %s for %s subscription %s", status, subscription.status, subscription.pk
+            )
+            return
+        if (
+            subscription.status == Status.ACTIVE
+            and subscription.cancel_at_period_end
+            and subscription.current_period_end is not None
+            and subscription.current_period_end > timezone.now()
+        ):
+            # Cancelled at Razorpay, paid until its period end: nothing is charged any more.
+            logger.info("Ignoring %s for cancelled, paid-up %s", status, subscription.pk)
             return
         subscription.status = status
         services.apply_period(subscription, entity)
@@ -250,10 +259,12 @@ def _set_status(status: str) -> Handler:
 
 
 def _ended(subscription: Subscription, entity: dict, payload: Mapping[str, Any]) -> None:
-    """``subscription.cancelled``/``completed``. A plan cancelled at period end (for example in
-    the first-month offer, which is cancelled at Razorpay at once) keeps its access until its
-    paid period ends, and a plan with an approved change keeps it until the change starts;
-    ``autopay.end_cancelled_autopay`` finishes both."""
+    """``subscription.cancelled``/``completed``. An auto-pay plan whose current period is paid
+    keeps its access until that period ends, whoever cancelled (the owner at period end, the
+    first-month offer cancelled at Razorpay at once, a bank revoking the mandate, or a webhook
+    processed before our own cancel was saved); so does a plan with an approved change, until
+    the change starts. ``autopay.end_cancelled_autopay`` finishes both. A workspace awaiting
+    payment never changes here."""
     from . import autopay
 
     now = timezone.now()
@@ -262,16 +273,22 @@ def _ended(subscription: Subscription, entity: dict, payload: Mapping[str, Any])
         subscription.cancel_at_period_end = False
         subscription.save()
         return
+    if subscription.status == Status.AWAITING_PAYMENT:
+        logger.info("Ignoring the end of %s: workspace awaits payment", subscription.pk)
+        return
     services.apply_period(subscription, entity)
     period_end = subscription.current_period_end
     paid_ahead = (
         subscription.status == Status.ACTIVE
-        and subscription.cancel_at_period_end
+        and not subscription.is_prepaid
+        and subscription.activated_at is not None
         and period_end is not None
         and period_end > now
     )
     if subscription.status == Status.ACTIVE and (
-        paid_ahead or autopay.pending_change(subscription.workspace) is not None
+        paid_ahead
+        or autopay.in_offer_month(subscription, now)
+        or autopay.pending_change(subscription.workspace) is not None
     ):
         logger.info(
             "Razorpay ended %s; workspace %s keeps its plan until %s",

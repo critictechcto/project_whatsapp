@@ -365,6 +365,32 @@ class TrialPurchaseAdmin(admin.ModelAdmin):
         return False
 
 
+class NeedsAttentionFilter(admin.SimpleListFilter):
+    """Checkouts the owner should look at: a payment that didn't match or was refunded, and
+    abandoned ones Razorpay hasn't confirmed as cancelled yet."""
+
+    title = "needs attention"
+    parameter_name = "attention"
+
+    def lookups(self, request, model_admin):
+        return (
+            ("problem", "Payment problem (mismatch or refund)"),
+            ("not_cancelled", "Given up, not yet cancelled at Razorpay"),
+        )
+
+    def queryset(self, request, queryset):
+        from django.db.models import Q
+
+        if self.value() == "problem":
+            return queryset.filter(~Q(problem="") | Q(status=AutopayCheckout.Status.REFUNDED))
+        if self.value() == "not_cancelled":
+            return queryset.filter(razorpay_cancelled_at__isnull=True).filter(
+                Q(status__in=(AutopayCheckout.Status.ABANDONED, AutopayCheckout.Status.REFUNDED))
+                | ~Q(problem="")
+            )
+        return queryset
+
+
 @admin.register(AutopayCheckout)
 class AutopayCheckoutAdmin(admin.ModelAdmin):
     list_display = (
@@ -380,7 +406,7 @@ class AutopayCheckoutAdmin(admin.ModelAdmin):
         "problem",
         "created_at",
     )
-    list_filter = ("status", "mechanism", "plan", "interval")
+    list_filter = (NeedsAttentionFilter, "status", "mechanism", "plan", "interval")
     list_select_related = ("workspace", "plan")
     search_fields = ("razorpay_subscription_id", "first_payment_id", "refund_id")
     first_charge = rupees("first_charge_paise", "Charged at approval")
