@@ -1,6 +1,6 @@
 {% autoescape off %}Thank you for your payment of {{ amount_paid }}. Your {{ days }}-day trial of the {{ plan }} plan for {{ workspace }} has started.
 
-Your trial ends on {{ trial_ends_on }}. Nothing is charged automatically after the trial.
+Your trial ends on {{ trial_ends_on }}. Nothing is charged automatically after the trial. If you don't choose a plan by then, replies and other messages to customers stop when the trial ends; your chats and contacts stay.
 
 Until {{ offer_ends_on }}, you can choose a monthly plan with {{ discount_percent }}% off your first month. You pay the first month when you set up auto-pay; from the second month the plan's full price is charged by auto-pay. Your GST invoice is in Billing.
 

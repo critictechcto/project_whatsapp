@@ -127,7 +127,17 @@ export function TermsPage() {
         <p>
           <strong className="font-semibold">Cancelling.</strong> You can cancel in the dashboard at any time. Auto-pay
           stops, you are not charged again, and your plan stays active until the end of the period you have already
-          paid for, including a discounted first month.
+          paid for, including a discounted first month. If you choose to cancel immediately, your plan ends at once.
+        </p>
+        <p>
+          <strong className="font-semibold">When your trial or plan ends.</strong> When your trial or plan ends and no
+          new plan is paid (including when you cancel immediately, or when a payment can’t be collected after the
+          payment gateway’s retries), you can no longer send WhatsApp messages from {name}: inbox replies, templates,
+          automated replies, chatbot flows and campaigns stop, and messages that were still waiting to be sent are not
+          sent, even if you subscribe again later. Updates about orders and bookings that your customers placed before
+          then, such as status changes, payment links and reminders, are still sent. You can still sign in, receive and
+          read messages, see your contacts and history, and manage billing. Sending starts again once a new plan is
+          paid.
         </p>
         <p>
           <strong className="font-semibold">WhatsApp charges from Meta.</strong> Under Meta’s current pricing, Meta
