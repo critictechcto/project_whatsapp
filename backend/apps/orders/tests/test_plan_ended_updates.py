@@ -7,6 +7,7 @@ from datetime import timedelta
 import pytest
 from django.db import transaction
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 
 from apps.billing import entitlements, transitions
 from apps.billing import services as billing_services
@@ -298,3 +299,33 @@ def test_placed_at_is_the_first_placement(workspace, make_order):
     order.refresh_from_db()
     assert first is not None
     assert order.placed_at == first
+
+
+# --- Shipping details in the "shipped" update keep their limits on every path -------------------
+
+
+def test_shipping_details_sent_after_the_end_keep_their_limits(
+    workspace, make_order, graph, django_capture_on_commit_callbacks
+):
+    order = make_order(status=Order.Status.PACKED)
+    end(workspace, "expired")
+
+    for bad in ("https://not a link", "https://track.example/" + "a" * 500):
+        with pytest.raises(ValidationError):
+            lifecycle.transition(order, Order.Status.SHIPPED, actor="dashboard", tracking_url=bad)
+    order.refresh_from_db()
+    assert order.status == Order.Status.PACKED
+
+    with django_capture_on_commit_callbacks(execute=True):
+        lifecycle.transition(
+            order,
+            Order.Status.SHIPPED,
+            actor="dashboard",
+            courier_name="C" * 150,
+            awb_number="A" * 80,
+            tracking_url="https://track.example/1234567890",
+        )
+
+    order.refresh_from_db()
+    assert (len(order.courier_name), len(order.awb_number)) == (100, 64)
+    assert len(graph.calls_to("send_message")) == 1  # the update for a pre-end order still goes
