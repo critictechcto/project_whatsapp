@@ -41,9 +41,14 @@ export function upiNote(recurringPaise: number): string {
   return 'Razorpay shows the auto-pay methods available to you, such as UPI AutoPay or a card. Your bank or UPI app may ask you to approve charges.'
 }
 
-/** "₹999.50 instead of ₹1,999"-style offer price for a list price: the contract's rounding (`list × percent // 100`). */
+/** The first-month price for a list price ("₹999.50 instead of ₹1,999"), with the backend's rounding. */
+/** The discount in paise: list × percent / 100 rounded half up, as the backend (promo_codes.discount_for). */
+export function offerDiscount(listPaise: number, percent: number): number {
+  return Math.floor((listPaise * percent + 50) / 100)
+}
+
 export function offerSubtotal(listPaise: number, percent: number): number {
-  return listPaise - Math.floor((listPaise * percent) / 100)
+  return listPaise - offerDiscount(listPaise, percent)
 }
 
 /** Why the trial can't be bought, in plain words, or null when it can (or the reason is unknown). */

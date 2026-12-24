@@ -13,7 +13,7 @@ import { cn } from '../../../lib/cn'
 import { formatINR, formatNumber } from '../../../lib/format'
 import { prefersReducedMotion } from '../../../lib/motion'
 import { annualSavingPercent, usePublicPrices, type TrialTerms } from '../lib/pricing'
-import { TRIAL_CTA, trialPlanName, trialSteps } from '../lib/trialCopy'
+import { annualPlanNote, monthlyPlanNote, TRIAL_CTA, trialPlanName, trialSteps } from '../lib/trialCopy'
 import { useOnScreen } from '../lib/useOnScreen'
 import './Pricing.css'
 
@@ -139,6 +139,7 @@ export function Pricing() {
   const gstRate = prices ? prices.gstRatePercent : site.gstRate
   const savePercent = prices ? annualSavingPercent(prices.byPlan) : null
   const metaRates = prices?.metaRates ?? null
+  const trial = prices?.trial ?? null
   // On phones the plans are a swipe row that opens centred on the recommended plan (styles in Pricing.css).
   const {
     ref: listRef,
@@ -200,14 +201,16 @@ export function Pricing() {
                 : annualTotal === null
                   ? null
                   : Math.round(annualTotal / 12)
+            // Monthly: the discounted first month after the trial, then the full price. Annual: the
+            // yearly charge, and that the first-month discount is for monthly plans.
             const note =
               shownPrice === null
                 ? prices
                   ? `Not available with ${billing} billing`
                   : 'Price shown after sign-up'
                 : billing === 'annual'
-                  ? `Billed ${formatINR(annualTotal!)} yearly by auto-pay`
-                  : 'Billed monthly by auto-pay'
+                  ? annualPlanNote(annualTotal!, trial)
+                  : monthlyPlanNote(shownPrice, trial, gstRate)
 
             return (
               <Reveal as="li" key={plan.id} delay={i * 100} className="flex">
@@ -239,7 +242,7 @@ export function Pricing() {
                       {shownPrice === null ? <PricePlaceholder /> : <PlanPrice amount={shownPrice} />}
                       <span className="text-[14px] text-muted">/ month</span>
                     </p>
-                    <p key={note} className="fade-up mt-2 h-5 text-[13px] text-muted">
+                    <p key={note} data-testid="plan-note" className="fade-up mt-2 min-h-15 text-[13px] leading-5 text-muted md:min-h-10">
                       {note}
                     </p>
 
@@ -287,7 +290,7 @@ export function Pricing() {
           className="md:hidden"
         />
 
-        <TrialTermsPanel trial={prices?.trial ?? null} gstRate={gstRate} />
+        <TrialTermsPanel trial={trial} gstRate={gstRate} />
 
         <Reveal className="mt-4 flex flex-col justify-between gap-5 rounded-xl border border-line bg-card p-6 md:mt-5 md:flex-row md:items-center md:p-7">
           <div>

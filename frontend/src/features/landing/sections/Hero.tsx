@@ -2,13 +2,20 @@ import { ArrowRight, Check, ShieldCheck } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Container } from '../../../components/ui/Container'
 import { site, trustBadges } from '../../../config/site'
-import { TRIAL_CTA } from '../lib/trialCopy'
+import { usePublicPrices } from '../lib/pricing'
+import { TRIAL_CTA, trialHeroLine } from '../lib/trialCopy'
 import { HeroScene } from '../scenes/HeroScene'
 
 // Trust line under the CTA ("Official WhatsApp Business API · Meta Tech Provider · 0% markup ..."), then ownership.
 const facts = [...trustBadges, 'You own your WhatsApp Business Account']
 
 export function Hero() {
+  // The trial's price, days and first-month discount arrive with the shared prices request, after
+  // hydration; until then (and when it fails or the trial is off sale) the line has no numbers.
+  const pricing = usePublicPrices()
+  const trial = pricing.status === 'ready' ? pricing.prices.trial : null
+  const gstRate = pricing.status === 'ready' ? pricing.prices.gstRatePercent : site.gstRate
+
   return (
     <section id="top" className="relative overflow-hidden">
       <div className="bg-grid pointer-events-none absolute inset-0" aria-hidden="true" />
@@ -38,10 +45,14 @@ export function Hero() {
               See how it works
             </Button>
           </div>
+          {/* Two lines are reserved so the line with numbers never moves the page when it replaces the one without. */}
+          <p data-testid="hero-trial-line" className="rise rise-3 mt-3 min-h-10 text-[13.5px] leading-5 text-muted">
+            {trialHeroLine(trial, gstRate)}
+          </p>
 
           <ul
             aria-label="Why businesses trust it"
-            className="rise rise-3 mt-7 grid gap-2 border-t border-line pt-5 text-[14px] md:mt-10 md:pt-6 sm:grid-cols-2 sm:gap-x-6 sm:gap-y-3 lg:grid-cols-1 lg:gap-3"
+            className="rise rise-3 mt-4 grid gap-2 border-t border-line pt-5 text-[14px] md:mt-7 md:pt-6 sm:grid-cols-2 sm:gap-x-6 sm:gap-y-3 lg:grid-cols-1 lg:gap-3"
           >
             {facts.map((fact) => (
               <li key={fact} className="flex items-start gap-2.5">

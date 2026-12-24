@@ -85,6 +85,14 @@ describe('prerendered pages and their head tags', () => {
     },
   )
 
+  it('prerenders the landing page’s trial line under the hero button without numbers', async () => {
+    mockReducedMotion(false)
+    const text = (await render(base)).replace(/<[^>]+>/g, ' ')
+    expect(text).toContain('A paid trial of Complete, then a lower first month')
+    // The first-month offer's amounts arrive only after hydration, too.
+    expect(text).not.toMatch(/\d+% off your first month|First month ₹/)
+  })
+
   it('keeps "free trial" out of the extra pages’ titles, descriptions and structured data', () => {
     for (const page of extraPages) {
       const head = JSON.stringify([page.title, page.description, page.jsonLd('https://upchatz.com/')])
