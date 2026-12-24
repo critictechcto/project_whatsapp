@@ -11,7 +11,7 @@ locks the order, so a retry or a race with verify issues one invoice.
 
 import logging
 from collections.abc import Callable, Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from django.db import transaction
@@ -140,7 +140,9 @@ def _checkout_event(
         if checkout.is_scheduled and checkout.applied_at is None:
             if event_type == "subscription.authenticated":
                 return "duplicate"
-            autopay.take_over(checkout.pk)
+            charged = event_type == "subscription.charged" and _captured(payload)
+            paid = charged or not services.entity_unpaid(entity)
+            autopay.take_over(checkout.pk, paid=paid, entity=entity if paid else None)
         if checkout.is_offer and event_type == "subscription.authenticated":
             return "duplicate"
         return None
@@ -155,9 +157,21 @@ def _checkout_event(
                 checkout.workspace_id,
             )
             return "processed"
+        if event_type in ("subscription.pending", "subscription.halted") and (
+            checkout.status == AutopayCheckout.Status.AUTHENTICATED
+            and checkout.starts_at <= timezone.now()
+        ):
+            # Its start has come and its first charge failed: it becomes the workspace's
+            # subscription with the short grace, and the usual handler records the failure.
+            autopay.take_over(checkout.pk, paid=False)
+            return None
         logger.info("Razorpay %s for a plan change that hasn't started ignored", event_type)
         return "ignored"
     return None
+
+
+def _captured(payload: Mapping[str, Any]) -> bool:
+    return _entity(payload, "payment").get("status") == "captured"
 
 
 def _entity(payload: Mapping[str, Any], name: str) -> dict:
@@ -199,12 +213,22 @@ def _order_paid(payload: Mapping[str, Any]) -> str:
 
 
 def _activated(subscription: Subscription, entity: dict, payload: Mapping[str, Any]) -> None:
+    # ``activate`` refuses an entity with no paid cycle (an approved mandate isn't a payment).
     services.activate(subscription, entity)
 
 
 def _charged(subscription: Subscription, entity: dict, payload: Mapping[str, Any]) -> None:
-    services.activate(subscription, entity)
     payment = _entity(payload, "payment")
+    status = payment.get("status")
+    if status is not None and status != "captured":
+        logger.warning(
+            "subscription.charged for %s with a %r payment %s; nothing applied",
+            subscription.pk,
+            status,
+            payment.get("id"),
+        )
+        return
+    services.activate(subscription, entity, paid=True)
     payment_id = payment.get("id")
     if not isinstance(payment_id, str) or not payment_id:
         logger.warning("subscription.charged for %s without a payment id", subscription.pk)
@@ -247,10 +271,14 @@ def _set_status(status: str) -> Handler:
             and subscription.cancel_at_period_end
             and subscription.current_period_end is not None
             and subscription.current_period_end > timezone.now()
+            and services.period_paid(subscription)
         ):
             # Cancelled at Razorpay, paid until its period end: nothing is charged any more.
             logger.info("Ignoring %s for cancelled, paid-up %s", status, subscription.pk)
             return
+        if status == Status.PENDING and subscription.payment_grace_ends_at is None:
+            # A fixed deadline for Razorpay's retries; later events or checkouts don't move it.
+            subscription.payment_grace_ends_at = timezone.now() + services.PAYMENT_GRACE
         subscription.status = status
         services.apply_period(subscription, entity)
         subscription.save()
@@ -278,18 +306,24 @@ def _ended(subscription: Subscription, entity: dict, payload: Mapping[str, Any])
         return
     services.apply_period(subscription, entity)
     period_end = subscription.current_period_end
+    # Kept only with a captured payment for the current period (its invoice), never on dates
+    # alone: an unpaid period (e.g. a plan change whose first charge failed) ends here.
     paid_ahead = (
         subscription.status == Status.ACTIVE
         and not subscription.is_prepaid
         and subscription.activated_at is not None
         and period_end is not None
         and period_end > now
+        and services.period_paid(subscription)
     )
-    if subscription.status == Status.ACTIVE and (
-        paid_ahead
-        or autopay.in_offer_month(subscription, now)
-        or autopay.pending_change(subscription.workspace) is not None
-    ):
+    # A plan change takes over at the old period's end (the hourly task, or its first charge).
+    change_due_soon = (
+        period_end is not None
+        and period_end > now - timedelta(hours=2)
+        and services.period_paid(subscription)
+        and autopay.pending_change(subscription.workspace) is not None
+    )
+    if subscription.status == Status.ACTIVE and (paid_ahead or change_due_soon):
         logger.info(
             "Razorpay ended %s; workspace %s keeps its plan until %s",
             subscription.razorpay_subscription_id,

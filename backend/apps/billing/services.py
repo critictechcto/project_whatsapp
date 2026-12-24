@@ -183,14 +183,44 @@ def _plan_for_entity(subscription: Subscription, entity: dict) -> tuple[Plan, st
     return subscription.plan, subscription.interval
 
 
-def activate(subscription: Subscription, entity: dict) -> bool:
+# How long access lasts while Razorpay retries a failed charge (T+1..T+3) or a plan change's
+# first charge is awaited; a day more than Razorpay's retries, so a late success isn't cut off.
+PAYMENT_GRACE = timedelta(days=4)
+
+
+def entity_unpaid(entity: dict) -> bool:
+    """Razorpay says no cycle of this subscription has been paid yet (``paid_count`` 0)."""
+    paid_count = entity.get("paid_count")
+    return isinstance(paid_count, int) and not isinstance(paid_count, bool) and paid_count == 0
+
+
+def period_paid(subscription: Subscription, *, tolerance: timedelta = timedelta(hours=1)) -> bool:
+    """A captured payment (an issued invoice with a payment id) covers the current period."""
+    if subscription.current_period_end is None:
+        return False
+    return Invoice.objects.filter(
+        subscription=subscription,
+        payment_id__isnull=False,
+        period_end__gte=subscription.current_period_end - tolerance,
+    ).exists()
+
+
+def activate(subscription: Subscription, entity: dict, *, paid: bool = False) -> bool:
     """Apply an authorised or charged Razorpay subscription entity. Saves the subscription.
 
     Returns False (and changes nothing) when this Razorpay subscription already ended, so a late
-    or out-of-order event can't revive it.
+    or out-of-order event can't revive it, and when Razorpay says nothing has been paid yet
+    (``paid_count`` 0) unless the caller has seen a captured payment (``paid``): approving a
+    mandate isn't paying.
     """
     if subscription.status in (Status.CANCELLED, Status.EXPIRED) and subscription.activated_at:
         logger.info("Ignoring activation of ended subscription %s", subscription.pk)
+        return False
+    if not paid and entity_unpaid(entity):
+        logger.info(
+            "Not activating %s: Razorpay reports no paid cycle yet (waiting for the charge)",
+            subscription.pk,
+        )
         return False
     plan, interval = _plan_for_entity(subscription, entity)
     subscription.plan = plan
@@ -201,6 +231,7 @@ def activate(subscription: Subscription, entity: dict) -> bool:
     subscription.activated_at = subscription.activated_at or timezone.now()
     subscription.checkout_plan = None
     subscription.checkout_interval = ""
+    subscription.payment_grace_ends_at = None
     apply_period(subscription, entity)
     customer_id = entity.get("customer_id")
     if isinstance(customer_id, str) and customer_id:
@@ -219,6 +250,8 @@ def abandon_checkout(subscription: Subscription, *, keep_trial: bool, now: datet
     subscription.razorpay_subscription_id = None
     subscription.checkout_plan = None
     subscription.checkout_interval = ""
+    if subscription.status == Status.PENDING and subscription.payment_grace_ends_at:
+        return  # a failed renewal: its fixed grace (not a checkout) decides when it ends
     if subscription.status in (Status.TRIALING, Status.PENDING):
         if not keep_trial:
             subscription.status = Status.CANCELLED
@@ -807,6 +840,7 @@ def fulfil_order(order_id: str, *, payment_id: str, paid_at: datetime | None = N
         subscription.checkout_plan = None
         subscription.checkout_interval = ""
         subscription.razorpay_subscription_id = None
+        subscription.payment_grace_ends_at = None
         subscription.save()
 
         create_paid_invoice(
