@@ -84,12 +84,14 @@ are not changed by the migration.
 
 | Status | Features | Limits | Sending |
 |---|---|---|---|
-| `awaiting_payment` | none | `whatsapp_numbers` = 1, others = current usage | **blocked** |
+| `awaiting_payment` | none | `whatsapp_numbers` = 1, others = current usage | **blocked** (`trial_required`) |
 | `trialing`, `active`, `pending` | plan | plan | allowed |
-| `halted`, `cancelled`, `expired` | none (unchanged) | usage (unchanged) | allowed today, unchanged (see report) |
+| `halted`, `cancelled`, `expired` | none | current usage | **blocked** (`plan_ended`), see "When access ends" |
 
-- `entitlements.AWAITING_PAYMENT = "awaiting_payment"` and `entitlements.can_send(workspace) -> bool`
-  (False only for `awaiting_payment`). `Entitlements` gains `can_send`.
+- `entitlements.AWAITING_PAYMENT = "awaiting_payment"`, `entitlements.can_send(workspace) -> bool` (True
+  only for `trialing`, `active`, `pending`) and `entitlements.send_block_reason(workspace)` →
+  `"trial_required"` | `"plan_ended"` | None. `Entitlements` gains `can_send`, `send_block_reason` and
+  `access_ended_at`.
 - **Sending gate** in the one sending path `apps.inbox.sending`: `send_message` (before storing the
   message) and `check_dispatch_policy` (before calling Meta, for messages queued earlier) raise
   `TrialRequired(SendPolicyError)`, code `trial_required`, 409, message "Start your trial to send
@@ -97,6 +99,8 @@ are not changed by the migration.
   (automations, shop, consent replies, flows, seller alerts) must not crash on it.
 - Incoming messages are still stored, and STOP opt-outs still recorded (they don't send).
 - Seller alerts from the platform number are not workspace sends and are unaffected.
+- Once access has ended the same gate raises `PlanEnded(SendPolicyError)`, code `plan_ended`, 409,
+  message "Your plan has ended. Choose a plan to reply." (see "When access ends").
 
 ## Razorpay mechanism for the discounted first month (behind one interface)
 
@@ -150,7 +154,9 @@ All under `/api/v1/billing/`. Owner-only writes, as for checkout today.
 
 ### `GET subscription/` (`Subscription`) adds
 - `status` enum gains `awaiting_payment`.
-- `can_send: bool`.
+- `can_send: bool` (False for `awaiting_payment`, `halted`, `cancelled`, `expired`).
+- `send_block_reason: "trial_required" | "plan_ended" | null` (`SendBlockReasonEnum`): why nothing can be
+  sent; null while sending is allowed.
 - `trial_offer: TrialOffer`:
 ```
 {
@@ -438,8 +444,9 @@ Every change of `Subscription.status` goes through `apps/billing/transitions.py`
   over unpaid, so its grace ends it.
 
 Entitled (plan features and limits): `trialing`, `pending`, `active`. Restricted: `halted`,
-`cancelled`, `expired`, and `awaiting_payment` (one WhatsApp number). Sending: every status but
-`awaiting_payment`.
+`cancelled`, `expired`, and `awaiting_payment` (one WhatsApp number). Sending: `trialing`, `pending`,
+`active` only (`awaiting_payment` → `trial_required`; `halted`, `cancelled`, `expired` → `plan_ended`,
+"When access ends"). The table's last column is whether the workspace can send after the event.
 
 States used below: `awaiting` (new workspace), `awaiting_checkout` (with a full-price checkout
 open), `trial_paid` / `trial_free` (paid trial / legacy free trial), `trial_checkout` (a
@@ -461,71 +468,71 @@ hourly task at a plan change's start (`change_due_paid` / `_unpaid` / `_ended` a
 at a grace's end (`grace_expiry`), at a cancelled plan's period end (`period_end`), and 3 hours
 after a period ended with nothing recorded (`safety_net`); `trial_expiry`; `prepaid_expiry`.
 
-| State | Event | Status after | Invoice | Grace after | Refund |
-|---|---|---|---|---|---|
-| awaiting | checkout_started; owner_cancel_now/end; trial_expiry; grace_expiry | awaiting_payment | no | none | no |
-| awaiting | charged (unknown subscription) | awaiting_payment | no | none | no |
-| awaiting | trial_order_paid | trialing | yes | none | no |
-| awaiting_checkout | authenticated, activated (no captured payment) | awaiting_payment | no | none | no |
-| awaiting_checkout | charged (captured); verify_paid | active | yes | none | no |
-| awaiting_checkout | charged (not captured); pending, halted | awaiting_payment | no | none | no |
-| awaiting_checkout | cancelled, completed; abandoned; owner_cancel_now | awaiting_payment (checkout forgotten) | no | none | no |
-| trial_paid / trial_free | checkout_started | pending | no | none | no |
-| trial_paid / trial_free | trial_expiry | expired | no | none | no |
-| trial_paid | trial_paid_again | trialing | no | none | yes (the second order) |
-| trial_paid | owner_cancel_end; grace_expiry; charged (unknown subscription) | trialing | no | none | no |
-| trial_paid | owner_cancel_now | cancelled | no | none | no |
-| trial_checkout | authenticated; charged (not captured); pending, halted; grace_expiry | pending (unchanged) | no | none | no |
-| trial_checkout | verify_paid (offer approved and paid) | active | yes | none | no |
-| trial_checkout | cancelled; abandoned; owner_cancel_end | trialing | no | none | no |
-| trial_checkout | owner_cancel_now | cancelled | no | none | no |
-| trial_checkout | trial_expiry | expired | no | none | no |
-| retry | authenticated, activated; charged (not captured); pending; checkout_started | pending | no | unchanged | no |
-| retry | charged (captured) | active | yes | none | no |
-| retry | halted; grace_expiry | halted | no | none | no |
-| retry | cancelled (at Razorpay) | expired | no | none | no |
-| retry | owner_cancel_now/end | cancelled | no | none | no |
-| change_pending | activated; pending; checkout_started | pending | no | unchanged | no |
-| change_pending | charged (captured) | active | yes | none | no |
-| change_pending | halted; grace_expiry | halted | no | none | no |
-| change_pending | cancelled (at Razorpay) | cancelled | no | none | no |
-| active_autopay | authenticated, activated; charged (not captured) | active (period unchanged) | no | none | no |
-| active_autopay | charged (captured, renewal) | active (period moved on) | yes | none | no |
-| active_autopay | pending, halted (period paid and running: stale) | active | no | none | no |
-| active_autopay | cancelled, completed; owner_cancel_end | active, cancel at period end | no | none | no |
-| active_autopay | checkout_started | active (409 `subscription_active`) | no | none | no |
-| active_autopay | owner_cancel_now | cancelled | no | none | no |
-| active_autopay | grace_expiry, trial_expiry, safety_net | active | no | none | no |
-| active_due | pending; safety_net | pending | no | set | no |
-| active_due | halted | halted | no | none | no |
-| active_due | charged (captured) | active | yes | none | no |
-| active_unpaid | cancelled | cancelled | no | none | no |
-| active_unpaid | halted | halted | no | none | no |
-| active_prepaid | checkout_started | active (a plan change from its period end) | no | none | no |
-| active_prepaid | owner_cancel_end; charged (unknown subscription) | active | no | none | no |
-| active_prepaid | owner_cancel_now | cancelled | no | none | no |
-| active_prepaid | prepaid_expiry | expired | no | none | no |
-| offer_month | authenticated, activated; pending, halted (stale) | active (period unchanged) | no | none | no |
-| offer_month | cancelled; owner_cancel_end | active, cancel at period end (cancelled at Razorpay at once) | no | none | no |
-| offer_month | charged (first full charge) | active (period moved on) | yes | none | no |
-| offer_month | owner_cancel_now | cancelled | no | none | no |
-| offer_month | grace_expiry | active | no | none | no |
-| offer_month_due | pending (first full charge failed); safety_net | pending | no | set | no |
-| offer_month_due | halted | halted | no | none | no |
-| offer_month_due | charged (first full charge) | active | yes | none | no |
-| active_cancelling | pending, halted, cancelled (paid, ignored) | active | no | none | no |
-| active_cancelling | checkout_started | active (a plan change from its period end) | no | none | no |
-| active_cancelling | period_end | cancelled | no | none | no |
-| active_with_change | cancelled (old subscription) | active | no | none | no |
-| active_with_change | change_due_paid | active (new plan, its period) | no | none | no |
-| active_with_change | change_due_unpaid | pending (new plan, grace from its start) | no | set | no |
-| active_with_change | change_due_ended (new halted/ended) | cancelled (change dropped) | no | none | no |
-| halted | authenticated, activated, pending; checkout_started; then pending for that checkout | halted | no | none | no |
-| halted | charged (captured) | active | yes | none | no |
-| halted | cancelled (at Razorpay) | expired | no | none | no |
-| halted | owner_cancel_now | cancelled | no | none | no |
-| cancelled / expired | activated, pending, halted; checkout_started; trial_expiry | unchanged | no | none | no |
-| cancelled / expired | charged (captured, delayed) | active until Razorpay's period end, no renewal | yes | none | no |
+| State | Event | Status after | Invoice | Grace after | Refund | Sending after |
+|---|---|---|---|---|---|---|
+| awaiting | checkout_started; owner_cancel_now/end; trial_expiry; grace_expiry | awaiting_payment | no | none | no | no (`trial_required`) |
+| awaiting | charged (unknown subscription) | awaiting_payment | no | none | no | no (`trial_required`) |
+| awaiting | trial_order_paid | trialing | yes | none | no | yes |
+| awaiting_checkout | authenticated, activated (no captured payment) | awaiting_payment | no | none | no | no (`trial_required`) |
+| awaiting_checkout | charged (captured); verify_paid | active | yes | none | no | yes |
+| awaiting_checkout | charged (not captured); pending, halted | awaiting_payment | no | none | no | no (`trial_required`) |
+| awaiting_checkout | cancelled, completed; abandoned; owner_cancel_now | awaiting_payment (checkout forgotten) | no | none | no | no (`trial_required`) |
+| trial_paid / trial_free | checkout_started | pending | no | none | no | yes |
+| trial_paid / trial_free | trial_expiry | expired | no | none | no | no (`plan_ended`) |
+| trial_paid | trial_paid_again | trialing | no | none | yes (the second order) | yes |
+| trial_paid | owner_cancel_end; grace_expiry; charged (unknown subscription) | trialing | no | none | no | yes |
+| trial_paid | owner_cancel_now | cancelled | no | none | no | no (`plan_ended`) |
+| trial_checkout | authenticated; charged (not captured); pending, halted; grace_expiry | pending (unchanged) | no | none | no | yes |
+| trial_checkout | verify_paid (offer approved and paid) | active | yes | none | no | yes |
+| trial_checkout | cancelled; abandoned; owner_cancel_end | trialing | no | none | no | yes |
+| trial_checkout | owner_cancel_now | cancelled | no | none | no | no (`plan_ended`) |
+| trial_checkout | trial_expiry | expired | no | none | no | no (`plan_ended`) |
+| retry | authenticated, activated; charged (not captured); pending; checkout_started | pending | no | unchanged | no | yes |
+| retry | charged (captured) | active | yes | none | no | yes |
+| retry | halted; grace_expiry | halted | no | none | no | no (`plan_ended`) |
+| retry | cancelled (at Razorpay) | expired | no | none | no | no (`plan_ended`) |
+| retry | owner_cancel_now/end | cancelled | no | none | no | no (`plan_ended`) |
+| change_pending | activated; pending; checkout_started | pending | no | unchanged | no | yes |
+| change_pending | charged (captured) | active | yes | none | no | yes |
+| change_pending | halted; grace_expiry | halted | no | none | no | no (`plan_ended`) |
+| change_pending | cancelled (at Razorpay) | cancelled | no | none | no | no (`plan_ended`) |
+| active_autopay | authenticated, activated; charged (not captured) | active (period unchanged) | no | none | no | yes |
+| active_autopay | charged (captured, renewal) | active (period moved on) | yes | none | no | yes |
+| active_autopay | pending, halted (period paid and running: stale) | active | no | none | no | yes |
+| active_autopay | cancelled, completed; owner_cancel_end | active, cancel at period end | no | none | no | yes |
+| active_autopay | checkout_started | active (409 `subscription_active`) | no | none | no | yes |
+| active_autopay | owner_cancel_now | cancelled | no | none | no | no (`plan_ended`) |
+| active_autopay | grace_expiry, trial_expiry, safety_net | active | no | none | no | yes |
+| active_due | pending; safety_net | pending | no | set | no | yes |
+| active_due | halted | halted | no | none | no | no (`plan_ended`) |
+| active_due | charged (captured) | active | yes | none | no | yes |
+| active_unpaid | cancelled | cancelled | no | none | no | no (`plan_ended`) |
+| active_unpaid | halted | halted | no | none | no | no (`plan_ended`) |
+| active_prepaid | checkout_started | active (a plan change from its period end) | no | none | no | yes |
+| active_prepaid | owner_cancel_end; charged (unknown subscription) | active | no | none | no | yes |
+| active_prepaid | owner_cancel_now | cancelled | no | none | no | no (`plan_ended`) |
+| active_prepaid | prepaid_expiry | expired | no | none | no | no (`plan_ended`) |
+| offer_month | authenticated, activated; pending, halted (stale) | active (period unchanged) | no | none | no | yes |
+| offer_month | cancelled; owner_cancel_end | active, cancel at period end (cancelled at Razorpay at once) | no | none | no | yes |
+| offer_month | charged (first full charge) | active (period moved on) | yes | none | no | yes |
+| offer_month | owner_cancel_now | cancelled | no | none | no | no (`plan_ended`) |
+| offer_month | grace_expiry | active | no | none | no | yes |
+| offer_month_due | pending (first full charge failed); safety_net | pending | no | set | no | yes |
+| offer_month_due | halted | halted | no | none | no | no (`plan_ended`) |
+| offer_month_due | charged (first full charge) | active | yes | none | no | yes |
+| active_cancelling | pending, halted, cancelled (paid, ignored) | active | no | none | no | yes |
+| active_cancelling | checkout_started | active (a plan change from its period end) | no | none | no | yes |
+| active_cancelling | period_end | cancelled | no | none | no | no (`plan_ended`) |
+| active_with_change | cancelled (old subscription) | active | no | none | no | yes |
+| active_with_change | change_due_paid | active (new plan, its period) | no | none | no | yes |
+| active_with_change | change_due_unpaid | pending (new plan, grace from its start) | no | set | no | yes |
+| active_with_change | change_due_ended (new halted/ended) | cancelled (change dropped) | no | none | no | no (`plan_ended`) |
+| halted | authenticated, activated, pending; checkout_started; then pending for that checkout | halted | no | none | no | no (`plan_ended`) |
+| halted | charged (captured) | active | yes | none | no | yes |
+| halted | cancelled (at Razorpay) | expired | no | none | no | no (`plan_ended`) |
+| halted | owner_cancel_now | cancelled | no | none | no | no (`plan_ended`) |
+| cancelled / expired | activated, pending, halted; checkout_started; trial_expiry | unchanged | no | none | no | no (`plan_ended`) |
+| cancelled / expired | charged (captured, delayed) | active until Razorpay's period end, no renewal | yes | none | no | yes |
 
 Impossible or ignored, and why:
 - Razorpay events for `awaiting`, `trial_paid`, `trial_free`, `active_prepaid`: there is no
@@ -540,4 +547,79 @@ Impossible or ignored, and why:
   replaced subscription).
 
 `apps/billing/tests/test_billing_state_machine.py` holds the same table (`TABLE`) and runs every
-row with each event delivered twice.
+row with each event delivered twice; it also checks `can_send`/`send_block_reason` and
+`access_ended_at` after every row.
+
+## When access ends
+
+Decided by the owner on 24 Dec 2026: when the trial or plan ends, the workspace can't send anything,
+inbox replies included.
+
+**The rule.** Access has really ended exactly when `Subscription.status` is `halted`, `cancelled` or
+`expired`. Only `transitions.end_access` / `end_access_rows` set those statuses, at these moments
+(State machine above): a trial's end (`billing.expire_trials`, at `trial_ends_at`), a prepaid
+period's end (`billing.expire_prepaid`, at `current_period_end`), a plan cancelled at period end once
+its period is over and Razorpay shows it ended (`billing.end_cancelled_autopay`), the end of the
+fixed payment grace (`payment_grace_ends_at`), Razorpay ending an unpaid subscription, the owner's
+"Cancel immediately", and the admin's "End access now". Sending follows the status, like the plan
+features, so a reply can still go out between a deadline and the task run that ends the row (the
+tasks run hourly; tests pin both sides of each deadline).
+
+Never blocked: `trialing`; `active`, including a plan cancelled within its paid period and the
+half-price first month (both are `active` with `cancel_at_period_end`: every cancellation during a
+period covered by a captured payment goes through `keep_until_period_end`, so a still-paid row is
+never `cancelled`); `pending`, i.e. a checkout open during the trial and the fixed payment-retry
+grace. A `cancelled` row always means access ended: by the owner's choice to end now, the admin, the
+period end, or a period no captured payment covers.
+
+**`Subscription.access_ended_at`** is set by `end_access`/`end_access_rows` when a row stops being
+entitled (kept when an ended row only moves between ended statuses) and is never cleared, so it is
+the latest end. Migration `0019` fills it for rows that had already ended (their `updated_at`); a row
+that ends without it (older code during a rolling deploy) still blocks, and a new paid period or trial
+on such a row records the restart moment (`transitions.note_unrecorded_end`).
+
+**Sending path (`apps.inbox.sending`).**
+- `send_message` raises `PlanEnded` (409 `plan_ended`, "Your plan has ended. Choose a plan to reply.")
+  before storing anything, for every source and content type (text, media, template, interactive).
+- Dispatch (`inbox.dispatch_message`) checks again, then re-reads the row with a shared lock
+  (`entitlements.locked_send_state`, `SELECT … FOR SHARE`) and calls Meta while holding it. Ending
+  access updates the row, so it waits for a send already at Meta, and every later check sees the ended
+  status: no message reaches Meta after the end commits. Shared locks don't block other sends.
+- A stopped message is `failed` with `error_code` `plan_ended` and `error_message` "Not sent: your plan
+  had ended" (never a Meta error, no retry, no Meta call or media upload).
+- Resubscribing never sends old messages: a message created before `access_ended_at` is refused at
+  dispatch even when the plan is active again.
+
+**Other senders.** Welcome, away and new-contact rules that send are skipped with the reason (a skipped
+run doesn't count toward cooldowns). Keyword rules, chatbot flows, the shop, offers and the store are
+already off (no plan features). Opt-in button replies record the consent and skip the reply. Running
+campaigns pause at their next batch and due scheduled campaigns pause instead of starting, with
+"Your plan has ended, so sending was paused. Choose a plan to send the rest of this campaign."; their
+already queued messages fail as above. Seller alerts from the platform number are not affected.
+
+**Exception: buyer updates.** System-generated updates about an order placed before `access_ended_at`
+still go out (the buyer isn't at fault): `apps.orders.buyer.send_to_buyer(…, order_update=True)` passes
+`sending.OrderUpdate(order_placed_at=order.created_at)`; the message stores `Message.order_placed_at`.
+Only these senders pass it:
+- `orders.notifications.notify_buyer`: order status updates (confirmed, packed, shipped, delivered,
+  cancelled), booking confirmed, rescheduled and cancelled, booking reminders (hours before, the day
+  before) and payment reminders with the open link; after the end without the seller's cancellation
+  reason;
+- `orders.checkout.create_and_send_payment_link`: the payment link;
+- `orders.checkout._checkout_done`: the paid booking request acknowledgement (an order's confirmation
+  goes through `notify_buyer`);
+- `orders.checkout._flag_paid_order`: "we received your payment" for a paid order the store must check.
+`send_message` refuses `order_update` with any source but `commerce` or with an agent (`sent_by`)
+(`ValueError`), and dispatch exempts a stored message only when it is `commerce`, has no agent and its
+order was placed before a known `access_ended_at` (unknown: blocked). Checkout steps, the shop menu,
+order views and replies to the buyer's taps are not updates.
+
+**Keeps working:** receiving and storing incoming messages, the inbox and history, contacts, billing,
+STOP opt-outs (recorded, no reply), internal notes, connecting WhatsApp.
+
+**Dashboard.** With `send_block_reason = plan_ended` the inbox reply box is replaced by "Your plan has
+ended" with "Choose a plan" (owners and admins; other members: "Ask your workspace owner to choose a
+plan."). A 409 `plan_ended` while a chat is open keeps the failed reply with its reason and refetches the
+subscription. The subscription refetches whenever the tab regains focus and after checkout, so a new
+plan unlocks sending without a new login. A message that failed with `plan_ended` reads "Not sent: your
+plan had ended" (no WhatsApp error code).
