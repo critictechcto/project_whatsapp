@@ -83,6 +83,7 @@ def test_an_ended_row_without_an_end_time_allows_no_update(
     workspace, make_order, graph, django_capture_on_commit_callbacks
 ):
     order = make_order()
+    billing_services.get_subscription(workspace)  # the row must exist before it is changed
     Subscription.objects.filter(workspace=workspace).update(status="expired", access_ended_at=None)
     entitlements.clear_cache(workspace)
 

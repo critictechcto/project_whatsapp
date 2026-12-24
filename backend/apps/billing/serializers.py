@@ -265,9 +265,7 @@ class SubscriptionSerializer(serializers.Serializer):
     def get_can_send(self, obj) -> bool:
         return entitlements.block_reason_for(obj.status) is None
 
-    @extend_schema_field(
-        serializers.ChoiceField(choices=SEND_BLOCK_REASONS, allow_null=True)
-    )
+    @extend_schema_field(serializers.ChoiceField(choices=SEND_BLOCK_REASONS, allow_null=True))
     def get_send_block_reason(self, obj) -> str | None:
         return entitlements.block_reason_for(obj.status)
 
