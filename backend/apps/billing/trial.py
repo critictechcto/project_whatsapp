@@ -27,7 +27,7 @@ from apps.whatsapp.models import PhoneNumber
 from common.exceptions import Conflict
 from common.roles import Role
 
-from . import invoices, prices, promo_codes, razorpay, services
+from . import invoices, prices, promo_codes, razorpay, services, transitions
 from .models import (
     BillingOrder,
     BillingProvider,
@@ -378,13 +378,9 @@ def fulfil_trial_order(order: BillingOrder, *, payment_id: str, paid_at: datetim
         offer_ends_at=trial_ends_at + timedelta(days=order.trial_offer_days_after_trial),
         whatsapp_numbers=workspace_numbers(order.workspace),
     )
-    subscription.plan = order.plan
-    subscription.interval = Subscription.Interval.MONTHLY
-    subscription.status = Status.TRIALING
-    subscription.trial_ends_at = trial_ends_at
-    subscription.current_period_start = paid_at
-    subscription.current_period_end = None
-    subscription.cancel_at_period_end = False
+    transitions.start_trial(
+        subscription, plan=order.plan, started_at=paid_at, ends_at=trial_ends_at
+    )
     subscription.save()
     services.create_paid_invoice(
         subscription=subscription,

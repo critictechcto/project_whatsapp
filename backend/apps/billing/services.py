@@ -29,7 +29,7 @@ from common.cashfree import cashfree_phone
 from common.exceptions import Conflict, UpstreamUnavailable
 from common.roles import Role
 
-from . import cashfree, entitlements, invoices, prices, promo_codes, razorpay
+from . import cashfree, entitlements, invoices, prices, promo_codes, razorpay, transitions
 from .invoices import INDIA_TZ
 from .models import (
     BillingOrder,
@@ -183,9 +183,7 @@ def _plan_for_entity(subscription: Subscription, entity: dict) -> tuple[Plan, st
     return subscription.plan, subscription.interval
 
 
-# How long access lasts while Razorpay retries a failed charge (T+1..T+3) or a plan change's
-# first charge is awaited; a day more than Razorpay's retries, so a late success isn't cut off.
-PAYMENT_GRACE = timedelta(days=4)
+PAYMENT_GRACE = transitions.PAYMENT_GRACE
 
 
 def entity_unpaid(entity: dict) -> bool:
@@ -223,44 +221,29 @@ def activate(subscription: Subscription, entity: dict, *, paid: bool = False) ->
         )
         return False
     plan, interval = _plan_for_entity(subscription, entity)
-    subscription.plan = plan
-    subscription.interval = interval
-    subscription.status = Status.ACTIVE
-    subscription.provider = BillingProvider.RAZORPAY
-    subscription.prepaid = False
-    subscription.activated_at = subscription.activated_at or timezone.now()
-    subscription.checkout_plan = None
-    subscription.checkout_interval = ""
-    subscription.payment_grace_ends_at = None
-    apply_period(subscription, entity)
     customer_id = entity.get("customer_id")
-    if isinstance(customer_id, str) and customer_id:
-        subscription.razorpay_customer_id = customer_id[:64]
+    paid_until = subscription.current_period_end if subscription.status == Status.ACTIVE else None
+    transitions.grant_paid_period(
+        subscription,
+        now=timezone.now(),
+        plan=plan,
+        interval=interval,
+        customer_id=customer_id if isinstance(customer_id, str) else None,
+    )
+    apply_period(subscription, entity)
+    if paid_until is not None and (
+        subscription.current_period_end is None or subscription.current_period_end < paid_until
+    ):
+        # A charge never shortens a period that is already paid.
+        subscription.current_period_end = paid_until
     subscription.save()
     return True
 
 
 def abandon_checkout(subscription: Subscription, *, keep_trial: bool, now: datetime) -> None:
-    """Forget an unactivated Razorpay subscription. Doesn't save.
-
-    During a trial the workspace returns to ``trialing`` when ``keep_trial`` (``expired`` if the
-    trial is over), otherwise it is ``cancelled``. A halted workspace becomes ``cancelled``. A
-    workspace awaiting payment stays so.
-    """
-    subscription.razorpay_subscription_id = None
-    subscription.checkout_plan = None
-    subscription.checkout_interval = ""
-    if subscription.status == Status.PENDING and subscription.payment_grace_ends_at:
-        return  # a failed renewal: its fixed grace (not a checkout) decides when it ends
-    if subscription.status in (Status.TRIALING, Status.PENDING):
-        if not keep_trial:
-            subscription.status = Status.CANCELLED
-        elif subscription.trial_ends_at and subscription.trial_ends_at > now:
-            subscription.status = Status.TRIALING
-        else:
-            subscription.status = Status.EXPIRED
-    elif subscription.status == Status.HALTED:
-        subscription.status = Status.CANCELLED
+    """Forget an unactivated Razorpay subscription (:func:`transitions.forget_checkout`).
+    Doesn't save."""
+    transitions.forget_checkout(subscription, keep_trial=keep_trial, now=now)
 
 
 def gst_rate_percent() -> int:
@@ -829,18 +812,17 @@ def fulfil_order(order_id: str, *, payment_id: str, paid_at: datetime | None = N
             Status.HALTED,
         )
         superseded = subscription.razorpay_subscription_id if live_razorpay else None
-        subscription.plan = order.plan
-        subscription.interval = order.interval
-        subscription.status = Status.ACTIVE
-        subscription.provider = order.provider
-        subscription.prepaid = True
-        subscription.current_period_end = period_end
-        subscription.cancel_at_period_end = False
-        subscription.activated_at = subscription.activated_at or now
-        subscription.checkout_plan = None
-        subscription.checkout_interval = ""
-        subscription.razorpay_subscription_id = None
-        subscription.payment_grace_ends_at = None
+        transitions.grant_paid_period(
+            subscription,
+            now=now,
+            plan=order.plan,
+            interval=order.interval,
+            period_end=period_end,
+            provider=order.provider,
+            prepaid=True,
+            razorpay_subscription_id=None,
+            cancel_at_period_end=False,
+        )
         subscription.save()
 
         create_paid_invoice(
@@ -1003,10 +985,9 @@ def cancel_subscription(*, workspace, at_period_end: bool) -> Subscription:
         elif (subscription.status == Status.TRIALING and at_period_end) or (
             subscription.status == Status.ACTIVE and at_cycle_end
         ):
-            subscription.cancel_at_period_end = True
+            transitions.keep_until_period_end(subscription)
         elif subscription.status not in (Status.CANCELLED, Status.EXPIRED):
-            subscription.status = Status.CANCELLED
-            subscription.cancel_at_period_end = False
+            transitions.end_access(subscription, Status.CANCELLED)
         subscription.save()
     entitlements.clear_cache(workspace)
     return subscription
@@ -1015,14 +996,14 @@ def cancel_subscription(*, workspace, at_period_end: bool) -> Subscription:
 def expire_trials(*, now: datetime | None = None) -> int:
     """Mark trials that ended without an activated Razorpay subscription as ``expired``."""
     now = now or timezone.now()
-    count = (
+    count = transitions.end_access_rows(
         Subscription.objects.filter(
             status__in=[Status.TRIALING, Status.PENDING],
             activated_at__isnull=True,
             trial_ends_at__lte=now,
-        )
-        .filter(Q(current_period_end__isnull=True) | Q(current_period_end__lte=now))
-        .update(status=Status.EXPIRED, cancel_at_period_end=False, updated_at=now)
+        ).filter(Q(current_period_end__isnull=True) | Q(current_period_end__lte=now)),
+        Status.EXPIRED,
+        now=now,
     )
     if count:
         logger.info("Expired %d trial subscription(s)", count)
@@ -1045,10 +1026,12 @@ def expire_prepaid(*, now: datetime | None = None) -> int:
     ended = Subscription.objects.filter(
         PREPAID, status=Status.ACTIVE, current_period_end__lte=now
     ).exclude(workspace_id__in=changing)
-    cancelled = ended.filter(cancel_at_period_end=True).update(
-        status=Status.CANCELLED, cancel_at_period_end=False, updated_at=now
+    cancelled = transitions.end_access_rows(
+        ended.filter(cancel_at_period_end=True), Status.CANCELLED, now=now
     )
-    expired = ended.filter(cancel_at_period_end=False).update(status=Status.EXPIRED, updated_at=now)
+    expired = transitions.end_access_rows(
+        ended.filter(cancel_at_period_end=False), Status.EXPIRED, now=now
+    )
     if cancelled or expired:
         logger.info(
             "Ended %d prepaid plan(s): %d cancelled, %d expired",

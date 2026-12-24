@@ -6,7 +6,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 
-from . import invoices, services, trial
+from . import invoices, services, transitions, trial
 from .models import BillingOrder, BillingProvider, Invoice, Subscription, TrialPurchase
 
 # Sample Maharashtra GSTIN with a valid check character (not a real business of ours).
@@ -104,7 +104,7 @@ def _seed_paid_trial(workspace, subscription, state_code: str, now) -> None:
         offer_ends_at=trial_ends_at + timedelta(days=row.offer_days_after_trial),
         started_email_sent_at=now,
     )
-    subscription.status = Subscription.Status.TRIALING
-    subscription.trial_ends_at = trial_ends_at
-    subscription.current_period_start = now
+    transitions.start_trial(
+        subscription, plan=subscription.plan, started_at=now, ends_at=trial_ends_at
+    )
     subscription.save()

@@ -17,7 +17,7 @@ from typing import Any
 from django.db import transaction
 from django.utils import timezone
 
-from . import entitlements, services
+from . import entitlements, services, transitions
 from .invoices import INDIA_TZ
 from .models import AutopayCheckout, BillingOrder, BillingProvider, RazorpayEvent, Subscription
 
@@ -213,7 +213,15 @@ def _order_paid(payload: Mapping[str, Any]) -> str:
 
 
 def _activated(subscription: Subscription, entity: dict, payload: Mapping[str, Any]) -> None:
-    # ``activate`` refuses an entity with no paid cycle (an approved mandate isn't a payment).
+    """The first activation of a checkout (``activate`` refuses an entity with no paid cycle:
+    an approved mandate isn't a payment). For a subscription that is already activated it
+    changes nothing: neither a later period nor a retried plan is granted without the captured
+    charge (``subscription.charged``), which may arrive before or after this event."""
+    if subscription.activated_at is not None and not subscription.checkout_in_progress:
+        logger.info(
+            "subscription.activated for activated %s: waiting for the charge", subscription.pk
+        )
+        return
     services.activate(subscription, entity)
 
 
@@ -228,7 +236,22 @@ def _charged(subscription: Subscription, entity: dict, payload: Mapping[str, Any
             payment.get("id"),
         )
         return
-    services.activate(subscription, entity, paid=True)
+    if not services.activate(subscription, entity, paid=True):
+        # Cancelled or expired before this delayed charge was processed: the customer paid for
+        # Razorpay's period, so it runs to its end and doesn't renew.
+        paid_until = services.timestamp_to_datetime(entity.get("current_end"))
+        if paid_until is not None and paid_until > timezone.now():
+            logger.warning(
+                "Late charge for ended %s; access restored until %s", subscription.pk, paid_until
+            )
+            transitions.grant_paid_period(
+                subscription,
+                now=timezone.now(),
+                period_start=services.timestamp_to_datetime(entity.get("current_start")),
+                period_end=paid_until,
+                cancel_at_period_end=True,
+            )
+            subscription.save()
     payment_id = payment.get("id")
     if not isinstance(payment_id, str) or not payment_id:
         logger.warning("subscription.charged for %s without a payment id", subscription.pk)
@@ -245,7 +268,7 @@ def _charged(subscription: Subscription, entity: dict, payload: Mapping[str, Any
         or services.period_end_after(period_start, subscription.interval)
     )
     amount = payment.get("amount")
-    services.create_paid_invoice(
+    invoice, created = services.create_paid_invoice(
         subscription=subscription,
         payment_id=payment_id[:64],
         issued_at=issued_at,
@@ -256,15 +279,33 @@ def _charged(subscription: Subscription, entity: dict, payload: Mapping[str, Any
         if isinstance(amount, int) and not isinstance(amount, bool)
         else None,
     )
+    has_period = entity.get("current_start") and entity.get("current_end")
+    # The confirm step may have invoiced this payment before Razorpay's period was known.
+    if (
+        not created
+        and has_period
+        and invoice.subscription_id == subscription.pk
+        and (invoice.period_start, invoice.period_end) != (period_start, period_end)
+    ):
+        invoice.period_start, invoice.period_end = period_start, period_end
+        invoice.save(update_fields=["period_start", "period_end", "updated_at"])
 
 
 def _set_status(status: str) -> Handler:
+    """``subscription.pending`` (a charge failed, Razorpay retries) and ``halted`` (retries
+    over). Only an activated subscription changes: a checkout in progress, a workspace awaiting
+    payment, a plan that ended or a cancelled plan whose period is paid never do. ``pending``
+    starts the fixed grace once (:func:`transitions.start_payment_grace`); it never restores a
+    halted plan (only a captured charge does). The period isn't moved: it is the paid one."""
+
     def handler(subscription: Subscription, entity: dict, payload: Mapping[str, Any]) -> None:
         if subscription.status in (Status.CANCELLED, Status.EXPIRED, Status.AWAITING_PAYMENT):
-            # Awaiting payment never paid: an open checkout's retries change nothing.
             logger.info(
                 "Ignoring %s for %s subscription %s", status, subscription.status, subscription.pk
             )
+            return
+        if subscription.checkout_in_progress:
+            logger.info("Ignoring %s for the open checkout of %s", status, subscription.pk)
             return
         if (
             subscription.status == Status.ACTIVE
@@ -276,11 +317,12 @@ def _set_status(status: str) -> Handler:
             # Cancelled at Razorpay, paid until its period end: nothing is charged any more.
             logger.info("Ignoring %s for cancelled, paid-up %s", status, subscription.pk)
             return
-        if status == Status.PENDING and subscription.payment_grace_ends_at is None:
-            # A fixed deadline for Razorpay's retries; later events or checkouts don't move it.
-            subscription.payment_grace_ends_at = timezone.now() + services.PAYMENT_GRACE
-        subscription.status = status
-        services.apply_period(subscription, entity)
+        if status == Status.PENDING:
+            if not transitions.start_payment_grace(subscription, now=timezone.now()):
+                logger.info("Ignoring pending for %s %s", subscription.status, subscription.pk)
+                return
+        else:
+            transitions.end_access(subscription, Status.HALTED)
         subscription.save()
 
     return handler
@@ -292,19 +334,24 @@ def _ended(subscription: Subscription, entity: dict, payload: Mapping[str, Any])
     first-month offer cancelled at Razorpay at once, a bank revoking the mandate, or a webhook
     processed before our own cancel was saved); so does a plan with an approved change, until
     the change starts. ``autopay.end_cancelled_autopay`` finishes both. A workspace awaiting
-    payment never changes here."""
+    payment never changes here; an open checkout is forgotten."""
     from . import autopay
 
     now = timezone.now()
     if subscription.checkout_in_progress:
-        services.abandon_checkout(subscription, keep_trial=True, now=now)
+        transitions.forget_checkout(subscription, keep_trial=True, now=now)
         subscription.cancel_at_period_end = False
         subscription.save()
         return
-    if subscription.status == Status.AWAITING_PAYMENT:
-        logger.info("Ignoring the end of %s: workspace awaits payment", subscription.pk)
+    if subscription.status in (Status.AWAITING_PAYMENT, Status.CANCELLED, Status.EXPIRED):
+        logger.info("Ignoring the end of %s: it is %s", subscription.pk, subscription.status)
         return
-    services.apply_period(subscription, entity)
+    # Razorpay's end date may shorten our period, never lengthen it (that would be unpaid).
+    razorpay_end = services.timestamp_to_datetime(entity.get("current_end"))
+    if razorpay_end is not None and (
+        subscription.current_period_end is None or razorpay_end < subscription.current_period_end
+    ):
+        subscription.current_period_end = razorpay_end
     period_end = subscription.current_period_end
     # Kept only with a captured payment for the current period (its invoice), never on dates
     # alone: an unpaid period (e.g. a plan change whose first charge failed) ends here.
@@ -330,12 +377,11 @@ def _ended(subscription: Subscription, entity: dict, payload: Mapping[str, Any])
             subscription.workspace_id,
             period_end,
         )
-        subscription.cancel_at_period_end = True
+        transitions.keep_until_period_end(subscription)
         subscription.save()
         return
     ended = period_end is None or period_end <= now
-    subscription.status = Status.EXPIRED if ended else Status.CANCELLED
-    subscription.cancel_at_period_end = False
+    transitions.end_access(subscription, Status.EXPIRED if ended else Status.CANCELLED)
     subscription.save()
 
 

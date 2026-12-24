@@ -30,7 +30,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from . import entitlements, invoices, prices, razorpay, services, trial
+from . import entitlements, invoices, prices, razorpay, services, transitions, trial
 from .models import AutopayCheckout, BillingProvider, PaymentMode, Plan, Subscription, TrialPurchase
 
 logger = logging.getLogger(__name__)
@@ -253,15 +253,11 @@ def start_autopay_checkout(*, workspace, plan: Plan, interval: str) -> dict:
                 older.save(update_fields=["status", "updated_at"])
                 superseded.append(older.razorpay_subscription_id)
         else:
-            if subscription.razorpay_subscription_id != razorpay_id:
-                if subscription.razorpay_subscription_id:
-                    superseded.append(subscription.razorpay_subscription_id)
-                subscription.razorpay_subscription_id = razorpay_id
-                subscription.activated_at = None
-            subscription.checkout_plan = plan
-            subscription.checkout_interval = interval
-            if subscription.status == Status.TRIALING:
-                subscription.status = Status.PENDING
+            replaced = transitions.start_checkout(
+                subscription, razorpay_subscription_id=razorpay_id, plan=plan, interval=interval
+            )
+            if replaced:
+                superseded.append(replaced)
             subscription.save()
     for old_id in superseded:
         services._cancel_quietly(old_id)
@@ -506,18 +502,30 @@ def _apply(checkout_pk, entity: dict, payment, now: datetime) -> str:
             )
         _grant_offer(checkout, subscription, purchase, payment, entity, now)
     else:
-        services.activate(subscription, entity, paid=True)
-        if subscription.current_period_end is None or subscription.current_period_end <= now:
-            # Razorpay's period isn't in this entity yet: one period from the payment.
-            subscription.current_period_start = now
-            subscription.current_period_end = services.period_end_after(now, checkout.interval)
-            subscription.save()
+        # The period this payment bought: Razorpay's when its entity has one that is still
+        # running, else one interval from now; never the previous subscription's dates.
+        period_start = services.timestamp_to_datetime(entity.get("current_start")) or now
+        period_end = services.timestamp_to_datetime(entity.get("current_end"))
+        if period_end is None or period_end <= now:
+            period_start, period_end = now, services.period_end_after(now, checkout.interval)
+        customer_id = entity.get("customer_id")
+        transitions.grant_paid_period(
+            subscription,
+            now=now,
+            plan=checkout.plan,
+            interval=checkout.interval,
+            period_start=period_start,
+            period_end=period_end,
+            customer_id=customer_id if isinstance(customer_id, str) else None,
+            cancel_at_period_end=False,
+        )
+        subscription.save()
         services.create_paid_invoice(
             subscription=subscription,
             payment_id=payment.payment_id,
             issued_at=now,
-            period_start=subscription.current_period_start or now,
-            period_end=subscription.current_period_end,
+            period_start=period_start,
+            period_end=period_end,
             razorpay_invoice_id=payment.invoice_id,
             amount_paid_paise=payment.amount_paise,
         )
@@ -534,23 +542,20 @@ def _apply(checkout_pk, entity: dict, payment, now: datetime) -> str:
 
 
 def _grant_offer(checkout, subscription, purchase, payment, entity: dict, now: datetime) -> None:
-    subscription.plan = checkout.plan
-    subscription.interval = checkout.interval
-    subscription.status = Status.ACTIVE
-    subscription.provider = BillingProvider.RAZORPAY
-    subscription.prepaid = False
-    subscription.activated_at = subscription.activated_at or now
-    subscription.cancel_at_period_end = False
-    subscription.checkout_plan = None
-    subscription.checkout_interval = ""
-    subscription.current_period_start = now
     period_end = checkout.first_period_end
     if checkout.mechanism == Mechanism.OFFER_ID:
         period_end = services.timestamp_to_datetime(entity.get("current_end")) or period_end
-    subscription.current_period_end = period_end
     customer_id = entity.get("customer_id")
-    if isinstance(customer_id, str) and customer_id:
-        subscription.razorpay_customer_id = customer_id[:64]
+    transitions.grant_paid_period(
+        subscription,
+        now=now,
+        plan=checkout.plan,
+        interval=checkout.interval,
+        period_start=now,
+        period_end=period_end,
+        customer_id=customer_id if isinstance(customer_id, str) else None,
+        cancel_at_period_end=False,
+    )
     subscription.save()
     services.create_paid_invoice(
         subscription=subscription,
@@ -676,30 +681,18 @@ def take_over(
             return False
         subscription = services.get_subscription(checkout.workspace, for_update=True)
         old_id = subscription.razorpay_subscription_id
-        subscription.plan = checkout.plan
-        subscription.interval = checkout.interval
-        subscription.status = Status.ACTIVE
-        subscription.provider = BillingProvider.RAZORPAY
-        subscription.prepaid = False
-        subscription.razorpay_subscription_id = checkout.razorpay_subscription_id
-        subscription.activated_at = subscription.activated_at or now
-        subscription.cancel_at_period_end = False
-        subscription.checkout_plan = None
-        subscription.checkout_interval = ""
-        subscription.current_period_start = checkout.starts_at
-        if paid:
-            subscription.status = Status.ACTIVE
-            subscription.payment_grace_ends_at = None
-            subscription.current_period_end = services.period_end_after(
-                checkout.starts_at, checkout.interval
-            )
-            if entity:
-                services.apply_period(subscription, entity)
-        else:
-            grace_end = checkout.starts_at + services.PAYMENT_GRACE
-            subscription.status = Status.PENDING
-            subscription.payment_grace_ends_at = grace_end
-            subscription.current_period_end = grace_end
+        transitions.apply_change(
+            subscription,
+            razorpay_subscription_id=checkout.razorpay_subscription_id,
+            plan=checkout.plan,
+            interval=checkout.interval,
+            starts_at=checkout.starts_at,
+            paid=paid,
+            period_end=services.period_end_after(checkout.starts_at, checkout.interval),
+            now=now,
+        )
+        if paid and entity:
+            services.apply_period(subscription, entity)
         subscription.save()
         checkout.applied_at = now
         checkout.save(update_fields=["applied_at", "updated_at"])
@@ -986,9 +979,11 @@ def end_cancelled_autopay(*, now: datetime | None = None) -> dict[str, int]:
             counts["changed"] += 1
 
     # Failed renewals (and changes whose first charge never came) end at their fixed grace.
-    counts["halted"] = Subscription.objects.filter(
-        status=Status.PENDING, payment_grace_ends_at__lte=now
-    ).update(status=Status.HALTED, updated_at=now)
+    counts["halted"] = transitions.end_access_rows(
+        Subscription.objects.filter(status=Status.PENDING, payment_grace_ends_at__lte=now),
+        Status.HALTED,
+        now=now,
+    )
 
     # Auto-pay rows from before ``provider`` existed have it blank.
     ended = Subscription.objects.filter(
@@ -1012,9 +1007,13 @@ def end_cancelled_autopay(*, now: datetime | None = None) -> dict[str, int]:
             remote_status = "cancelled"
         if remote_status not in ENDED_RAZORPAY_STATUSES:
             continue
-        updated = Subscription.objects.filter(
-            pk=subscription.pk, status=Status.ACTIVE, cancel_at_period_end=True
-        ).update(status=Status.CANCELLED, cancel_at_period_end=False, updated_at=now)
+        updated = transitions.end_access_rows(
+            Subscription.objects.filter(
+                pk=subscription.pk, status=Status.ACTIVE, cancel_at_period_end=True
+            ),
+            Status.CANCELLED,
+            now=now,
+        )
         counts["cancelled"] += updated
     if any(counts.values()):
         logger.info("Ended or changed auto-pay plans: %s", counts)
