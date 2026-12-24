@@ -336,16 +336,20 @@ def test_a_wrong_first_payment_amount_is_not_granted(trialing, fake_razorpay, cl
     checkout = checkout_for(session)
     assert checkout.status == "created"
     assert "Not granted" in checkout.problem
+    assert checkout.problem.startswith("Mismatch:")
     assert subscription_row(workspace).status == "pending"
     assert TrialPurchase.objects.get().offer_used_at is None
     # The reconcile task leaves it for the owner (no refund, no grant).
     backdate(checkout, hours=1)
+    # (Its mandate is cancelled: here by the sweep, since on_commit callbacks don't run.)
     assert tasks.reconcile_autopay_checkouts() == {
         "confirmed": 0,
         "refunded": 0,
         "abandoned": 0,
+        "cancelled": 1,
         "trial_refunds": 0,
     }
+    assert not fake_razorpay.calls_to("refund_payment")
 
 
 def test_an_uncaptured_payment_is_not_enough(trialing, fake_razorpay):
@@ -438,6 +442,7 @@ def test_captured_but_mandate_not_valid_is_refunded(
     approve(fake_razorpay, session, status="created", paid=False, payment_id="pay_orphan")
     checkout = checkout_for(session)
     backdate(checkout, minutes=45)
+    fake_razorpay.payment_by_id["pay_orphan"]["created_at"] -= 61 * 60
 
     with django_capture_on_commit_callbacks(execute=True):
         counts = tasks.reconcile_autopay_checkouts()

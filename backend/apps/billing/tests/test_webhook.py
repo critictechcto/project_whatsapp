@@ -337,8 +337,11 @@ def test_cancellation_during_the_paid_period_keeps_access_until_it_ends(client, 
     assert reload(subscription).status == "cancelled"
 
 
-def test_cancellation_in_razorpay_during_the_paid_period_is_cancelled(client, workspace):
-    """Cancelled at Razorpay without the owner cancelling here: the old behaviour."""
+def test_cancellation_in_razorpay_during_the_paid_period_keeps_access_too(client, workspace):
+    """Cancelled at Razorpay (or the bank revoked the mandate) without the owner cancelling
+    here: the paid period still runs to its end, then the hourly task ends it."""
+    from apps.billing import autopay
+
     subscription = make_active(workspace)
     payload = subscription_event(
         "subscription.cancelled",
@@ -350,7 +353,9 @@ def test_cancellation_in_razorpay_during_the_paid_period_is_cancelled(client, wo
     post_webhook(client, payload)
 
     subscription = reload(subscription)
-    assert (subscription.status, subscription.cancel_at_period_end) == ("cancelled", False)
+    assert (subscription.status, subscription.cancel_at_period_end) == ("active", True)
+    autopay.end_cancelled_autopay(now=subscription.current_period_end + timedelta(minutes=1))
+    assert reload(subscription).status == "cancelled"
 
 
 @pytest.mark.parametrize("event", ["subscription.cancelled", "subscription.completed"])
@@ -382,7 +387,7 @@ def test_a_cancelled_checkout_returns_to_the_trial(client, checkout):
 def test_late_events_do_not_revive_an_ended_subscription(client, workspace):
     subscription = make_active(workspace)
     razorpay_id = subscription.razorpay_subscription_id
-    end = ts(subscription.current_period_end)
+    end = ts(timezone.now() - timedelta(minutes=1))
 
     post_webhook(
         client,
@@ -392,7 +397,26 @@ def test_late_events_do_not_revive_an_ended_subscription(client, workspace):
     post_webhook(client, subscription_event("subscription.activated", razorpay_id), event_id="e2")
     post_webhook(client, subscription_event("subscription.halted", razorpay_id), event_id="e3")
 
-    assert reload(subscription).status == "cancelled"
+    assert reload(subscription).status == "expired"
+
+
+def test_late_events_dont_restrict_a_cancelled_paid_up_period(client, workspace):
+    """Razorpay cancelled during a paid period: access lasts to its end, and a later halted
+    or pending event for that subscription (nothing is charged any more) changes nothing."""
+    subscription = make_active(workspace)
+    razorpay_id = subscription.razorpay_subscription_id
+    end = ts(subscription.current_period_end)
+
+    post_webhook(
+        client,
+        subscription_event("subscription.cancelled", razorpay_id, current_end=end),
+        event_id="e1",
+    )
+    post_webhook(client, subscription_event("subscription.halted", razorpay_id), event_id="e3")
+    post_webhook(client, subscription_event("subscription.pending", razorpay_id), event_id="e4")
+
+    subscription = reload(subscription)
+    assert (subscription.status, subscription.cancel_at_period_end) == ("active", True)
 
 
 def test_payment_failed_is_logged_and_keeps_the_status(client, workspace, caplog):
