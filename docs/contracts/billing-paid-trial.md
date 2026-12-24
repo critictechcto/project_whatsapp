@@ -599,7 +599,7 @@ already queued messages fail as above. Seller alerts from the platform number ar
 
 **Exception: buyer updates.** System-generated updates about an order placed before `access_ended_at`
 still go out (the buyer isn't at fault): `apps.orders.buyer.send_to_buyer(…, order_update=True)` passes
-`sending.OrderUpdate(order_placed_at=order.created_at)`; the message stores `Message.order_placed_at`.
+`sending.OrderUpdate(order_placed_at=order.placed_at)`; the message stores `Message.order_placed_at`. `Order.placed_at` is when the buyer placed the order (the first move out of checkout into `pending_payment`, `requested`, `confirmed` or `needs_attention`), not when checkout started; an order still in checkout (null) is never exempt. Orders migration `0005` fills it from each order's timeline (orders without a placing status change stay null). The "shipped" update keeps the seller's courier (≤ 100), AWB (≤ 64) and https tracking link (valid, ≤ 500), checked in `lifecycle.transition` for every caller. Campaign recipients stopped this way pause the campaign at once.
 Only these senders pass it:
 - `orders.notifications.notify_buyer`: order status updates (confirmed, packed, shipped, delivered,
   cancelled), booking confirmed, rescheduled and cancelled, booking reminders (hours before, the day
