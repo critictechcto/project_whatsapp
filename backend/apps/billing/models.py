@@ -184,6 +184,10 @@ class Subscription(UUIDTimeStampedModel):
     payment_grace_ends_at = models.DateTimeField(null=True, blank=True)
     # When the last captured charge was taken: a failure event created at or before it is stale.
     last_charged_at = models.DateTimeField(null=True, blank=True)
+    # Access ended by hand in admin: later charges are refunded, never restore the plan.
+    ended_by_admin_at = models.DateTimeField(null=True, blank=True)
+    # When Razorpay confirmed this row's subscription is cancelled after an admin end.
+    razorpay_cancelled_at = models.DateTimeField(null=True, blank=True)
 
     class Meta(UUIDTimeStampedModel.Meta):
         indexes = [

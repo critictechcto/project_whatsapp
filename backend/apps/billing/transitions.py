@@ -61,9 +61,12 @@ def grant_paid_period(
     subscription.checkout_interval = ""
     subscription.payment_grace_ends_at = None
     subscription.trial_ends_at = None
+    subscription.ended_by_admin_at = None
     if charged_at is not None:
         record_charge(subscription, charged_at)
     if razorpay_subscription_id is not _KEEP:
+        if razorpay_subscription_id != subscription.razorpay_subscription_id:
+            subscription.razorpay_cancelled_at = None
         subscription.razorpay_subscription_id = razorpay_subscription_id
     if period_start is not None:
         subscription.current_period_start = period_start
@@ -120,11 +123,14 @@ def start_payment_grace(
     deadline: datetime | None = None,
 ) -> bool:
     """``pending`` until a fixed deadline while a charge is retried: ``deadline``, else
-    :func:`grace_deadline` from ``failed_at`` (or ``now``). Set once: a deadline that is
-    already there is never moved. Returns False (and changes nothing) for a subscription that
-    may not have one."""
+    :func:`grace_deadline` from ``failed_at`` (or ``now``). Set once per retry: while
+    ``pending`` a deadline is never moved; a deadline left on an ``active`` row (older code
+    didn't clear it) belongs to an earlier retry and is replaced. Returns False (and changes
+    nothing) for a subscription that may not have one."""
     if not can_start_payment_grace(subscription):
         return False
+    if subscription.status == Status.ACTIVE:
+        subscription.payment_grace_ends_at = None
     subscription.status = Status.PENDING
     if subscription.payment_grace_ends_at is None:
         subscription.payment_grace_ends_at = deadline or grace_deadline(
@@ -140,6 +146,13 @@ def end_access(subscription: Subscription, status: str) -> None:
     subscription.status = status
     subscription.cancel_at_period_end = False
     subscription.payment_grace_ends_at = None
+
+
+def end_access_by_admin(subscription: Subscription, *, now: datetime) -> None:
+    """:func:`end_access` (``cancelled``) by hand: remembered, so a later charge is refunded
+    instead of restoring the plan. The caller cancels at Razorpay."""
+    end_access(subscription, Status.CANCELLED)
+    subscription.ended_by_admin_at = now
 
 
 def end_access_rows(queryset, status: str, *, now: datetime | None = None) -> int:

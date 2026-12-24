@@ -176,23 +176,16 @@ class SubscriptionAdmin(admin.ModelAdmin):
     )
     actions = ("end_access_now",)
 
-    @admin.action(description="End access now (cancelled; nothing is refunded)")
+    @admin.action(description="End access now (cancelled at Razorpay too; nothing is refunded)")
     def end_access_now(self, request, queryset):
-        from django.db import transaction
+        from . import services
 
-        from . import entitlements, transitions
-
-        ended = 0
-        for subscription in queryset:
-            with transaction.atomic():
-                locked = Subscription.objects.select_for_update().get(pk=subscription.pk)
-                if locked.status in transitions.ENDED:
-                    continue
-                transitions.end_access(locked, Subscription.Status.CANCELLED)
-                locked.save()
-            entitlements.clear_cache(subscription.workspace)
-            ended += 1
-        self.message_user(request, f"Ended access for {ended} workspace(s).")
+        ended = sum(1 for subscription in queryset if services.end_access_by_admin(subscription))
+        self.message_user(
+            request,
+            f"Ended access for {ended} workspace(s). Their Razorpay auto-pay is cancelled "
+            "(retried every 10 minutes until Razorpay confirms); any later charge is refunded.",
+        )
 
 
 @admin.register(BillingProfile)
