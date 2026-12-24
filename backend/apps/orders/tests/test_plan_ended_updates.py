@@ -5,6 +5,7 @@ nothing else does, and the exception never carries an agent's own words or an in
 from datetime import timedelta
 
 import pytest
+from django.db import transaction
 from django.utils import timezone
 
 from apps.billing import entitlements, transitions
@@ -13,9 +14,9 @@ from apps.billing.models import Subscription
 from apps.inbox import sending
 from apps.inbox.models import Message
 from apps.inbox.tasks import dispatch_message
-from apps.orders import buyer, notifications
+from apps.orders import buyer, lifecycle, notifications
 from apps.orders.factories import OrderFactory
-from apps.orders.models import OrderEvent
+from apps.orders.models import Order, OrderEvent
 from common.roles import Role
 
 pytestmark = pytest.mark.django_db
@@ -227,3 +228,73 @@ def test_an_update_queued_before_the_end_is_still_dispatched(
     message.refresh_from_db()
     assert message.status == Message.Status.SENT
     assert len(graph.calls_to("send_message")) == 1
+
+
+# --- Placed, not started: the exemption uses ``Order.placed_at`` --------------------------------
+
+
+def place(order, status):
+    with transaction.atomic():
+        lifecycle.set_status(order, status, actor="buyer", system=True)
+
+
+def test_checkout_started_before_the_end_but_cod_chosen_after_gets_no_update(
+    workspace, make_order, graph, django_capture_on_commit_callbacks
+):
+    order = make_order(
+        status=Order.Status.AWAITING_PAYMENT_METHOD,
+        payment_status=Order.PaymentStatus.UNPAID,
+    )
+    assert order.placed_at is None
+    ended = end(workspace, "expired")
+
+    # What checkout._choose_cod does: confirm, then tell the buyer.
+    place(order, Order.Status.CONFIRMED)
+    assert order.placed_at > ended.access_ended_at
+    with django_capture_on_commit_callbacks(execute=True):
+        assert notifications.notify_buyer(order, "confirmed", actor="system") is None
+
+    assert order.events.filter(type=OrderEvent.Type.NOTIFICATION_FAILED).exists()
+    assert graph.calls_to("send_message") == []
+
+
+def test_an_order_placed_before_the_end_still_gets_its_payment_link(
+    workspace, make_order, graph, django_capture_on_commit_callbacks
+):
+    order = make_order(
+        status=Order.Status.AWAITING_PAYMENT_METHOD,
+        payment_status=Order.PaymentStatus.UNPAID,
+    )
+    place(order, Order.Status.PENDING_PAYMENT)  # online payment chosen
+    ended = end(workspace, "expired")
+
+    assert order.placed_at < ended.access_ended_at
+    with django_capture_on_commit_callbacks(execute=True):
+        message = buyer.send_to_buyer(order, sending.TextContent("Pay here"), order_update=True)
+
+    assert message is not None
+    message.refresh_from_db()
+    assert (message.status, message.order_placed_at) == (Message.Status.SENT, order.placed_at)
+
+
+def test_an_order_still_in_checkout_gets_no_update(workspace, make_order, graph):
+    order = make_order(status=Order.Status.AWAITING_ADDRESS)
+    end(workspace, "expired")
+
+    assert buyer.send_to_buyer(order, sending.TextContent("Hi"), order_update=True) is None
+    assert not Message.objects.exists()
+
+
+def test_placed_at_is_the_first_placement(workspace, make_order):
+    order = make_order(
+        status=Order.Status.AWAITING_PAYMENT_METHOD,
+        payment_status=Order.PaymentStatus.UNPAID,
+    )
+    place(order, Order.Status.PENDING_PAYMENT)
+    first = order.placed_at
+    place(order, Order.Status.AWAITING_PAYMENT_METHOD)  # the payment link expired
+    place(order, Order.Status.PENDING_PAYMENT)
+
+    order.refresh_from_db()
+    assert first is not None
+    assert order.placed_at == first

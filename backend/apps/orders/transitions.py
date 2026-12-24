@@ -40,6 +40,9 @@ CHECKOUT_STATUSES: tuple[str, ...] = (
     PENDING_PAYMENT,
 )
 OPEN_STATUSES: tuple[str, ...] = (REQUESTED, CONFIRMED, PACKED, SHIPPED, NEEDS_ATTENTION)
+# Leaving checkout for one of these places the order (``Order.placed_at``): the buyer chose how to
+# pay (a payment link, cash on delivery, pay at the shop), asked for a time, or paid.
+PLACED_STATUSES: tuple[str, ...] = (PENDING_PAYMENT, REQUESTED, CONFIRMED, NEEDS_ATTENTION)
 CLOSED_STATUSES: tuple[str, ...] = (DELIVERED, COMPLETED, NO_SHOW, CANCELLED, EXPIRED)
 
 STAGE_STATUSES: dict[str, tuple[str, ...]] = {
