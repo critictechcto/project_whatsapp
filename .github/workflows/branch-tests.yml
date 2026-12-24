@@ -1,0 +1,96 @@
+name: Branch tests
+
+# Tests only, never deploys. Runs the backend and frontend checks on GitHub for work that is not on main yet.
+
+on:
+  push:
+    branches: [paid-trial]
+
+concurrency:
+  group: branch-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend checks and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: upchatz
+          POSTGRES_PASSWORD: upchatz
+          POSTGRES_DB: upchatz
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U upchatz -d upchatz"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://upchatz:upchatz@localhost:5432/upchatz
+      REDIS_URL: redis://localhost:6379/0
+      DJANGO_SETTINGS_MODULE: config.settings.test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv python install
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+        if: ${{ !cancelled() }}
+      - run: uv run python manage.py makemigrations --check --dry-run
+        if: ${{ !cancelled() }}
+      - name: OpenAPI schema is valid and up to date
+        if: ${{ !cancelled() }}
+        run: |
+          uv run python manage.py spectacular --validate --fail-on-warn --file openapi.yml
+          git diff --exit-code -- openapi.yml
+      - run: uv run pytest --create-db
+        if: ${{ !cancelled() }}
+
+  frontend:
+    name: Frontend ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [lint, test, build]
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      VITE_BASE: /
+      VITE_API_MODE: mock
+      VITE_APP_URL: https://app.upchatz.com
+      VITE_PRICING_API_URL: https://app.upchatz.com
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run ${{ matrix.check }}
