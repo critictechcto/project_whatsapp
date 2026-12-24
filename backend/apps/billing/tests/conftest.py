@@ -9,9 +9,20 @@ from .helpers import seed_razorpay_plans
 
 
 @pytest.fixture(autouse=True)
-def fake_razorpay():
-    """Every billing test talks to the in-memory Razorpay; nothing reaches the network."""
+def fake_razorpay(request):
+    """Every billing test talks to the in-memory Razorpay; nothing reaches the network. With a
+    database, a subscription charges the amount of the saved Razorpay plan (what a checkout
+    snapshots), as Razorpay would."""
     fake = FakeRazorpayClient()
+    if request.node.get_closest_marker("django_db") is not None:
+
+        def saved_amount(plan_id):
+            from apps.billing.models import RazorpayPlan
+
+            saved = RazorpayPlan.objects.filter(pk=plan_id).values_list("amount_paise", flat=True)
+            return saved[0] if saved else None
+
+        fake.plan_amount_lookup = saved_amount
     with override_razorpay_client(fake):
         yield fake
 
