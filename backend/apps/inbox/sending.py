@@ -7,6 +7,11 @@ Policy errors subclass :class:`SendPolicyError` (a 409 ``common.exceptions.Confl
 
 - ``trial_required``: the workspace's subscription is ``awaiting_payment`` (trial or plan not paid
   yet); nothing is stored, and messages queued earlier fail at dispatch instead of being sent.
+- ``plan_ended``: access has ended (``halted``, ``cancelled`` or ``expired``; billing-paid-trial.md,
+  "When access ends"). Same as above, and a message queued before access ended is never sent,
+  even once a plan is active again (it fails with "Not sent: your plan had ended"). The one
+  exception is :class:`OrderUpdate`: a system update to a buyer about an order placed before
+  access ended (only ``apps.orders.buyer`` passes it).
 - ``whatsapp_not_connected``: no default number, or the number's WABA must reconnect.
 - ``phone_number_not_registered``: the number is not registered for the Cloud API.
 - ``contact_opted_out``: the contact opted out. Templates are always blocked; free-form replies
@@ -19,6 +24,7 @@ Policy errors subclass :class:`SendPolicyError` (a 409 ``common.exceptions.Confl
 import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from typing import Any
 from uuid import UUID
@@ -82,6 +88,17 @@ class InteractiveContent:
 Content = TextContent | TemplateContent | MediaContent | InteractiveContent
 
 
+@dataclass(frozen=True, slots=True)
+class OrderUpdate:
+    """Marks a system-generated update to a buyer about one order: the only message that may
+    still be sent after the workspace's access ended, and only for an order placed before that
+    (billing-paid-trial.md, "When access ends"). Only ``apps.orders.buyer`` passes it, for the
+    messages listed there; :func:`send_message` refuses it with any source but ``commerce`` or
+    with an agent (``sent_by``), so an inbox reply or an API send can never use it."""
+
+    order_placed_at: datetime
+
+
 # --- Errors -------------------------------------------------------------------------------------
 
 
@@ -95,6 +112,17 @@ class TrialRequired(SendPolicyError):
 
     default_code = "trial_required"
     default_detail = "Start your trial to send messages."
+
+
+class PlanEnded(SendPolicyError):
+    """Access has ended: the subscription is ``halted``, ``cancelled`` or ``expired``."""
+
+    default_code = "plan_ended"
+    default_detail = "Your plan has ended. Choose a plan to reply."
+
+
+# Stored on a queued message that was stopped at dispatch because access had ended.
+PLAN_ENDED_NOT_SENT = "Not sent: your plan had ended"
 
 
 class WhatsAppNotConnected(SendPolicyError):
@@ -169,10 +197,12 @@ def send_message(
     sent_by=None,
     idempotency_key: str | None = None,
     dispatch: bool = True,
+    order_update: OrderUpdate | None = None,
 ) -> Message:
     """Check policy, store a ``queued`` outbound Message and dispatch it on commit.
 
     The same ``idempotency_key`` in a workspace returns the existing Message without any checks.
+    ``order_update`` is for ``apps.orders.buyer`` only (see :class:`OrderUpdate`).
     """
     if idempotency_key is not None:
         existing = _find_by_idempotency_key(workspace, idempotency_key)
@@ -187,8 +217,10 @@ def send_message(
         conversation.workspace_id != workspace.pk or conversation.contact_id != contact.pk
     ):
         raise ValueError("The conversation does not belong to this contact and workspace.")
+    if order_update is not None and (source != Message.Source.COMMERCE or sent_by is not None):
+        raise ValueError("Only a system message about an order (source commerce) is an update.")
 
-    check_can_send(workspace)
+    check_can_send(workspace, order_update=order_update)
     phone_number = _resolve_phone_number(workspace, conversation, phone_number)
     check_phone_number(phone_number)
     current = conversation or (
@@ -228,6 +260,7 @@ def send_message(
                     idempotency_key=idempotency_key,
                     reply_to=reply_to,
                     reply_to_wamid=reply_to_wamid or "",
+                    order_placed_at=order_update.order_placed_at if order_update else None,
                     **fields,
                 )
         except IntegrityError:
@@ -248,10 +281,66 @@ def send_message(
 # --- Policy -------------------------------------------------------------------------------------
 
 
-def check_can_send(workspace) -> None:
-    """Raise :class:`TrialRequired` while the workspace's subscription awaits payment."""
-    if not entitlements.can_send(workspace):
+def check_can_send(workspace, *, order_update: OrderUpdate | None = None) -> None:
+    """Raise :class:`TrialRequired` while the workspace's subscription awaits payment and
+    :class:`PlanEnded` once its access has ended, except for an ``order_update`` about an order
+    placed before access ended."""
+    current = entitlements.get_entitlements(workspace)
+    reason = current.send_block_reason
+    if reason == entitlements.TRIAL_REQUIRED:
         raise TrialRequired()
+    if reason == entitlements.PLAN_ENDED:
+        placed_at = order_update.order_placed_at if order_update else None
+        if not _placed_before(placed_at, current.access_ended_at):
+            raise PlanEnded()
+
+
+def _placed_before(order_placed_at: datetime | None, access_ended_at: datetime | None) -> bool:
+    """An order placed before access ended (unknown either way: no)."""
+    return (
+        order_placed_at is not None
+        and access_ended_at is not None
+        and order_placed_at < access_ended_at
+    )
+
+
+def is_exempt_order_update(message: Message, access_ended_at: datetime | None) -> bool:
+    """A stored message that is a system update about an order placed before access ended."""
+    return (
+        message.order_placed_at is not None
+        and message.source == Message.Source.COMMERCE
+        and message.sent_by_id is None
+        and _placed_before(message.order_placed_at, access_ended_at)
+    )
+
+
+def check_stored_message(message: Message, state: entitlements.SendState) -> None:
+    """The subscription check for a message stored earlier, against ``state``:
+
+    - awaiting payment: :class:`TrialRequired`;
+    - access ended: :class:`PlanEnded` ("Not sent: your plan had ended"), unless it is an exempt
+      order update (:func:`is_exempt_order_update`);
+    - access ended after the message was stored, even if a plan is active again: the same, so
+      resubscribing never sends old queued messages.
+    """
+    reason = state.block_reason
+    if reason == entitlements.TRIAL_REQUIRED:
+        raise TrialRequired()
+    if is_exempt_order_update(message, state.access_ended_at):
+        return
+    if reason == entitlements.PLAN_ENDED:
+        raise PlanEnded(PLAN_ENDED_NOT_SENT)
+    ended_at = state.access_ended_at
+    if ended_at is not None and message.created_at < ended_at:
+        raise PlanEnded(PLAN_ENDED_NOT_SENT)
+
+
+def check_stored_message_locked(message: Message) -> None:
+    """:func:`check_stored_message` against the subscription row read under a shared lock
+    (``entitlements.locked_send_state``). Call inside ``transaction.atomic()`` and call Meta
+    before leaving it: access can't end while the send is in progress, and once it has ended
+    no later send passes."""
+    check_stored_message(message, entitlements.locked_send_state(message.workspace))
 
 
 def check_phone_number(phone_number: PhoneNumber) -> None:
@@ -289,7 +378,11 @@ def check_session_policy(contact: Contact, conversation: Conversation | None) ->
 def check_dispatch_policy(message: Message) -> None:
     """Re-run the checks for a stored message just before it is sent (state may have changed)."""
     conversation = message.conversation
-    check_can_send(message.workspace)
+    current = entitlements.get_entitlements(message.workspace)
+    check_stored_message(
+        message,
+        entitlements.SendState(status=current.status, access_ended_at=current.access_ended_at),
+    )
     check_phone_number(conversation.phone_number)
     if message.type == Message.Type.TEMPLATE:
         check_template_policy(message.template, conversation.contact)

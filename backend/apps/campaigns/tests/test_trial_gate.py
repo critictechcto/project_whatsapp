@@ -100,18 +100,56 @@ def test_messages_queued_before_the_gate_fail_at_dispatch(queued, workspace, com
     assert fake_graph.calls_to("send_message") == []
 
 
+# --- Access ended (docs/contracts/billing-paid-trial.md, "When access ends") --------------------
+
+
 @pytest.mark.parametrize("status", ["halted", "cancelled", "expired"])
-def test_a_running_campaign_keeps_sending_in_restricted_statuses_today(
+def test_a_running_campaign_pauses_once_access_ended(
     launched, workspace, commit, fake_graph, status
 ):
-    """Pins today's behaviour: batches of an already-running campaign aren't checked against the
-    plan, so a halted, cancelled or expired workspace finishes sending it."""
-    campaign, _ = launched(1)
+    campaign, _ = launched(2)
     set_status(workspace, status)
 
     with commit():
-        tasks.send_batch.apply(args=[str(campaign.pk)])
+        assert tasks.send_batch.apply(args=[str(campaign.pk)]).get() == 0
 
     campaign.refresh_from_db()
-    assert campaign.status == Campaign.Status.COMPLETED
-    assert len(fake_graph.calls_to("send_message")) == 1
+    assert campaign.status == Campaign.Status.PAUSED
+    assert campaign.last_error == services.PLAN_ENDED_PAUSED
+    assert recipient_statuses(campaign) == ["pending", "pending"]
+    assert not Message.objects.exists()
+    assert fake_graph.calls_to("send_message") == []
+
+
+def test_a_due_scheduled_campaign_pauses_with_the_plan_ended_reason(
+    launched, workspace, commit, fake_graph
+):
+    campaign, _ = launched(1, scheduled_at=timezone.now() + timedelta(hours=1))
+    set_status(workspace, "expired")
+    Campaign.objects.filter(pk=campaign.pk).update(
+        scheduled_at=timezone.now() - timedelta(minutes=1)
+    )
+
+    with commit():
+        assert tasks.start_due.apply().get() == 0
+
+    campaign.refresh_from_db()
+    assert campaign.status == Campaign.Status.PAUSED
+    assert campaign.last_error == services.PLAN_ENDED_PAUSED
+    assert fake_graph.calls_to("send_message") == []
+
+
+def test_messages_queued_before_the_end_fail_with_plan_ended(queued, workspace, commit, fake_graph):
+    _, recipients = queued(1)
+    set_status(workspace, "halted")
+
+    with commit():
+        dispatch_message.apply(args=[str(recipients[0].message_id)], throw=False)
+
+    message = Message.objects.get(pk=recipients[0].message_id)
+    assert (message.status, message.error_code, message.error_message) == (
+        "failed",
+        "plan_ended",
+        "Not sent: your plan had ended",
+    )
+    assert fake_graph.calls_to("send_message") == []

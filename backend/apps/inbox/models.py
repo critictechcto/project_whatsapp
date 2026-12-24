@@ -173,6 +173,10 @@ class Message(TenantScopedModel):
     )
     source = models.CharField(max_length=16, choices=Source.choices)
     source_ref = models.CharField(max_length=255, blank=True, default="")
+    # Set only on a system update to a buyer about an order (``sending.OrderUpdate``, from
+    # ``apps.orders.buyer``): when that order was placed. Such a message may still be sent after
+    # the workspace's access ended if the order was placed before (billing-paid-trial.md).
+    order_placed_at = models.DateTimeField(null=True, blank=True)
     # NULL (not "") when absent: the partial unique constraint only covers keys that are set.
     idempotency_key = models.CharField(max_length=255, null=True, blank=True)  # noqa: DJ001
 

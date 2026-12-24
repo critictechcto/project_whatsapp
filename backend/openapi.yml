@@ -14261,6 +14261,11 @@ components:
       - interval
       - plan_id
       - starts_at
+    SendBlockReasonEnum:
+      enum:
+      - trial_required
+      - plan_ended
+      type: string
     SendMessageRequest:
       type: object
       description: Body of ``POST conversations/{id}/messages/``; required fields
@@ -14590,7 +14595,16 @@ components:
         can_send:
           type: boolean
           readOnly: true
-          description: 'False while the workspace awaits payment: nothing can be sent.'
+          description: 'False while the workspace awaits payment or once its access
+            has ended (halted, cancelled, expired): nothing can be sent.'
+        send_block_reason:
+          description: 'Why nothing can be sent: trial_required (awaiting payment),
+            plan_ended (access ended); null while sending is allowed.'
+          nullable: true
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/SendBlockReasonEnum'
+          - $ref: '#/components/schemas/NullEnum'
         trial_offer:
           allOf:
           - $ref: '#/components/schemas/TrialOffer'
@@ -14631,6 +14645,7 @@ components:
       - plan
       - provider
       - scheduled_plan
+      - send_block_reason
       - status
       - trial_ends_at
       - trial_offer

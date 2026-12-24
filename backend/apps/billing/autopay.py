@@ -1239,7 +1239,7 @@ def _check_overdue(subscription_pk, now: datetime) -> str:
             _record_renewal(subscription, remote, renewal, cycle_start, now)
             return "renewed"
         if remote is not None and remote.get("status") in ENDED_RAZORPAY_STATUSES:
-            transitions.end_access(subscription, Status.EXPIRED)
+            transitions.end_access(subscription, Status.EXPIRED, now=now)
             subscription.save()
             return "expired"
         transitions.start_payment_grace(
@@ -1380,7 +1380,7 @@ def _end_grace(subscription_pk, now: datetime) -> str:
         if renewal is not None:
             _record_renewal(subscription, remote, renewal, cycle_start, now)
             return "renewed"
-        transitions.end_access(subscription, Status.HALTED)
+        transitions.end_access(subscription, Status.HALTED, now=now)
         subscription.save()
         return "halted"
 

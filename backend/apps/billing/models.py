@@ -188,6 +188,11 @@ class Subscription(UUIDTimeStampedModel):
     ended_by_admin_at = models.DateTimeField(null=True, blank=True)
     # When Razorpay confirmed this row's subscription is cancelled after an admin end.
     razorpay_cancelled_at = models.DateTimeField(null=True, blank=True)
+    # When access last ended (``transitions.end_access``: halted, cancelled or expired). Kept
+    # when a plan starts again: messages queued before it are never sent, and only buyer updates
+    # for orders placed before it go out while access is ended (billing-paid-trial.md, "When
+    # access ends").
+    access_ended_at = models.DateTimeField(null=True, blank=True)
 
     class Meta(UUIDTimeStampedModel.Meta):
         indexes = [

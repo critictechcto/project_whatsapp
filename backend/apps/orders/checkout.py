@@ -668,7 +668,9 @@ def ask_window(order: Order, store_settings, day, *, idempotency_key: str) -> Me
     return buyer.send_to_buyer(order, content, idempotency_key=idempotency_key)
 
 
-def _send_request_received(order: Order, *, idempotency_key: str) -> Message | None:
+def _send_request_received(
+    order: Order, *, idempotency_key: str, order_update: bool = False
+) -> Message | None:
     """The booking reached ``requested``: tell the buyer the store will confirm the time."""
     body = "\n".join(
         [
@@ -685,7 +687,9 @@ def _send_request_received(order: Order, *, idempotency_key: str) -> Message | N
         [(build_reply_id("ord", "view", order.pk), "View booking")],
         footer=footer_for(get_store_settings(order.workspace)),
     )
-    return buyer.send_to_buyer(order, content, idempotency_key=idempotency_key)
+    return buyer.send_to_buyer(
+        order, content, idempotency_key=idempotency_key, order_update=order_update
+    )
 
 
 # --- Address ------------------------------------------------------------------------------------
@@ -1716,7 +1720,10 @@ def create_and_send_payment_link(order_id, attempt: int) -> None:
             footer=footer_for(store_settings),
         )
         buyer.send_to_buyer(
-            order, content, idempotency_key=buyer.key(order.pk, "payment_link", attempt)
+            order,
+            content,
+            idempotency_key=buyer.key(order.pk, "payment_link", attempt),
+            order_update=True,
         )
         _queue_default_reminder_template(order, store_settings)
 
@@ -1940,7 +1947,10 @@ def _checkout_done(order: Order, link_id: str) -> None:
     """A paid checkout finished: a booking request is acknowledged, an order confirmed."""
     if order.is_booking:
         key = buyer.key(order.pk, "requested", link_id)
-        _tell_buyer_on_commit(order, lambda: _send_request_received(order, idempotency_key=key))
+        _tell_buyer_on_commit(
+            order,
+            lambda: _send_request_received(order, idempotency_key=key, order_update=True),
+        )
     else:
         _tell_buyer_on_commit(
             order, lambda: notifications.notify_buyer(order, Status.CONFIRMED, actor=SYSTEM)
@@ -1961,7 +1971,10 @@ def _flag_paid_order(order: Order, event, detail: str) -> None:
         "check by the store, and they'll contact you shortly."
     )
     key = buyer.key(order.pk, "paid_attention", event.payment_link_id)
-    _tell_buyer_on_commit(order, lambda: buyer.send_to_buyer(order, content, idempotency_key=key))
+    _tell_buyer_on_commit(
+        order,
+        lambda: buyer.send_to_buyer(order, content, idempotency_key=key, order_update=True),
+    )
 
 
 def on_payment_link_closed(event, *, expired: bool) -> None:

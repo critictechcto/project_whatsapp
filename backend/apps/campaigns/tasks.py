@@ -36,6 +36,7 @@ WATCHDOG_LIMIT = 1000
 # Policy errors that stop the whole campaign instead of failing one recipient.
 BLOCKING_ERRORS = (
     sending.TrialRequired,
+    sending.PlanEnded,
     sending.TemplateNotApproved,
     sending.WhatsAppNotConnected,
     sending.PhoneNumberNotRegistered,
@@ -92,6 +93,8 @@ def send_batch(campaign_id: str) -> int:
 def _blocking_reason(campaign: Campaign) -> str | None:
     try:
         sending.check_can_send(campaign.workspace)
+    except sending.PlanEnded:
+        return services.PLAN_ENDED_PAUSED
     except sending.TrialRequired as exc:
         return f"{exc.detail} Sending was paused."
     template = campaign.template
@@ -204,6 +207,8 @@ def _send_one(campaign: Campaign, recipient: CampaignRecipient) -> Message | Non
     except sending.MarketingOptInRequired:
         _skip(recipient, SkipReason.NOT_OPTED_IN)
         return None
+    except sending.PlanEnded as exc:
+        raise _Paused(services.PLAN_ENDED_PAUSED) from exc
     except BLOCKING_ERRORS as exc:
         raise _Paused(f"{exc.detail} Sending was paused.") from exc
     except sending.SendPolicyError as exc:

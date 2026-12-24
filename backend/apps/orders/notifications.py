@@ -19,6 +19,7 @@ Reminders carry *I'll be there* / *Change time* / *Cancel booking* (``ord:attend
 with per-send payloads outside it.
 """
 
+from apps.billing import entitlements
 from apps.inbox import interactive, sending
 from apps.inbox.models import Message
 from apps.message_templates.models import MessageTemplate
@@ -108,9 +109,13 @@ def template_field(notification: str) -> str | None:
     ) or StoreSettings.BOOKING_TEMPLATE_FIELDS.get(notification)
 
 
-def template_params(order: Order, notification: str, *, payment_url: str = "") -> list[str]:
-    """Body parameters of the ``upc_order_*`` starter template for ``notification``."""
+def template_params(
+    order: Order, notification: str, *, payment_url: str = "", include_reason: bool = True
+) -> list[str]:
+    """Body parameters of the ``upc_order_*`` starter template for ``notification``.
+    ``include_reason=False`` leaves the seller's cancellation reason out."""
     name, number = buyer.buyer_name(order), order.number
+    reason = (order.cancel_reason if include_reason else "") or EMPTY_PARAM
     if notification in REMINDERS:
         return [
             name,
@@ -122,7 +127,7 @@ def template_params(order: Order, notification: str, *, payment_url: str = "") -
     if notification in ("booking_confirmed", "booking_rescheduled"):
         return [name, number, booking.service_names(order), booking.appointment_text(order)]
     if notification == "booking_cancelled":
-        return [name, number, order.cancel_reason or EMPTY_PARAM]
+        return [name, number, reason]
     if notification == "confirmed":
         return [name, number, format_inr(order.total_paise), payment_phrase(order)]
     if notification == "shipped":
@@ -134,7 +139,7 @@ def template_params(order: Order, notification: str, *, payment_url: str = "") -
             order.tracking_url or EMPTY_PARAM,
         ]
     if notification == "cancelled":
-        return [name, number, order.cancel_reason or EMPTY_PARAM]
+        return [name, number, reason]
     if notification == "payment_reminder":
         return [name, number, format_inr(order.total_paise), payment_url or EMPTY_PARAM]
     return [name, number]
@@ -160,8 +165,16 @@ def payment_phrase(order: Order) -> str:
     return "Paid online"
 
 
-def session_content(order: Order, notification: str, *, payment_link=None):
-    """The in-window message for a status notification."""
+def reason_text(order: Order, include_reason: bool) -> str:
+    """`` Reason: …`` (the seller's words) for a cancellation, or ``""``."""
+    if not include_reason or not order.cancel_reason:
+        return ""
+    return f" Reason: {order.cancel_reason}."
+
+
+def session_content(order: Order, notification: str, *, payment_link=None, include_reason=True):
+    """The in-window message for a status notification. ``include_reason=False`` leaves the
+    seller's cancellation reason out."""
     footer = footer_for(get_store_settings(order.workspace))
     view = [(build_reply_id("ord", "view", order.pk), "View order")]
     name = buyer.buyer_name(order)
@@ -176,7 +189,9 @@ def session_content(order: Order, notification: str, *, payment_link=None):
             body, f"Pay {amount}"[:20], payment_link.short_url, footer=footer
         )
     if notification.startswith("booking_"):
-        return booking_session_content(order, notification, name=name, view=view, footer=footer)
+        return booking_session_content(
+            order, notification, name=name, view=view, footer=footer, include_reason=include_reason
+        )
     if notification == "confirmed":
         body = "\n".join(
             [
@@ -204,13 +219,15 @@ def session_content(order: Order, notification: str, *, payment_link=None):
         )
         return interactive.reply_buttons(body, view, footer=footer)
     if notification == "cancelled":
-        reason = f" Reason: {order.cancel_reason}." if order.cancel_reason else ""
+        reason = reason_text(order, include_reason)
         body = f"Hi {name}, your order {order.number} has been cancelled.{reason}"
         return sending.TextContent(body + cancelled_payment_text(order))
     raise ValueError(f"Unknown order notification {notification!r}.")
 
 
-def booking_session_content(order: Order, notification: str, *, name, view, footer):
+def booking_session_content(
+    order: Order, notification: str, *, name, view, footer, include_reason=True
+):
     when = booking.appointment_text(order)
     services = booking.service_names(order)
     if notification == "booking_confirmed":
@@ -249,7 +266,7 @@ def booking_session_content(order: Order, notification: str, *, name, view, foot
             buyer.truncate(body), reminder_buttons(order), footer=footer
         )
     if notification == "booking_cancelled":
-        reason = f" Reason: {order.cancel_reason}." if order.cancel_reason else ""
+        reason = reason_text(order, include_reason)
         body = f"Hi {name}, your booking {order.number} has been cancelled.{reason}"
         return sending.TextContent(body + cancelled_payment_text(order))
     raise ValueError(f"Unknown order notification {notification!r}.")
@@ -260,12 +277,19 @@ def notify_buyer(
 ) -> Message | None:
     """Tell the buyer about a status change. Call inside the transaction that changed it.
 
-    ``payment_reminder`` needs the open ``payment_link`` (its URL and amount)."""
+    ``payment_reminder`` needs the open ``payment_link`` (its URL and amount). These are order
+    updates (``buyer`` module docstring): still sent after the workspace's access ended for an
+    order placed before, but then without the seller's own words (the cancellation reason)."""
     notification = notification_key(order, notification)
     idempotency_key = buyer.key(order.pk, "notify", notification, order.updated_at.timestamp())
+    include_reason = entitlements.send_block_reason(order.workspace) != entitlements.PLAN_ENDED
     if sending.window_open(order.contact, order.phone_number):
-        content = session_content(order, notification, payment_link=payment_link)
-        message = buyer.send_to_buyer(order, content, idempotency_key=idempotency_key)
+        content = session_content(
+            order, notification, payment_link=payment_link, include_reason=include_reason
+        )
+        message = buyer.send_to_buyer(
+            order, content, idempotency_key=idempotency_key, order_update=True
+        )
         if message is None:
             return _failed(order, notification, actor, user, "The message could not be sent.")
         return _sent(order, notification, actor, user, message, "session message")
@@ -291,10 +315,14 @@ def notify_buyer(
     payment_url = payment_link.short_url if payment_link is not None else ""
     content = sending.TemplateContent(
         template,
-        template_params(order, notification, payment_url=payment_url),
+        template_params(
+            order, notification, payment_url=payment_url, include_reason=include_reason
+        ),
         button_params=button_params or None,
     )
-    message = buyer.send_to_buyer(order, content, idempotency_key=idempotency_key)
+    message = buyer.send_to_buyer(
+        order, content, idempotency_key=idempotency_key, order_update=True
+    )
     if message is None:
         return _failed(
             order, notification, actor, user, f"The template {template.name} could not be sent."

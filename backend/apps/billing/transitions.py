@@ -10,7 +10,8 @@ The rules they keep:
   an *activated* subscription (never a checkout in progress) to ``pending`` with a deadline
   that is set once and never extended; the hourly task ends it with :func:`end_access`.
 - **Ending clears what kept access.** :func:`end_access` sets ``halted``/``cancelled``/
-  ``expired``, clears ``cancel_at_period_end`` and the grace.
+  ``expired``, clears ``cancel_at_period_end`` and the grace, and records ``access_ended_at``
+  (kept when a plan starts again, so messages queued before it are never sent).
 - **A checkout never grants anything.** :func:`start_checkout` records the open Razorpay
   subscription (a trial shows ``pending``, which a trial is entitled to anyway);
   :func:`forget_checkout` drops it again.
@@ -19,6 +20,7 @@ Helpers change the instance and don't save, unless their name says otherwise (``
 
 from datetime import datetime, timedelta
 
+from django.db.models import Case, F, Value, When
 from django.utils import timezone
 
 from .models import BillingProvider, Plan, Subscription
@@ -53,6 +55,7 @@ def grant_paid_period(
         subscription.plan = plan
     if interval is not None:
         subscription.interval = interval
+    note_unrecorded_end(subscription, now)
     subscription.status = Status.ACTIVE
     subscription.provider = provider
     subscription.prepaid = prepaid
@@ -78,6 +81,14 @@ def grant_paid_period(
         subscription.cancel_at_period_end = cancel_at_period_end
 
 
+def note_unrecorded_end(subscription: Subscription, now: datetime) -> None:
+    """Access starts again on a row that ended without ``access_ended_at`` (ended before it
+    existed, e.g. by older code during a rolling deploy): record ``now``, the latest moment it
+    can have ended, so messages queued before it are still never sent."""
+    if subscription.status in ENDED and subscription.access_ended_at is None:
+        subscription.access_ended_at = now
+
+
 def record_charge(subscription: Subscription, charged_at: datetime) -> None:
     """Remember the latest captured charge: failure events created before it are stale."""
     if subscription.last_charged_at is None or charged_at > subscription.last_charged_at:
@@ -88,6 +99,7 @@ def start_trial(
     subscription: Subscription, *, plan: Plan, started_at: datetime, ends_at: datetime
 ) -> None:
     """``trialing``: a paid trial (the trial order is paid)."""
+    note_unrecorded_end(subscription, started_at)
     subscription.plan = plan
     subscription.interval = Subscription.Interval.MONTHLY
     subscription.status = Status.TRIALING
@@ -139,10 +151,15 @@ def start_payment_grace(
     return True
 
 
-def end_access(subscription: Subscription, status: str) -> None:
-    """``halted`` (payment failed), ``cancelled`` or ``expired``: no plan features."""
+def end_access(subscription: Subscription, status: str, *, now: datetime | None = None) -> None:
+    """``halted`` (payment failed), ``cancelled`` or ``expired``: no plan features and nothing
+    can be sent (billing-paid-trial.md, "When access ends"). ``access_ended_at`` is the moment
+    access ended: set when the row stops being entitled, kept when an ended row only moves from
+    one ended status to another (e.g. ``halted`` to ``cancelled``)."""
     if status not in ENDED:
         raise ValueError(f"end_access needs one of {ENDED}, not {status!r}.")
+    if subscription.status not in ENDED or subscription.access_ended_at is None:
+        subscription.access_ended_at = now or timezone.now()
     subscription.status = status
     subscription.cancel_at_period_end = False
     subscription.payment_grace_ends_at = None
@@ -151,19 +168,25 @@ def end_access(subscription: Subscription, status: str) -> None:
 def end_access_by_admin(subscription: Subscription, *, now: datetime) -> None:
     """:func:`end_access` (``cancelled``) by hand: remembered, so a later charge is refunded
     instead of restoring the plan. The caller cancels at Razorpay."""
-    end_access(subscription, Status.CANCELLED)
+    end_access(subscription, Status.CANCELLED, now=now)
     subscription.ended_by_admin_at = now
 
 
 def end_access_rows(queryset, status: str, *, now: datetime | None = None) -> int:
-    """:func:`end_access` for many rows at once (scheduled tasks)."""
+    """:func:`end_access` for many rows at once (scheduled tasks). In SQL the ``CASE`` reads
+    each row's values from before this update, like :func:`end_access` reads the instance."""
     if status not in ENDED:
         raise ValueError(f"end_access needs one of {ENDED}, not {status!r}.")
+    now = now or timezone.now()
     return queryset.update(
         status=status,
         cancel_at_period_end=False,
         payment_grace_ends_at=None,
-        updated_at=now or timezone.now(),
+        access_ended_at=Case(
+            When(status__in=ENDED, access_ended_at__isnull=False, then=F("access_ended_at")),
+            default=Value(now),
+        ),
+        updated_at=now,
     )
 
 

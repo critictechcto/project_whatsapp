@@ -17,6 +17,8 @@ CASHFREE_MODES = ("sandbox", "production")
 BILLING_PROVIDERS = ("razorpay", "cashfree")
 PAYMENT_MODES = ("autopay", "one_time")
 TRIAL_UNAVAILABLE_REASONS = ("already_used", "not_on_sale", "not_needed")
+# Why nothing can be sent (entitlements.SEND_BLOCK_REASONS).
+SEND_BLOCK_REASONS = ("trial_required", "plan_ended")
 
 ENUM_NAME_OVERRIDES = {
     "BillingPaymentModeEnum": PAYMENT_MODES,
@@ -25,4 +27,5 @@ ENUM_NAME_OVERRIDES = {
     "InvoiceStatusEnum": INVOICE_STATUSES,
     "CashfreeModeEnum": CASHFREE_MODES,
     "TrialUnavailableReasonEnum": TRIAL_UNAVAILABLE_REASONS,
+    "SendBlockReasonEnum": SEND_BLOCK_REASONS,
 }

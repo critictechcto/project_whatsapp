@@ -496,7 +496,21 @@ def test_state_machine(
     entitlements.clear_cache(workspace)
     granted = entitlements.get_entitlements(workspace)
     assert (not granted.restricted) == (status in ENTITLED)
-    assert entitlements.can_send(workspace) == (status != "awaiting_payment")
+    assert entitlements.can_send(workspace) == (status in ENTITLED)
+    assert entitlements.send_block_reason(workspace) == (
+        None
+        if status in ENTITLED
+        else "trial_required"
+        if status == "awaiting_payment"
+        else "plan_ended"
+    )
+    ended = ("halted", "cancelled", "expired")
+    if status in ended and before.status not in ended:
+        # Access ended now: when is recorded, so queued messages from before never go out.
+        assert after.access_ended_at is not None
+    if status in ended and before.status in ended and before.access_ended_at:
+        # Already ended: the moment it ended doesn't move.
+        assert after.access_ended_at == before.access_ended_at
     if (
         before.status == after.status == "active"
         and before.razorpay_subscription_id == after.razorpay_subscription_id

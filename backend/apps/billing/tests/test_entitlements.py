@@ -285,14 +285,31 @@ def test_awaiting_payment_number_limit_is_never_below_usage(workspace):
     assert (excinfo.value.limit, excinfo.value.used) == (2, 2)
 
 
-@pytest.mark.parametrize(
-    "status", ["trialing", "active", "pending", "halted", "cancelled", "expired"]
-)
-def test_every_other_status_can_send(workspace, status):
+@pytest.mark.parametrize("status", ["trialing", "active", "pending"])
+def test_entitled_statuses_can_send(workspace, status):
     set_status(workspace, status)
 
     assert entitlements.can_send(workspace) is True
+    assert entitlements.send_block_reason(workspace) is None
     assert entitlements.get_entitlements(workspace).can_send is True
+
+
+def test_awaiting_payment_reason_is_trial_required(workspace):
+    set_status(workspace, entitlements.AWAITING_PAYMENT)
+
+    assert entitlements.send_block_reason(workspace) == "trial_required"
+
+
+@pytest.mark.parametrize("status", ["halted", "cancelled", "expired"])
+def test_ended_access_blocks_sending_with_plan_ended(workspace, status):
+    """docs/contracts/billing-paid-trial.md, "When access ends"."""
+    set_status(workspace, status)
+
+    current = entitlements.get_entitlements(workspace)
+    assert current.can_send is False
+    assert current.send_block_reason == "plan_ended"
+    assert entitlements.can_send(workspace) is False
+    assert entitlements.send_block_reason(workspace) == "plan_ended"
 
 
 @pytest.mark.parametrize("status", ["halted", "cancelled", "expired"])
