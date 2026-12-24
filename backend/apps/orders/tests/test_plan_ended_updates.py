@@ -61,7 +61,7 @@ def test_status_updates_for_an_order_placed_before_the_end_still_go_out(
     assert message is not None
     message.refresh_from_db()
     assert message.status == Message.Status.SENT
-    assert message.order_placed_at == order.created_at
+    assert message.order_placed_at == order.placed_at
     assert (message.source, message.sent_by_id) == (Message.Source.COMMERCE, None)
     assert order.events.filter(type=OrderEvent.Type.NOTIFICATION_SENT).exists()
     assert len(graph.calls_to("send_message")) == 1
