@@ -1088,6 +1088,19 @@ def end_cancelled_autopay(*, now: datetime | None = None) -> dict[str, int]:
         except Exception:
             logger.exception("Checking overdue %s failed", subscription.pk)
 
+    # A retrying plan that has no deadline (set by older code during a rolling deploy, or
+    # missed by the backfill migration) gets one, so it can't stay pending for ever.
+    for subscription in Subscription.objects.filter(
+        status=Status.PENDING, activated_at__isnull=False, payment_grace_ends_at__isnull=True
+    ):
+        with transaction.atomic():
+            locked = Subscription.objects.select_for_update().get(pk=subscription.pk)
+            if locked.payment_grace_ends_at is None and transitions.start_payment_grace(
+                locked, now=now
+            ):
+                locked.save()
+                counts["grace"] += 1
+
     # Failed renewals (and changes whose first charge never came) end at their fixed grace.
     counts["halted"] = transitions.end_access_rows(
         Subscription.objects.filter(status=Status.PENDING, payment_grace_ends_at__lte=now),
