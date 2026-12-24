@@ -96,7 +96,8 @@ class OrderUpdate:
     messages listed there; :func:`send_message` refuses it with any source but ``commerce`` or
     with an agent (``sent_by``), so an inbox reply or an API send can never use it."""
 
-    order_placed_at: datetime
+    # When the order was placed; None for an order still in checkout (never exempt).
+    order_placed_at: datetime | None
 
 
 # --- Errors -------------------------------------------------------------------------------------

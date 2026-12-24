@@ -99,7 +99,8 @@ def send_to_buyer(
         content=content,
         ref=source_ref(order),
         idempotency_key=idempotency_key,
-        update=sending.OrderUpdate(order_placed_at=order.created_at) if order_update else None,
+        # Placement, not the start of checkout: an order still in checkout (None) is no update.
+        update=sending.OrderUpdate(order_placed_at=order.placed_at) if order_update else None,
     )
 
 

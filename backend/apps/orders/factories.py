@@ -1,4 +1,5 @@
 import factory
+from django.utils import timezone
 
 from apps.contacts.factories import ContactFactory
 from apps.tenants.factories import WorkspaceFactory
@@ -54,6 +55,14 @@ class OrderFactory(factory.django.DjangoModelFactory):
     subtotal_paise = 49800
     total_paise = 49800
     address = factory.LazyFunction(sample_address)
+    # Placed now, unless still in checkout (``lifecycle.set_status`` sets it when it leaves).
+    placed_at = factory.LazyAttribute(
+        lambda o: (
+            None
+            if o.status in Order.CHECKOUT_STATUSES and o.status != Order.Status.PENDING_PAYMENT
+            else timezone.now()
+        )
+    )
 
 
 class OrderItemFactory(factory.django.DjangoModelFactory):

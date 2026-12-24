@@ -149,6 +149,12 @@ def set_status(
         transitions.check_transition(old_status, to_status, kind=order.kind, system=system)
     now = timezone.now()
     order.status = to_status
+    if (
+        order.placed_at is None
+        and old_status in transitions.CHECKOUT_STATUSES
+        and to_status in transitions.PLACED_STATUSES
+    ):
+        order.placed_at = now
     if stamp := STATUS_TIMESTAMPS.get(to_status):
         setattr(order, stamp, now)
     if to_status not in transitions.CHECKOUT_STATUSES:

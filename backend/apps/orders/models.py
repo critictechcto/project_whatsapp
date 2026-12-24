@@ -323,6 +323,10 @@ class Order(TenantScopedModel):
     checkout_attempt = models.PositiveSmallIntegerField(default=0)
 
     expires_at = models.DateTimeField(null=True, blank=True)  # checkout deadline
+    # When the buyer placed it: the first move out of checkout into ``transitions.PLACED_STATUSES``
+    # (``lifecycle.set_status``). Null while still in checkout. Buyer updates are still sent after
+    # the workspace's access ended only for orders placed before (billing-paid-trial.md).
+    placed_at = models.DateTimeField(null=True, blank=True)
     confirmed_at = models.DateTimeField(null=True, blank=True)
     packed_at = models.DateTimeField(null=True, blank=True)
     shipped_at = models.DateTimeField(null=True, blank=True)
