@@ -273,6 +273,7 @@ def apply_change(
         )
         return
     grace_end = starts_at + PAYMENT_GRACE
+    note_unrecorded_end(subscription, now)
     subscription.plan = plan
     subscription.interval = interval
     subscription.provider = BillingProvider.RAZORPAY
