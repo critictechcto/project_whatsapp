@@ -7,6 +7,7 @@ from datetime import timedelta
 
 from celery import shared_task
 from django.core.files.base import ContentFile
+from django.db import transaction
 from django.utils import timezone
 
 from apps.message_templates import services as template_services
@@ -117,14 +118,18 @@ def dispatch_message(self, message_id: str) -> str | None:
             return _retry_or_fail(self, message, exc)
         body.setdefault(message.type, {})["id"] = media_id
 
-    try:
-        response = client.send_message(phone.phone_number_id, body)
-    except NetworkError as exc:
-        # The request may have reached Meta: retrying could send the message twice.
-        _fail(message, NETWORK_UNKNOWN, f"Network error while sending; delivery is unknown. {exc}")
+    blocked, error, response = _send_unless_access_ended(message, client, phone, body)
+    if blocked is not None:
+        _fail(message, blocked.default_code, str(blocked.detail))
         return Status.FAILED
-    except GraphAPIError as exc:
-        return _retry_or_fail(self, message, exc)
+    if isinstance(error, NetworkError):
+        # The request may have reached Meta: retrying could send the message twice.
+        _fail(
+            message, NETWORK_UNKNOWN, f"Network error while sending; delivery is unknown. {error}"
+        )
+        return Status.FAILED
+    if error is not None:
+        return _retry_or_fail(self, message, error)
 
     wamid = _wamid(response)
     now = timezone.now()
@@ -143,6 +148,23 @@ def dispatch_message(self, message_id: str) -> str | None:
         message.refresh_from_db()
         services.emit_delivery_updated(message, occurred_at=now)
     return Status.SENT
+
+
+def _send_unless_access_ended(message: Message, client, phone, body):
+    """Call Meta while holding a shared lock on the workspace's subscription row, after checking
+    it again under that lock (billing-paid-trial.md, "When access ends"). Ending access updates
+    the row, so it waits until this send is done, and every send after it sees the ended status:
+    no message reaches Meta after access ended. Returns ``(blocked, error, response)``; nothing
+    is written inside the lock, so a retry or failure is recorded after it is released."""
+    with transaction.atomic():
+        try:
+            sending.check_stored_message_locked(message)
+        except sending.SendPolicyError as exc:
+            return exc, None, None
+        try:
+            return None, None, client.send_message(phone.phone_number_id, body)
+        except GraphAPIError as exc:
+            return None, exc, None
 
 
 def _wamid(response) -> str | None:

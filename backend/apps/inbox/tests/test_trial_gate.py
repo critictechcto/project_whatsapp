@@ -113,21 +113,15 @@ def test_entitled_statuses_still_send(workspace, contact, conversation, fake_gra
 
 
 @pytest.mark.parametrize("status", ["halted", "cancelled", "expired"])
-def test_restricted_statuses_still_send_today(
-    workspace, contact, conversation, template, fake_graph, commit, status
+def test_ended_statuses_are_refused_with_plan_ended(
+    workspace, contact, conversation, template, fake_graph, status
 ):
-    """Pins today's behaviour: a halted, cancelled or expired subscription doesn't stop sending
-    (inbox replies and templates still go out). Only ``awaiting_payment`` is gated."""
+    """Access has ended: its own refusal, ``plan_ended`` (test_plan_ended_gate.py)."""
     set_status(workspace, status)
 
-    with commit():
-        reply = send(workspace, contact, sending.TextContent("Hi"), conversation=conversation)
-        templated = send(workspace, contact, sending.TemplateContent(template, ["Asha", "A-1"]))
-
-    for message in (reply, templated):
-        message.refresh_from_db()
-        assert message.status == Message.Status.SENT
-    assert len(fake_graph.sent_messages) == 2
+    with pytest.raises(sending.PlanEnded):
+        send(workspace, contact, sending.TextContent("Hi"), conversation=conversation)
+    assert fake_graph.sent_messages == []
 
 
 # --- Dispatch: messages queued before the gate fail instead of being sent ----------------------

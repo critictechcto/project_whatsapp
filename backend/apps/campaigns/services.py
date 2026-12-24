@@ -92,6 +92,11 @@ SCHEDULED_START_BLOCKED = (
     "This campaign didn't start at its scheduled time because scheduled campaigns aren't "
     "included in your current plan. Resume it to send now, or upgrade to keep scheduling."
 )
+# A running or due campaign when the workspace's access ended (billing-paid-trial.md, "When
+# access ends"): paused, never failed, so it can be resumed on a new plan.
+PLAN_ENDED_PAUSED = (
+    "Your plan has ended, so sending was paused. Choose a plan to send the rest of this campaign."
+)
 CAMPAIGNS_START_BLOCKED = (
     "This campaign didn't start at its scheduled time because campaigns aren't included in your "
     "current plan. Upgrade to Marketer or Complete to send it."
@@ -714,6 +719,9 @@ def start_scheduled(campaign_id) -> bool:
             .first()
         )
         if campaign is None:
+            return False
+        if entitlements.send_block_reason(campaign.workspace) == entitlements.PLAN_ENDED:
+            set_paused(campaign, PLAN_ENDED_PAUSED)
             return False
         if not entitlements.has_feature(campaign.workspace, entitlements.CAMPAIGNS):
             set_paused(campaign, CAMPAIGNS_START_BLOCKED)

@@ -1,11 +1,14 @@
 """Automations, opt-in replies and chatbot flows while the subscription is ``awaiting_payment``:
 nothing is sent, nothing crashes, and the parts that don't send keep working."""
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 import pytest
 
 from apps.automations import consent
 from apps.automations.engine import process_inbound
-from apps.automations.factories import AutomationRuleFactory
+from apps.automations.factories import AutomationRuleFactory, BusinessHoursFactory
 from apps.automations.models import AutomationRun, FlowSession
 from apps.billing import entitlements
 from apps.billing import services as billing_services
@@ -105,11 +108,11 @@ def test_keyword_rules_are_skipped_for_the_plan(workspace, conversation, inbound
     assert not outbound(conversation).exists()
 
 
-@pytest.mark.parametrize("status", ["trialing", "active", "halted", "cancelled", "expired"])
-def test_welcome_rules_send_in_every_other_status(
+@pytest.mark.parametrize("status", ["trialing", "active", "pending"])
+def test_welcome_rules_send_while_the_workspace_has_access(
     workspace, conversation, inbound, fake_graph, status
 ):
-    """Pins today's behaviour: only awaiting_payment stops non-keyword rules from sending."""
+    """Only awaiting payment and ended access stop non-keyword rules from sending."""
     AutomationRuleFactory(
         workspace=workspace, trigger="first_inbound", keywords=[], actions=[WELCOME]
     )
@@ -119,6 +122,63 @@ def test_welcome_rules_send_in_every_other_status(
 
     assert run.status == AutomationRun.Status.SUCCEEDED
     assert list(outbound(conversation).values_list("text", flat=True)) == ["Welcome!"]
+
+
+# --- Access ended (docs/contracts/billing-paid-trial.md, "When access ends") --------------------
+
+
+@pytest.mark.parametrize("status", ["halted", "cancelled", "expired"])
+@pytest.mark.parametrize("trigger", ["first_inbound", "new_contact", "outside_business_hours"])
+def test_welcome_away_and_new_contact_rules_are_skipped_once_access_ended(
+    workspace, conversation, inbound, fake_graph, status, trigger
+):
+    rule = AutomationRuleFactory(
+        workspace=workspace, trigger=trigger, keywords=[], actions=[WELCOME]
+    )
+    BusinessHoursFactory(workspace=workspace)  # Mon-Sat 10:00-19:00: Sunday is away
+    set_status(workspace, status)
+    sunday_noon = datetime(2026, 9, 13, 12, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+
+    runs = process_inbound(
+        inbound("Hi", sent_at=sunday_noon).pk, is_first_inbound=True, contact_created=True
+    )
+
+    matched = [run for run in runs if run.rule_id == rule.pk]
+    assert matched, "the rule should match and be skipped"
+    for run in matched:
+        assert run.status == AutomationRun.Status.SKIPPED
+        assert run.detail == "Your plan has ended. Choose a plan to reply."
+    assert not outbound(conversation).exists()
+    assert fake_graph.calls_to("send_message") == []
+    rule.refresh_from_db()
+    assert rule.run_count == 0
+
+
+def test_an_opt_in_tap_after_the_end_is_recorded_without_a_reply(
+    workspace, conversation, contact, inbound, fake_graph
+):
+    rule = AutomationRuleFactory(workspace=workspace, keywords=["offers"], actions=[OPT_IN])
+    Contact.objects.filter(pk=contact.pk).update(
+        marketing_opt_in_status=Contact.OptInStatus.UNKNOWN
+    )
+    set_status(workspace, "expired")
+    message = inbound("Yes please", type=Message.Type.INTERACTIVE)
+
+    assert consent.handle_reply(message.pk, consent.reply_id(consent.YES, rule, 0)) == consent.YES
+
+    contact.refresh_from_db()
+    assert contact.marketing_opt_in_status == Contact.OptInStatus.OPTED_IN
+    assert not outbound(conversation).exists()
+
+
+def test_no_flow_runs_once_access_ended(workspace, conversation, inbound, fake_graph):
+    publish(workspace, GREETING)
+    set_status(workspace, "cancelled")
+
+    deliver(inbound, "hi")
+
+    assert not FlowSession.objects.exists()
+    assert not outbound(conversation).exists()
 
 
 # --- Opt-in button replies ----------------------------------------------------------------------

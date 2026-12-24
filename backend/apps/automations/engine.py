@@ -252,9 +252,12 @@ def skip_reason(
         return "Keyword automations are not included in this workspace's plan."
 
     sends = sum(1 for action in rule.actions or () if action.get("type") in SEND_ACTIONS)
-    if sends and not entitlements.can_send(message.workspace):
-        # Awaiting payment: nothing can be sent, so a rule that sends doesn't run at all (a
-        # skipped run doesn't count toward the cooldown, so it runs normally once paid).
+    if sends and (blocked := entitlements.send_block_reason(message.workspace)):
+        # Awaiting payment or access ended: nothing can be sent, so a rule that sends doesn't
+        # run at all (a skipped run doesn't count toward the cooldown, so it runs normally once
+        # paid).
+        if blocked == entitlements.PLAN_ENDED:
+            return sending.PlanEnded.default_detail
         return sending.TrialRequired.default_detail
 
     if rule.cooldown_minutes:

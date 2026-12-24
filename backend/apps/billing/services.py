@@ -992,7 +992,7 @@ def cancel_subscription(*, workspace, at_period_end: bool) -> Subscription:
         ):
             transitions.keep_until_period_end(subscription)
         elif subscription.status not in (Status.CANCELLED, Status.EXPIRED):
-            transitions.end_access(subscription, Status.CANCELLED)
+            transitions.end_access(subscription, Status.CANCELLED, now=now)
         subscription.save()
     entitlements.clear_cache(workspace)
     return subscription

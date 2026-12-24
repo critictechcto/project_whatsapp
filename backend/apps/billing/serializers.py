@@ -7,13 +7,14 @@ from rest_framework import serializers
 
 from common.phone import InvalidPhoneNumber, normalize_e164
 
-from . import autopay, gst, services, trial
+from . import autopay, entitlements, gst, services, trial
 from .schema_enums import (
     BILLING_INTERVALS,
     BILLING_PROVIDERS,
     CASHFREE_MODES,
     INVOICE_STATUSES,
     PAYMENT_MODES,
+    SEND_BLOCK_REASONS,
     SUBSCRIPTION_STATUSES,
     TRIAL_UNAVAILABLE_REASONS,
 )
@@ -239,7 +240,12 @@ class SubscriptionSerializer(serializers.Serializer):
         help_text="The gateway a new checkout uses."
     )
     can_send = serializers.SerializerMethodField(
-        help_text="False while the workspace awaits payment: nothing can be sent."
+        help_text="False while the workspace awaits payment or once its access has ended "
+        "(halted, cancelled, expired): nothing can be sent."
+    )
+    send_block_reason = serializers.SerializerMethodField(
+        help_text="Why nothing can be sent: trial_required (awaiting payment), plan_ended "
+        "(access ended); null while sending is allowed."
     )
     trial_offer = serializers.SerializerMethodField()
     next_charge = serializers.SerializerMethodField(
@@ -257,7 +263,13 @@ class SubscriptionSerializer(serializers.Serializer):
         return services.gst_rate_percent()
 
     def get_can_send(self, obj) -> bool:
-        return obj.status != "awaiting_payment"
+        return entitlements.block_reason_for(obj.status) is None
+
+    @extend_schema_field(
+        serializers.ChoiceField(choices=SEND_BLOCK_REASONS, allow_null=True)
+    )
+    def get_send_block_reason(self, obj) -> str | None:
+        return entitlements.block_reason_for(obj.status)
 
     @extend_schema_field(TrialOfferSerializer)
     def get_trial_offer(self, obj) -> dict:

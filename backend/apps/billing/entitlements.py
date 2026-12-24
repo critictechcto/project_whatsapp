@@ -10,16 +10,19 @@ Semantics by subscription status (docs/contracts/billing-paid-trial.md, "Status 
 | awaiting_payment           | none     | whatsapp_numbers = max(1, usage),       | blocked |
 |                            |          | others = current usage                  |         |
 | trialing, active, pending  | plan     | plan                                    | allowed |
-| halted, cancelled, expired | none     | current usage                           | allowed |
+| halted, cancelled, expired | none     | current usage                           | blocked |
 
 - ``trialing``, ``active`` and ``pending``: the plan's limits and features (``pending`` covers
   an open checkout during the trial and Razorpay's payment-retry grace period).
-- ``halted``, ``cancelled`` and ``expired``: a restricted baseline. Every feature is off and each
-  limit equals current usage, so existing data stays but nothing new can be added. Sending is not
-  gated here (inbox replies and non-feature automations still go out).
+- ``halted``, ``cancelled`` and ``expired``: access has ended (docs/contracts/billing-paid-trial.md,
+  "When access ends"). A restricted baseline: every feature is off and each limit equals current
+  usage, so existing data stays but nothing new can be added. ``can_send`` is False with
+  ``send_block_reason`` ``plan_ended``: ``apps.inbox.sending`` refuses every message with
+  ``PlanEnded`` (409 ``plan_ended``) except buyer updates for orders placed before access ended.
 - ``awaiting_payment``: a new workspace that hasn't paid for the trial or a plan. The restricted
-  baseline, except that one WhatsApp number may be connected, and ``can_send`` is False:
-  ``apps.inbox.sending`` refuses every message with ``TrialRequired`` (409 ``trial_required``).
+  baseline, except that one WhatsApp number may be connected, and ``can_send`` is False with
+  ``send_block_reason`` ``trial_required``: ``apps.inbox.sending`` refuses every message with
+  ``TrialRequired`` (409 ``trial_required``).
 
 Limits are compared with live counts of the underlying rows (see ``services.usage_count``).
 ``record_usage`` writes an idempotent ledger; it doesn't change those counts.
@@ -31,6 +34,10 @@ request or task asking repeatedly costs one query; usage counts are always live.
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
+
+from django.db import connection
+from django.db.transaction import TransactionManagementError
 
 from common.exceptions import Conflict
 
@@ -66,6 +73,13 @@ RESTRICTED_STATUSES = frozenset({"halted", "cancelled", "expired"})
 AWAITING_PAYMENT = "awaiting_payment"
 # Minimum limits while awaiting payment (the limit is never below current usage).
 AWAITING_PAYMENT_FLOORS = {WHATSAPP_NUMBERS: 1}
+# Access has really ended (``transitions.end_access``): nothing can be sent.
+ACCESS_ENDED_STATUSES = RESTRICTED_STATUSES
+
+# Why a workspace can't send (``send_block_reason``); None when it can.
+TRIAL_REQUIRED = "trial_required"
+PLAN_ENDED = "plan_ended"
+SEND_BLOCK_REASONS = (TRIAL_REQUIRED, PLAN_ENDED)
 
 MEMO_SECONDS = 5.0
 _MEMO_ATTR = "_billing_entitlements"
@@ -133,6 +147,10 @@ class Entitlements:
     features: frozenset[str]
     expires_at: float
     can_send: bool = True
+    # ``trial_required`` | ``plan_ended`` | None (see :func:`send_block_reason`).
+    send_block_reason: str | None = None
+    # When access last ended (kept after a plan starts again); None if it never did.
+    access_ended_at: datetime | None = None
 
     def baseline_limit(self, metric: str, used: int) -> int:
         """The limit while restricted: current usage, or the awaiting-payment floor if higher."""
@@ -162,6 +180,7 @@ def get_entitlements(workspace) -> Entitlements:
     plan = subscription.plan
     restricted = subscription.status not in ENTITLED_STATUSES
     features = frozenset() if restricted else frozenset(f for f in plan.features if f in FEATURES)
+    reason = block_reason_for(subscription.status)
     memo = Entitlements(
         status=subscription.status,
         plan_slug=plan.slug,
@@ -169,7 +188,9 @@ def get_entitlements(workspace) -> Entitlements:
         limits={metric: plan.limit(metric) for metric in METRICS},
         features=features,
         expires_at=time.monotonic() + MEMO_SECONDS,
-        can_send=subscription.status != AWAITING_PAYMENT,
+        can_send=reason is None,
+        send_block_reason=reason,
+        access_ended_at=subscription.access_ended_at,
     )
     setattr(workspace, _MEMO_ATTR, memo)
     return memo
@@ -190,9 +211,64 @@ def effective_limit(workspace, metric: str, used: int) -> int | None:
     return entitlements.limits[metric]
 
 
+def block_reason_for(status: str) -> str | None:
+    """``trial_required`` while awaiting payment, ``plan_ended`` once access has ended (halted,
+    cancelled, expired), None for the statuses that may send (trialing, active, pending)."""
+    if status == AWAITING_PAYMENT:
+        return TRIAL_REQUIRED
+    if status in ACCESS_ENDED_STATUSES:
+        return PLAN_ENDED
+    return None
+
+
 def can_send(workspace) -> bool:
-    """Whether the workspace may send WhatsApp messages (False only while awaiting payment)."""
+    """Whether the workspace may send WhatsApp messages: False while awaiting payment and once
+    access has ended (see :func:`send_block_reason`)."""
     return get_entitlements(workspace).can_send
+
+
+def send_block_reason(workspace) -> str | None:
+    """Why nothing can be sent: ``trial_required``, ``plan_ended`` or None (sending allowed)."""
+    return get_entitlements(workspace).send_block_reason
+
+
+@dataclass(frozen=True, slots=True)
+class SendState:
+    """The subscription fields the sending path checks, read fresh from the database."""
+
+    status: str
+    access_ended_at: datetime | None
+
+    @property
+    def block_reason(self) -> str | None:
+        return block_reason_for(self.status)
+
+
+def locked_send_state(workspace) -> SendState:
+    """Read the workspace's status with a shared row lock (``FOR SHARE``), held until the
+    surrounding transaction ends. Dispatch calls Meta while holding it: ending access updates
+    the row, so it waits for sends already past this check, and every later check sees the
+    ended status. Shared locks don't block each other, so sends never wait on one another.
+    Must run inside ``transaction.atomic()``."""
+    if not connection.in_atomic_block:
+        raise TransactionManagementError("locked_send_state needs an open transaction.")
+    from .models import Subscription
+
+    sql = (
+        f"SELECT status, access_ended_at FROM {Subscription._meta.db_table} "  # noqa: S608
+        "WHERE workspace_id = %s FOR SHARE"
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(sql, [workspace.pk])
+        row = cursor.fetchone()
+        if row is None:  # every workspace has one; create it like any first use does
+            from . import services
+
+            services.get_subscription(workspace)
+            cursor.execute(sql, [workspace.pk])
+            row = cursor.fetchone()
+    status, access_ended_at = row
+    return SendState(status=status, access_ended_at=access_ended_at)
 
 
 def _usage(workspace, metric: str) -> int:

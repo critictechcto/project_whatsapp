@@ -65,12 +65,12 @@ def test_the_seller_can_still_move_the_order(
     assert graph.calls_to("send_message") == []
 
 
-@pytest.mark.parametrize("status", ["trialing", "halted", "cancelled", "expired"])
-def test_buyers_are_still_notified_in_every_other_status(
+@pytest.mark.parametrize("status", ["trialing", "active", "pending"])
+def test_buyers_are_notified_while_the_workspace_has_access(
     workspace, order, graph, django_capture_on_commit_callbacks, status
 ):
-    """Pins today's behaviour: a halted, cancelled or expired workspace still messages buyers
-    about existing orders (the orders API isn't gated on the ``commerce`` feature)."""
+    """Once access ended only updates about orders placed before go out
+    (test_plan_ended_updates.py)."""
     set_status(workspace, status)
 
     with django_capture_on_commit_callbacks(execute=True):
