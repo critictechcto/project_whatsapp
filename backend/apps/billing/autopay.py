@@ -295,6 +295,9 @@ def start_autopay_checkout(*, workspace, plan: Plan, interval: str) -> dict:
             subscription.save()
     for old_id in superseded:
         services._cancel_quietly(old_id)
+    if not checkout.is_scheduled:
+        # A new plan now: a plan change approved earlier can't also start later.
+        cancel_pending_changes(workspace)
     entitlements.clear_cache(workspace)
     session = services._checkout_session(
         BillingProvider.RAZORPAY,
@@ -741,6 +744,20 @@ def take_over(
             return False
         subscription = services.get_subscription(checkout.workspace, for_update=True)
         old_id = subscription.razorpay_subscription_id
+        if (old_id or "") != checkout.replaces_razorpay_subscription_id:
+            # The workspace moved on since the change was approved (another plan was paid):
+            # the change is dropped and cancelled at Razorpay.
+            checkout.status = CheckoutStatus.ABANDONED
+            checkout.save(update_fields=["status", "updated_at"])
+            transaction.on_commit(partial(cancel_at_razorpay, checkout.razorpay_subscription_id))
+            logger.warning(
+                "Plan change %s dropped: workspace %s is on %s, not %s",
+                checkout.razorpay_subscription_id,
+                checkout.workspace_id,
+                old_id,
+                checkout.replaces_razorpay_subscription_id or "(none)",
+            )
+            return False
         transitions.apply_change(
             subscription,
             razorpay_subscription_id=checkout.razorpay_subscription_id,
@@ -916,6 +933,16 @@ def reconcile(*, now: datetime | None = None) -> dict[str, int]:
                 counts["cancelled"] += 1
         except Exception:
             logger.exception("Cancelling %s failed", checkout.razorpay_subscription_id)
+    for subscription_pk in Subscription.objects.filter(
+        ended_by_admin_at__isnull=False,
+        razorpay_cancelled_at__isnull=True,
+        razorpay_subscription_id__isnull=False,
+    ).values_list("pk", flat=True):
+        try:
+            if cancel_admin_ended(subscription_pk):
+                counts["cancelled"] += 1
+        except Exception:
+            logger.exception("Cancelling the subscription of %s failed", subscription_pk)
     for checkout in replaced_not_cancelled():
         try:
             if cancel_replaced(checkout.pk):
@@ -1041,6 +1068,7 @@ def end_cancelled_autopay(*, now: datetime | None = None) -> dict[str, int]:
         "grace": 0,
         "expired": 0,
         "unchanged": 0,
+        "deferred": 0,
     }
     client = razorpay.get_razorpay_client()
     due = AutopayCheckout.objects.filter(
@@ -1052,10 +1080,25 @@ def end_cancelled_autopay(*, now: datetime | None = None) -> dict[str, int]:
     for checkout in list(due):
         try:
             remote = client.fetch_subscription(checkout.razorpay_subscription_id)
+            remote_status = remote.get("status")
         except razorpay.RazorpayError as exc:
-            logger.warning("Could not check plan change %s: %s", checkout.pk, exc)
-            continue  # the old plan stays until the next run
-        remote_status = remote.get("status")
+            if exc.status_code in (400, 404):
+                remote, remote_status = {}, "unknown"  # Razorpay doesn't know it: dropped
+            elif now >= checkout.starts_at + services.PAYMENT_GRACE:
+                # Unreachable for a whole grace: it takes over unpaid, so its grace ends it.
+                logger.warning("Plan change %s unchecked for a grace: taking over", checkout.pk)
+                if take_over(checkout.pk, paid=False, now=now):
+                    counts["changed"] += 1
+                continue
+            else:
+                logger.warning("Could not check plan change %s: %s", checkout.pk, exc)
+                continue  # the old plan stays until the next run
+        if remote_status == "unknown":
+            AutopayCheckout.objects.filter(pk=checkout.pk, applied_at__isnull=True).update(
+                status=CheckoutStatus.ABANDONED, updated_at=now
+            )
+            counts["dropped"] += 1
+            continue
         if remote_status in ENDED_RAZORPAY_STATUSES or remote_status == "halted":
             # Its mandate failed or ended at Razorpay: dropped; the old plan then ends below.
             AutopayCheckout.objects.filter(pk=checkout.pk, applied_at__isnull=True).update(
@@ -1096,17 +1139,20 @@ def end_cancelled_autopay(*, now: datetime | None = None) -> dict[str, int]:
         with transaction.atomic():
             locked = Subscription.objects.select_for_update().get(pk=subscription.pk)
             if locked.payment_grace_ends_at is None and transitions.start_payment_grace(
-                locked, now=now
+                locked, now=now, deadline=now + services.PAYMENT_GRACE
             ):
                 locked.save()
                 counts["grace"] += 1
 
-    # Failed renewals (and changes whose first charge never came) end at their fixed grace.
-    counts["halted"] = transitions.end_access_rows(
-        Subscription.objects.filter(status=Status.PENDING, payment_grace_ends_at__lte=now),
-        Status.HALTED,
-        now=now,
-    )
+    # Failed renewals (and changes whose first charge never came) end at their fixed grace,
+    # unless Razorpay shows the retry was paid.
+    for subscription in list(
+        Subscription.objects.filter(status=Status.PENDING, payment_grace_ends_at__lte=now)
+    ):
+        try:
+            counts[_end_grace(subscription.pk, now)] += 1
+        except Exception:
+            logger.exception("Ending the grace of %s failed", subscription.pk)
 
     # Auto-pay rows from before ``provider`` existed have it blank.
     ended = Subscription.objects.filter(
@@ -1173,51 +1219,24 @@ def _check_overdue(subscription_pk, now: datetime) -> str:
     """One overdue auto-pay period (see ``end_cancelled_autopay``). Returns the count key."""
     subscription = Subscription.objects.get(pk=subscription_pk)
     razorpay_id = subscription.razorpay_subscription_id
-    client = razorpay.get_razorpay_client()
+    cycle_start = subscription.current_period_end
     remote, renewal = None, None
     try:
-        remote = client.fetch_subscription(razorpay_id)
-        renewal = _unrecorded_paid_invoice(client, razorpay_id)
+        remote, renewal = _remote_renewal(subscription, cycle_start)
     except razorpay.RazorpayError as exc:
         logger.warning("Could not check overdue %s: %s", razorpay_id, exc)
-    remote_end = services.timestamp_to_datetime((remote or {}).get("current_end"))
     with transaction.atomic():
         subscription = services.get_subscription(subscription.workspace, for_update=True)
         if (
             subscription.status != Status.ACTIVE
             or subscription.razorpay_subscription_id != razorpay_id
+            or subscription.current_period_end != cycle_start
             or subscription.current_period_end is None
             or subscription.current_period_end >= now - OVERDUE_AFTER
         ):
             return "unchanged"
-        if (
-            renewal is not None
-            and remote_end is not None
-            and remote_end > subscription.current_period_end
-        ):
-            payment_id, amount, invoice_id, paid_at = renewal
-            period_start = (
-                services.timestamp_to_datetime(remote.get("current_start"))
-                or subscription.current_period_end
-            )
-            transitions.grant_paid_period(
-                subscription,
-                now=now,
-                period_start=period_start,
-                period_end=remote_end,
-                charged_at=paid_at or now,
-            )
-            subscription.save()
-            services.create_paid_invoice(
-                subscription=subscription,
-                payment_id=payment_id,
-                issued_at=now,
-                period_start=period_start,
-                period_end=remote_end,
-                razorpay_invoice_id=invoice_id,
-                amount_paid_paise=amount,
-            )
-            logger.warning("Recorded a renewal of %s whose webhook never came", razorpay_id)
+        if renewal is not None:
+            _record_renewal(subscription, remote, renewal, cycle_start, now)
             return "renewed"
         if remote is not None and remote.get("status") in ENDED_RAZORPAY_STATUSES:
             transitions.end_access(subscription, Status.EXPIRED)
@@ -1231,11 +1250,81 @@ def _check_overdue(subscription_pk, now: datetime) -> str:
         return "grace"
 
 
-def _unrecorded_paid_invoice(client, razorpay_id: str):
-    """The newest paid invoice of the subscription with a captured payment that we haven't
-    invoiced yet: ``(payment_id, amount_paise, invoice_id, paid_at)`` or None."""
+# How far before the expected cycle start a renewal's invoice may begin (clocks, rounding).
+CYCLE_TOLERANCE = timedelta(hours=1)
+# How long past a grace an unreachable Razorpay may delay ending it.
+GRACE_CHECK_LIMIT = timedelta(hours=24)
+
+
+def _expected_charge(subscription: Subscription) -> int | None:
+    """What one cycle of the workspace's auto-pay plan costs (GST-inclusive): the checkout's
+    snapshot, else the Razorpay plan's amount; None when unknown."""
+    checkout = AutopayCheckout.objects.filter(
+        razorpay_subscription_id=subscription.razorpay_subscription_id
+    ).first()
+    if checkout is not None:
+        return checkout.recurring_charge_paise
+    try:
+        return prices.razorpay_plan(subscription.plan, subscription.interval).amount_paise
+    except (prices.PlanPriceNotConfigured, razorpay.RazorpayError):
+        return None
+
+
+def _remote_renewal(subscription: Subscription, cycle_start: datetime):
+    """``(remote entity, renewal)``: Razorpay's subscription and the payment for the cycle that
+    starts at ``cycle_start``, if Razorpay has one we haven't recorded. Raises
+    ``RazorpayError`` when Razorpay can't be reached."""
+    client = razorpay.get_razorpay_client()
+    razorpay_id = subscription.razorpay_subscription_id
+    remote = client.fetch_subscription(razorpay_id)
+    renewal = _unrecorded_paid_invoice(
+        client, razorpay_id, cycle_start=cycle_start, amount=_expected_charge(subscription)
+    )
+    return remote, renewal
+
+
+def _record_renewal(subscription, remote, renewal, cycle_start: datetime, now: datetime) -> None:
+    """Record a renewal whose webhook never came: its invoice and its period. Saves."""
+    payment_id, amount, invoice_id, paid_at, billing_end = renewal
+    remote_end = services.timestamp_to_datetime((remote or {}).get("current_end"))
+    period_start = cycle_start
+    period_end = billing_end or remote_end
+    if period_end is None or period_end <= period_start:
+        period_end = services.period_end_after(period_start, subscription.interval)
+    transitions.grant_paid_period(
+        subscription,
+        now=now,
+        period_start=period_start,
+        period_end=period_end,
+        charged_at=paid_at or now,
+    )
+    subscription.save()
+    services.create_paid_invoice(
+        subscription=subscription,
+        payment_id=payment_id,
+        issued_at=now,
+        period_start=period_start,
+        period_end=period_end,
+        razorpay_invoice_id=invoice_id,
+        amount_paid_paise=amount,
+    )
+    logger.warning(
+        "Recorded a renewal of %s whose webhook never came", subscription.razorpay_subscription_id
+    )
+
+
+def _unrecorded_paid_invoice(
+    client, razorpay_id: str, *, cycle_start: datetime | None, amount: int | None
+):
+    """The paid invoice, with a captured payment we haven't invoiced yet, for the cycle that
+    starts at ``cycle_start`` (its billing start, else its payment, no earlier than that) and
+    of exactly ``amount``: ``(payment_id, amount, invoice_id, paid_at, billing_end)`` or None.
+    An older cycle's payment never pays a new one; an unknown amount or cycle matches nothing."""
     from .models import Invoice
 
+    if cycle_start is None or amount is None:
+        return None
+    earliest = int((cycle_start - CYCLE_TOLERANCE).timestamp())
     paid = [
         invoice
         for invoice in client.fetch_subscription_invoices(razorpay_id)
@@ -1243,20 +1332,73 @@ def _unrecorded_paid_invoice(client, razorpay_id: str):
     ]
     paid.sort(key=lambda invoice: invoice.get("paid_at") or 0, reverse=True)
     for invoice in paid:
+        started = invoice.get("billing_start") or invoice.get("paid_at")
+        if not isinstance(started, int) or isinstance(started, bool) or started < earliest:
+            continue
+        if invoice.get("amount_paid") != amount:
+            continue
         payment_id = str(invoice["payment_id"])[:64]
         if Invoice.objects.filter(payment_id=payment_id).exists():
             continue
         if client.fetch_payment(payment_id).get("status") != "captured":
             continue
-        amount = invoice.get("amount_paid")
-        if isinstance(amount, int) and not isinstance(amount, bool):
-            return (
-                payment_id,
-                amount,
-                str(invoice.get("id") or "")[:64],
-                services.timestamp_to_datetime(invoice.get("paid_at")),
-            )
+        return (
+            payment_id,
+            amount,
+            str(invoice.get("id") or "")[:64],
+            services.timestamp_to_datetime(invoice.get("paid_at")),
+            services.timestamp_to_datetime(invoice.get("billing_end")),
+        )
     return None
+
+
+def _end_grace(subscription_pk, now: datetime) -> str:
+    """A grace that has run out: Razorpay is asked first, so a retry that was paid (its
+    webhook lost) is recorded instead of halting a paying customer. Razorpay unreachable: tried
+    again next hour, and halted anyway once the grace is 24 hours past."""
+    subscription = Subscription.objects.get(pk=subscription_pk)
+    deadline = subscription.payment_grace_ends_at
+    # The cycle the failed charge was for: a plan change's start, else the paid period's end.
+    if subscription.current_period_end == deadline:
+        cycle_start = subscription.current_period_start
+    else:
+        cycle_start = subscription.current_period_end
+    remote, renewal, reachable = None, None, True
+    if subscription.razorpay_subscription_id:
+        try:
+            remote, renewal = _remote_renewal(subscription, cycle_start)
+        except razorpay.RazorpayError as exc:
+            # Razorpay answering that it doesn't know the subscription is an answer: no payment.
+            reachable = exc.status_code in (400, 404)
+            logger.warning("Could not check %s at its grace end: %s", subscription.pk, exc)
+    if not reachable and now < deadline + GRACE_CHECK_LIMIT:
+        return "deferred"
+    with transaction.atomic():
+        subscription = services.get_subscription(subscription.workspace, for_update=True)
+        if subscription.status != Status.PENDING or subscription.payment_grace_ends_at != deadline:
+            return "unchanged"
+        if renewal is not None:
+            _record_renewal(subscription, remote, renewal, cycle_start, now)
+            return "renewed"
+        transitions.end_access(subscription, Status.HALTED)
+        subscription.save()
+        return "halted"
+
+
+def cancel_admin_ended(subscription_pk) -> bool:
+    """Cancel the Razorpay subscription of a row whose access was ended in admin, and record
+    it; retried by ``reconcile`` until Razorpay confirms."""
+    subscription = Subscription.objects.filter(pk=subscription_pk).first()
+    if subscription is None or not subscription.razorpay_subscription_id:
+        return False
+    if subscription.is_prepaid or subscription.razorpay_cancelled_at is not None:
+        return False
+    if not cancel_at_razorpay(subscription.razorpay_subscription_id):
+        return False
+    Subscription.objects.filter(pk=subscription_pk, razorpay_cancelled_at__isnull=True).update(
+        razorpay_cancelled_at=timezone.now(), updated_at=timezone.now()
+    )
+    return True
 
 
 def cancel_replaced(checkout_pk) -> bool:

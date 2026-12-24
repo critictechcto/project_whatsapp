@@ -1295,3 +1295,22 @@ def discounted_invoice_amounts(
     share = Decimal(gst.subtotal_paise) * discount_paise / subtotal
     discount = int(share.quantize(Decimal(1), rounding=ROUND_HALF_UP))
     return promo_codes.InvoiceAmounts(gst, gst.subtotal_paise + discount, discount)
+
+
+def end_access_by_admin(subscription: Subscription) -> bool:
+    """The admin's "End access now": ``cancelled`` now, plan changes dropped and the auto-pay
+    subscription cancelled at Razorpay (recorded; ``autopay.reconcile`` retries it). Returns
+    False when access had already ended."""
+    from . import autopay
+
+    now = timezone.now()
+    with transaction.atomic():
+        locked = Subscription.objects.select_for_update().get(pk=subscription.pk)
+        if locked.status in transitions.ENDED:
+            return False
+        transitions.end_access_by_admin(locked, now=now)
+        locked.save()
+    autopay.cancel_pending_changes(locked.workspace)
+    autopay.cancel_admin_ended(locked.pk)
+    entitlements.clear_cache(locked.workspace)
+    return True

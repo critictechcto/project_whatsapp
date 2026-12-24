@@ -12,6 +12,7 @@ locks the order, so a retry or a race with verify issues one invoice.
 import logging
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 
 from django.db import transaction
@@ -260,6 +261,29 @@ def _charged(subscription: Subscription, entity: dict, payload: Mapping[str, Any
         or services.timestamp_to_datetime(payload.get("created_at"))
         or timezone.now()
     )
+    if subscription.ended_by_admin_at is not None and subscription.status in (
+        Status.CANCELLED,
+        Status.EXPIRED,
+        Status.HALTED,
+    ):
+        # Ended by hand: a charge that still reaches us is returned, never a restored plan.
+        from . import autopay
+
+        logger.error(
+            "Charge %s for %s after its access was ended in admin: refunding",
+            raw_id,
+            subscription.pk,
+        )
+        autopay.record_stray_payment(
+            raw_id[:64],
+            razorpay_subscription_id=subscription.razorpay_subscription_id or "",
+            workspace_id=subscription.workspace_id,
+            reason="ended_by_admin",
+        )
+        transaction.on_commit(
+            partial(autopay.cancel_at_razorpay, subscription.razorpay_subscription_id)
+        )
+        return
     if not services.activate(subscription, entity, paid=True):
         # Cancelled or expired before this delayed charge was processed: the customer paid for
         # Razorpay's period, so it runs to its end and doesn't renew.
