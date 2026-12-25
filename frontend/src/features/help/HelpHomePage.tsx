@@ -70,10 +70,7 @@ export function HelpHomePage() {
                       <span className="block text-[16px] font-medium leading-snug text-ink underline decoration-transparent underline-offset-[3px] group-hover:decoration-ink/40">
                         {guideLabel(guide)}
                       </span>
-                      <span className="mt-1 block text-[14.5px] leading-[1.55] text-muted">
-                        {guide.description}
-                        {guide.status === 'draft' && <span className="text-ink-2"> Being written.</span>}
-                      </span>
+                      <span className="mt-1 hidden text-[14.5px] leading-[1.55] text-muted md:block">{guide.description}</span>
                     </a>
                   </li>
                 ))}

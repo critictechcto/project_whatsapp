@@ -1,39 +1,23 @@
 import { Suspense } from 'react'
-import { site } from '../../config/site'
 import { articles } from './articles'
-import { Callout } from './components/Callout'
 import { Breadcrumb, PrevNext, StillStuck } from './components/GuideFooter'
 import { HelpLayout } from './components/HelpLayout'
 import { OnThisPageFoldOut } from './components/OnThisPage'
 import { CurrentGuide } from './components/context'
-import { GuideBody, TextLink } from './components/prose'
+import { GuideBody } from './components/prose'
 import { formatCheckedDate, neighbours, type HelpGuide } from './registry'
 import { guideMeta, helpPagePath } from './seo'
-
-/** The page of a guide that is listed but not written yet. */
-function BeingWritten() {
-  return (
-    <Callout tone="important" title="This guide is being written">
-      <p>
-        Until it is ready, the <TextLink href={site.links.setupChecklist}>setup checklist</TextLink> lists everything you
-        need, and we are glad to help you with this step:{' '}
-        <TextLink href={`${site.links.contact}#support`}>contact us</TextLink>.
-      </p>
-    </Callout>
-  )
-}
 
 /** A guide: breadcrumb, title, summary, last-checked date, its sections, contact, Previous and Next. */
 export function GuidePage({ guide }: { guide: HelpGuide }) {
   const { previous, next } = neighbours(guide.slug)
-  const published = guide.status === 'published'
-  const Article = published ? articles[guide.slug] : undefined
-  const headings = published ? guide.headings : []
+  const Article = articles[guide.slug]
+  const headings = guide.headings
   const meta = guideMeta(guide)
 
   return (
     <HelpLayout
-      meta={{ ...meta, noindex: !published, canonicalPath: helpPagePath(guide.slug) }}
+      meta={{ ...meta, noindex: guide.status !== 'published', canonicalPath: helpPagePath(guide.slug) }}
       currentSlug={guide.slug}
       onThisPage={headings.length > 0 ? headings : undefined}
     >
@@ -56,12 +40,10 @@ export function GuidePage({ guide }: { guide: HelpGuide }) {
         <GuideBody>
           <div className="mt-10 md:mt-12">
             <CurrentGuide value={guide}>
-              {Article ? (
+              {Article && (
                 <Suspense fallback={<div className="min-h-[60vh]" />}>
                   <Article />
                 </Suspense>
-              ) : (
-                <BeingWritten />
               )}
             </CurrentGuide>
           </div>

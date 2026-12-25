@@ -21,6 +21,7 @@ export function SearchBox({ size = 'compact', autoFocus = false, className }: Se
   const id = useId()
   const inputId = `${id}-input`
   const listId = `${id}-results`
+  const hintId = `${id}-hint`
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
@@ -80,98 +81,105 @@ export function SearchBox({ size = 'compact', autoFocus = false, className }: Se
       : `${results.length} ${results.length === 1 ? 'guide' : 'guides'} found`
 
   return (
-    <div className={cn('relative', className)}>
-      <label htmlFor={inputId} className="sr-only">
-        Search the help centre
-      </label>
-      <Search
-        aria-hidden="true"
-        className={cn('pointer-events-none absolute top-1/2 -translate-y-1/2 text-muted', large ? 'left-4 size-5' : 'left-3 size-4')}
-      />
-      <input
-        ref={inputRef}
-        id={inputId}
-        type="text"
-        role="combobox"
-        aria-expanded={showList}
-        aria-controls={listId}
-        aria-autocomplete="list"
-        aria-activedescendant={showList && active >= 0 ? optionId(active) : undefined}
-        autoComplete="off"
-        autoCorrect="off"
-        spellCheck={false}
-        enterKeyHint="search"
-        // The phone search panel opens on request and moves the focus here; never on page load.
-        autoFocus={autoFocus}
-        placeholder={large ? 'Search the guides, for example “OTP” or “forgot password”' : 'Search the guides'}
-        value={query}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={onKeyDown}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
-        className={cn(
-          'w-full rounded-md border border-line bg-card text-ink placeholder:text-muted/80',
-          'hover:border-ink/30 focus:border-accent focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-accent',
-          large ? 'h-14 pl-12 pr-12 text-[16px] md:text-[17px]' : 'h-11 pl-9 pr-10 text-[16px] lg:h-10 lg:text-[14.5px]',
-        )}
-      />
-      {query && (
-        <button
-          type="button"
-          aria-label="Clear search"
-          onClick={() => {
-            setQuery('')
-            setActive(-1)
-            inputRef.current?.focus()
-          }}
+    <div className={className}>
+      <div className="relative">
+        <label htmlFor={inputId} className="sr-only">
+          Search the help centre
+        </label>
+        <Search
+          aria-hidden="true"
+          className={cn('pointer-events-none absolute top-1/2 -translate-y-1/2 text-muted', large ? 'left-4 size-5' : 'left-3 size-4')}
+        />
+        <input
+          ref={inputRef}
+          id={inputId}
+          type="text"
+          role="combobox"
+          aria-expanded={showList}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={showList && active >= 0 ? optionId(active) : undefined}
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="search"
+          // The phone search panel opens on request and moves the focus here; never on page load.
+          autoFocus={autoFocus}
+          placeholder="Search the guides"
+          aria-describedby={large ? hintId : undefined}
+          value={query}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={onKeyDown}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
           className={cn(
-            'absolute top-1/2 grid -translate-y-1/2 place-items-center rounded-md text-muted hover:bg-ink/5 hover:text-ink',
-            large ? 'right-1.5 size-11' : 'right-0.5 size-10',
+            'w-full rounded-md border border-line bg-card text-ink placeholder:text-muted/80',
+            'hover:border-ink/30 focus:border-accent focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-accent',
+            large ? 'h-14 pl-12 pr-12 text-[16px] md:text-[17px]' : 'h-11 pl-9 pr-10 text-[16px] lg:h-10 lg:text-[14.5px]',
           )}
-        >
-          <X aria-hidden="true" className="size-4" />
-        </button>
-      )}
-
-      <div
-        id={listId}
-        role="listbox"
-        aria-label="Search results"
-        hidden={!showList}
-        // Keeps the focus in the box while a result is clicked, so the list doesn't close first.
-        onMouseDown={(event) => event.preventDefault()}
-        className={cn(
-          'absolute inset-x-0 top-full z-40 mt-1.5 max-h-[min(26rem,70dvh)] overflow-y-auto rounded-md border border-line bg-card py-1.5',
-          'shadow-[0_18px_40px_-24px_rgb(16_39_31/0.45)]',
-        )}
-      >
-        {results.map((result, index) => (
-          <a
-            key={result.href}
-            id={optionId(index)}
-            role="option"
-            aria-selected={index === active}
-            tabIndex={-1}
-            href={result.href}
-            onMouseMove={() => setActive(index)}
+        />
+        {query && (
+          <button
+            type="button"
+            aria-label="Clear search"
+            onClick={() => {
+              setQuery('')
+              setActive(-1)
+              inputRef.current?.focus()
+            }}
             className={cn(
-              'block px-4 py-2.5 touch:min-h-11',
-              index === active ? 'bg-accent-soft/70' : 'hover:bg-paper-2',
+              'absolute top-1/2 grid -translate-y-1/2 place-items-center rounded-md text-muted hover:bg-ink/5 hover:text-ink',
+              large ? 'right-1.5 size-11' : 'right-0.5 size-10',
             )}
           >
-            <span className="block text-[15px] font-medium leading-snug text-ink">{resultLabel(result)}</span>
-            <span className="mt-0.5 block text-[13px] leading-snug text-muted">
-              {result.context}
-              {result.guide.status === 'draft' && ' (being written)'}
-            </span>
-          </a>
-        ))}
-        {showList && results.length === 0 && (
-          <p className="px-4 py-3 text-[14.5px] leading-snug text-muted">
-            No guides match “{query.trim()}”. Try a shorter or simpler word, or contact us below.
-          </p>
+            <X aria-hidden="true" className="size-4" />
+          </button>
         )}
+
+        <div
+          id={listId}
+          role="listbox"
+          aria-label="Search results"
+          hidden={!showList}
+          // Keeps the focus in the box while a result is clicked, so the list doesn't close first.
+          onMouseDown={(event) => event.preventDefault()}
+          className={cn(
+            'absolute inset-x-0 top-full z-40 mt-1.5 max-h-[min(26rem,70dvh)] overflow-y-auto rounded-md border border-line bg-card py-1.5',
+            'shadow-[0_18px_40px_-24px_rgb(16_39_31/0.45)]',
+          )}
+        >
+          {results.map((result, index) => (
+            <a
+              key={result.href}
+              id={optionId(index)}
+              role="option"
+              aria-selected={index === active}
+              tabIndex={-1}
+              href={result.href}
+              onMouseMove={() => setActive(index)}
+              className={cn(
+                'block px-4 py-2.5 touch:min-h-11',
+                index === active ? 'bg-accent-soft/70' : 'hover:bg-paper-2',
+              )}
+            >
+              <span className="block text-[15px] font-medium leading-snug text-ink">{resultLabel(result)}</span>
+              <span className="mt-0.5 block text-[13px] leading-snug text-muted">
+                {result.context}
+              </span>
+            </a>
+          ))}
+          {showList && results.length === 0 && (
+            <p className="px-4 py-3 text-[14.5px] leading-snug text-muted">
+              No guides match “{query.trim()}”. Try a shorter or simpler word, or contact us below.
+            </p>
+          )}
+        </div>
       </div>
+      {large && (
+        <p id={hintId} className="mt-2.5 text-[14px] text-muted">
+          Try “OTP”, “card” or “forgot password”.
+        </p>
+      )}
       <p role="status" className="sr-only">
         {showList ? status : ''}
       </p>

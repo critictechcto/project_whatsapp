@@ -5,25 +5,15 @@
 // auth/LoginPage.tsx and ForgotPasswordPage.tsx, billing/TrialGate.tsx (TrialBanner), and the paid
 // trial's rules (docs/contracts/billing-paid-trial.md, "Before paying"). The trial's price and length
 // come only from the public plans API; until it answers the sentences read without numbers.
-import type { ReactNode } from 'react'
 import { site } from '../../../config/site'
 import { usePublicPrices } from '../../landing/lib/pricing'
 import { TRIAL_CTA, trialOfPlan } from '../../landing/lib/trialCopy'
 import { Callout } from '../components/Callout'
 import { Figure } from '../components/Figure'
-import { GuideLink, GuideSection, List, TextLink, Ui } from '../components/prose'
+import { GuideLink, GuideSection, List, Problem, TextLink, Ui } from '../components/prose'
 import { Step, Steps } from '../components/Steps'
 import { DashboardBanners } from '../illustrations/DashboardBanners'
 import { SignUpScreen } from '../illustrations/SignUpScreen'
-
-function Problem({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div>
-      <h3 className="font-display text-[1.1rem] font-semibold leading-snug tracking-[-0.01em] text-ink">{title}</h3>
-      <div className="mt-1.5 space-y-3">{children}</div>
-    </div>
-  )
-}
 
 export default function CreateUpchatzAccount() {
   const pricing = usePublicPrices()

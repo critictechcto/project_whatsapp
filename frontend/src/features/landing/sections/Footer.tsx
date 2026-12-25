@@ -1,6 +1,8 @@
+import type { ReactNode } from 'react'
 import { Container } from '../../../components/ui/Container'
 import { Logo } from '../../../components/ui/Logo'
 import { legalReady, sectionHref, site, telHref, whatsappHref } from '../../../config/site'
+import { cn } from '../../../lib/cn'
 
 type FooterLink = { label: string; href: string }
 
@@ -33,6 +35,7 @@ function footerColumns(): { title: string; links: FooterLink[] }[] {
         { label: 'WhatsApp API pricing calculator', href: site.links.pricingCalculator },
         { label: 'WhatsApp rules', href: sectionHref('rules') },
         { label: 'Setup checklist', href: site.links.setupChecklist },
+        { label: 'Help Centre', href: site.links.help },
         { label: 'Setup requirements', href: sectionHref('requirements') },
         { label: 'Developer API (soon)', href: sectionHref('developers') },
         { label: 'FAQ', href: sectionHref('faq') },
@@ -70,12 +73,22 @@ function CompanyIdentity() {
   )
 }
 
-export function Footer() {
+/** The usual page width, or the given one (a plain wrapper, so the two widths never compete). */
+function FooterWidth({ className, children }: { className?: string; children: ReactNode }) {
+  if (!className) return <Container className="py-14 max-md:py-12">{children}</Container>
+  return <div className={cn(className, 'py-14 max-md:py-12')}>{children}</div>
+}
+
+/**
+ * The site footer. `containerClassName` replaces the usual page width, so pages with a wider layout
+ * (the help centre) line the footer up with their own columns.
+ */
+export function Footer({ containerClassName }: { containerClassName?: string } = {}) {
   const year = new Date().getFullYear()
 
   return (
     <footer className="border-t border-line bg-paper-2/60">
-      <Container className="py-14 max-md:py-12">
+      <FooterWidth className={containerClassName}>
         <div className="grid gap-10 md:grid-cols-12">
           <div className="md:col-span-5">
             <Logo />
@@ -117,7 +130,7 @@ export function Footer() {
             with or endorsed by Meta.
           </p>
         </div>
-      </Container>
+      </FooterWidth>
     </footer>
   )
 }

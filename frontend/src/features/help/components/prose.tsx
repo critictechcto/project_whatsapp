@@ -68,3 +68,30 @@ export function List({ children, ordered = false }: { children: ReactNode; order
     </Tag>
   )
 }
+
+/** One problem and its fix, under "If something doesn't work". */
+export function Problem({ title, children }: { title: ReactNode; children: ReactNode }) {
+  return (
+    <div>
+      <h3 className="font-display text-[1.1rem] font-semibold leading-snug tracking-[-0.01em] text-ink">{title}</h3>
+      <div className="mt-1.5 space-y-3">{children}</div>
+    </div>
+  )
+}
+
+/** A list of words and what they mean. */
+export function Terms({ children }: { children: ReactNode }) {
+  return <dl className="divide-y divide-line-2 border-y border-line-2">{children}</dl>
+}
+
+export function Term({ name, also, children }: { name: string; also?: string; children: ReactNode }) {
+  return (
+    <div className="py-4">
+      <dt className="font-semibold text-ink">
+        {name}
+        {also && <span className="font-normal text-muted"> ({also})</span>}
+      </dt>
+      <dd className="mt-1 space-y-2">{children}</dd>
+    </div>
+  )
+}

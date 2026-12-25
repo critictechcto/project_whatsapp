@@ -195,7 +195,7 @@ export function HelpLayout({ meta, currentSlug, onThisPage, home = false, childr
           )}
         </div>
       )}
-      <Footer />
+      <Footer containerClassName={helpContainer} />
     </>
   )
 }

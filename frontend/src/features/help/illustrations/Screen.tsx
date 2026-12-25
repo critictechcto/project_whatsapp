@@ -63,7 +63,7 @@ export function DrawnButton({ children, variant = 'primary', className }: { chil
   return (
     <span
       className={cn(
-        'block rounded-md px-3 py-1.5 text-center text-[13px] font-medium',
+        'flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-center text-[13px] font-medium',
         variant === 'primary' ? 'bg-ink text-paper' : 'border border-line bg-card text-ink',
         className,
       )}
