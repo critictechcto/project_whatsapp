@@ -100,3 +100,62 @@ describe('prerendered pages and their head tags', () => {
     }
   })
 })
+
+describe('help centre prerender', () => {
+  let container: HTMLDivElement | null = null
+  let root: Root | null = null
+
+  afterEach(() => {
+    act(() => root?.unmount())
+    root = null
+    container?.remove()
+    container = null
+  })
+
+  const base = import.meta.env.BASE_URL
+
+  it.each([
+    [`${base}help/`, 'UpChatz Help Centre', 'New here? Start with step 1'],
+    [`${base}help/create-upchatz-account/`, 'Create your UpChatz account and confirm your email', 'What you can do before the trial'],
+  ])('renders %s at build time and hydrates it without mismatches', async (path, title, text) => {
+    mockReducedMotion(false)
+    const markup = await render(path)
+    expect(markup).toContain('id="main"')
+    expect(markup).toContain(title)
+    // The guide's text is a lazy chunk: the prerender waits for it.
+    expect(markup).toContain(text)
+
+    container = document.createElement('div')
+    container.innerHTML = markup
+    document.body.append(container)
+    const heading = container.querySelector('h1')
+
+    const errors: unknown[] = []
+    // In development builds React warns when the server and the browser renderer have rendered the same
+    // context: here both run in one process, and the server marks contexts it rendered after a lazy chunk
+    // resumed. A browser never runs the server renderer, so that one warning is not a hydration problem.
+    const consoleError = vi.spyOn(console, 'error').mockImplementation((...args) => {
+      if (!String(args[0]).startsWith('Detected multiple renderers concurrently rendering the same context provider')) errors.push(args)
+    })
+    await act(async () => {
+      root = hydrateRoot(
+        container!,
+        <StrictMode>
+          <App path={path} />
+        </StrictMode>,
+        { onRecoverableError: (error) => errors.push(error) },
+      )
+    })
+    // Wait until the lazy chunks have hydrated: the search box is interactive then.
+    await vi.waitFor(() => {
+      const box = container!.querySelector<HTMLInputElement>('input[role="combobox"]')
+      expect(box && Object.keys(box).some((key) => key.startsWith('__reactProps'))).toBe(true)
+    })
+    await act(async () => {})
+    consoleError.mockRestore()
+
+    expect(errors).toEqual([])
+    expect(container.querySelector('h1')).toBe(heading)
+    expect(container.textContent).toContain(text)
+  })
+})

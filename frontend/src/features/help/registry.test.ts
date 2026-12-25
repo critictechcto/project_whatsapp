@@ -1,0 +1,172 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { helpHref, isHelpPath, site } from '../../config/site'
+import { extraPages } from '../../entry-server'
+import { articleSlugs } from './articles'
+import { formatCheckedDate, guidesInTopic, helpGuides, helpRouteFor, helpTopics, neighbours } from './registry'
+import { searchHelp } from './search'
+import { guideJsonLd, helpHomeJsonLd, helpPrerenderPages } from './seo'
+
+const base = import.meta.env.BASE_URL
+const published = helpGuides.filter((guide) => guide.status === 'published')
+const drafts = helpGuides.filter((guide) => guide.status === 'draft')
+
+describe('help registry', () => {
+  it('lists all 15 setup guides with unique, flat addresses', () => {
+    expect(helpGuides).toHaveLength(15)
+    const slugs = helpGuides.map((guide) => guide.slug)
+    expect(new Set(slugs).size).toBe(slugs.length)
+    for (const slug of slugs) expect(slug).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/)
+  })
+
+  it('keeps every guide in a known topic, and the guides of each topic together in reading order', () => {
+    const order = helpTopics.flatMap((topic) => guidesInTopic(topic.id))
+    expect(order).toEqual(helpGuides)
+    for (const topic of helpTopics) expect(guidesInTopic(topic.id).length).toBeGreaterThan(0)
+  })
+
+  it('has a content file for exactly the published guides', () => {
+    expect([...articleSlugs].sort()).toEqual(published.map((guide) => guide.slug).sort())
+    expect(published.map((guide) => guide.slug)).toContain('create-upchatz-account')
+  })
+
+  it('gives published guides a last-checked date and headings, and drafts neither', () => {
+    for (const guide of published) {
+      expect(formatCheckedDate(guide.lastChecked!)).toMatch(/^\d{1,2} [A-Z][a-z]+ \d{4}$/)
+      expect(guide.headings.length).toBeGreaterThan(0)
+      const ids = guide.headings.map((heading) => heading.id)
+      expect(new Set(ids).size).toBe(ids.length)
+    }
+    for (const guide of drafts) {
+      expect(guide.lastChecked).toBeUndefined()
+      expect(guide.headings).toEqual([])
+    }
+  })
+
+  it('formats dates without the clock or the locale', () => {
+    expect(formatCheckedDate('2026-12-25')).toBe('25 December 2026')
+    expect(formatCheckedDate('2027-01-05')).toBe('5 January 2027')
+  })
+
+  it('orders Previous and Next by the registry', () => {
+    helpGuides.forEach((guide, index) => {
+      const { previous, next } = neighbours(guide.slug)
+      expect(previous).toBe(helpGuides[index - 1] ?? null)
+      expect(next).toBe(helpGuides[index + 1] ?? null)
+    })
+  })
+})
+
+describe('help addresses', () => {
+  it('links to the help centre from config/site.ts', () => {
+    expect(site.links.help).toBe(`${base}help/`)
+    expect(helpHref('create-upchatz-account', 'confirm-email')).toBe(`${base}help/create-upchatz-account/#confirm-email`)
+    expect(isHelpPath(`${base}help`)).toBe(true)
+    expect(isHelpPath(`${base}help/anything/`)).toBe(true)
+    expect(isHelpPath(`${base}helpful/`)).toBe(false)
+    expect(isHelpPath(base)).toBe(false)
+  })
+
+  it('routes the home page and every guide, with or without a trailing slash or index.html', () => {
+    for (const home of [`${base}help`, `${base}help/`, `${base}help/index.html`]) {
+      expect(helpRouteFor(home)).toEqual({ kind: 'home' })
+    }
+    for (const guide of helpGuides) {
+      for (const pathname of [helpHref(guide.slug), helpHref(guide.slug).replace(/\/$/, ''), `${helpHref(guide.slug)}index.html`]) {
+        expect(helpRouteFor(pathname)).toEqual({ kind: 'guide', guide })
+      }
+    }
+  })
+
+  it('sends unknown help addresses to the not-found page', () => {
+    for (const pathname of [`${base}help/no-such-guide/`, `${base}help/create-upchatz-account/extra/`, `${base}help/HOW-SETUP-WORKS/`]) {
+      expect(helpRouteFor(pathname)).toEqual({ kind: 'not-found' })
+    }
+  })
+
+  it('prerenders the help home and every guide, drafts marked noindex', () => {
+    const pages = extraPages.filter((page) => page.path.startsWith('help/'))
+    expect(pages.map((page) => page.pathname)).toEqual([`${base}help/`, ...helpGuides.map((guide) => helpHref(guide.slug))])
+    for (const page of helpPrerenderPages()) {
+      const guide = helpGuides.find((item) => page.path === `help/${item.slug}/`)
+      expect(page.noindex).toBe(guide ? guide.status === 'draft' : false)
+    }
+  })
+
+  it('lists the help home and published guides in the sitemap, and no draft', () => {
+    const sitemap = readFileSync(path.resolve(__dirname, '../../../public/sitemap.xml'), 'utf8')
+    const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1])
+    expect(locs).toContain('https://upchatz.com/help/')
+    for (const guide of published) expect(locs).toContain(`https://upchatz.com/help/${guide.slug}/`)
+    for (const guide of drafts) expect(locs).not.toContain(`https://upchatz.com/help/${guide.slug}/`)
+  })
+})
+
+describe('help head tags and structured data', () => {
+  const FREE_TRIAL = /free trial|trial (is )?free|\d+[- ]day free|no card/i
+
+  it.each(helpPrerenderPages().map((page) => [page.path, page] as const))('%s fits in search results', (_, page) => {
+    expect(page.title.length).toBeLessThanOrEqual(60)
+    expect(page.description.length).toBeGreaterThan(50)
+    expect(page.description.length).toBeLessThanOrEqual(155)
+  })
+
+  it('never calls the trial free, names no price and claims nothing from Meta', () => {
+    const text = JSON.stringify([helpGuides, helpTopics, helpPrerenderPages().map((page) => page.jsonLd('https://upchatz.com/'))])
+    expect(text).not.toMatch(FREE_TRIAL)
+    expect(text).not.toMatch(/₹\s?\d|\d+-day trial|\d+% off/)
+    expect(text).not.toMatch(/Meta[- ]approved|partner|certified|endorsed/i)
+  })
+
+  it('gives each guide a breadcrumb, and an article only once written', () => {
+    for (const guide of helpGuides) {
+      const data = guideJsonLd(guide, 'https://upchatz.com/')
+      const types = data.map((item) => item['@type'])
+      expect(types).toContain('BreadcrumbList')
+      expect(types.includes('TechArticle')).toBe(guide.status === 'published')
+    }
+    const [article] = guideJsonLd(published[0], 'https://upchatz.com/')
+    expect(article).toMatchObject({ url: `https://upchatz.com/help/${published[0].slug}/`, dateModified: published[0].lastChecked })
+    expect(helpHomeJsonLd('https://upchatz.com/')[0]).toMatchObject({ '@type': 'CollectionPage', url: 'https://upchatz.com/help/' })
+  })
+})
+
+describe('help search', () => {
+  const top = (query: string) => searchHelp(query)[0]?.guide.slug
+  const found = (query: string) => searchHelp(query).map((result) => result.guide.slug)
+
+  it('finds the account guide by a beginner’s words', () => {
+    expect(top('password')).toBe('create-upchatz-account')
+    expect(top('email')).toBe('create-upchatz-account')
+    expect(top('forgot password')).toBe('create-upchatz-account')
+    expect(top('how do I sign up?')).toBe('create-upchatz-account')
+    expect(top('confirm my email')).toBe('create-upchatz-account')
+    expect(found('verify')).toContain('create-upchatz-account')
+  })
+
+  it('finds the other guides by the words beginners use', () => {
+    expect(found('OTP')).toEqual(expect.arrayContaining(['choose-phone-number', 'connect-whatsapp-number']))
+    expect(top('card')).toBe('meta-payment-method')
+    expect(found('verify')).toContain('meta-business-verification')
+    expect(top('business manager')).toBe('meta-business-portfolio')
+    expect(top('auto-pay')).toBe('upchatz-trial-and-plans')
+    expect(top('display name rejected')).toBe('whatsapp-display-name')
+  })
+
+  it('finds every guide by its own title', () => {
+    for (const guide of helpGuides) expect(found(guide.title)).toContain(guide.slug)
+  })
+
+  it('points at the matching heading of a written guide', () => {
+    const [result] = searchHelp('confirm email')
+    expect(result.heading?.id).toBe('confirm-email')
+    expect(result.href).toBe(helpHref('create-upchatz-account', 'confirm-email'))
+  })
+
+  it('returns nothing for an empty query, and something for a partly matching one', () => {
+    expect(searchHelp('')).toEqual([])
+    expect(searchHelp('   ')).toEqual([])
+    expect(searchHelp('password xyzzy').map((result) => result.guide.slug)).toContain('create-upchatz-account')
+  })
+})
