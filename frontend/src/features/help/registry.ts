@@ -1,7 +1,6 @@
 // The help centre's single list of topics and guides. The menu, the home page, search, Previous and
 // Next, the prerendered pages (entry-server.tsx), their head tags and the sitemap test all read it.
-// Adding a guide = one entry here + one `articles/<slug>.tsx` file, then `status: 'published'` and a
-// line in public/sitemap.xml.
+// Adding a guide = one entry here + one `articles/<slug>.tsx` file and a line in public/sitemap.xml.
 // Copy rules: never call the trial free; no prices or trial length here (they come from the API);
 // "Meta Tech Provider" only; Meta's rules hedged.
 
@@ -29,13 +28,13 @@ export type HelpGuide = {
   /** Words a beginner might type, for search: "OTP", "card", "forgot password". */
   keywords: string[]
   /**
-   * `published`: written, indexed and in the sitemap. `draft`: the page exists with a "being written"
-   * note, is marked noindex and stays out of the sitemap.
+   * `published`: indexed and in the sitemap. `draft`: the page is built but marked noindex and left out
+   * of the sitemap, for a guide not ready for search engines yet.
    */
   status: GuideStatus
-  /** ISO date the steps were last checked against the product, e.g. "2026-12-25". Published guides only. */
+  /** ISO date the steps were last checked against the product, e.g. "2026-12-25". */
   lastChecked?: string
-  /** The guide's sections in page order. Published guides only: each must render with this id. */
+  /** The guide's sections in page order. Each must render with this id. */
   headings: GuideHeading[]
 }
 
@@ -57,8 +56,15 @@ export const helpGuides: HelpGuide[] = [
       'The whole path from no Meta account to your first WhatsApp message with UpChatz: the steps in order, what to keep ready and what costs money.',
     topic: 'get-started',
     keywords: ['start', 'begin', 'overview', 'steps', 'what do I need', 'requirements', 'how long', 'cost', 'price', 'new'],
-    status: 'draft',
-    headings: [],
+    status: 'published',
+    lastChecked: '2026-12-25',
+    headings: [
+      { id: 'what-you-need', title: 'What to keep ready' },
+      { id: 'steps-in-order', title: 'The steps in order' },
+      { id: 'what-costs-money', title: 'What costs money' },
+      { id: 'how-long', title: 'How long it takes' },
+      { id: 'next', title: 'What to do next' },
+    ],
   },
   {
     slug: 'create-upchatz-account',
@@ -106,8 +112,14 @@ export const helpGuides: HelpGuide[] = [
       'Plain explanations of the words used during setup: business portfolio, WhatsApp Business Account, display name, template, opt-in and more.',
     topic: 'get-started',
     keywords: ['glossary', 'meaning', 'terms', 'what is', 'WABA', 'portfolio', 'business manager', 'template', 'opt-in', 'display name', 'workspace'],
-    status: 'draft',
-    headings: [],
+    status: 'published',
+    lastChecked: '2026-12-25',
+    headings: [
+      { id: 'meta-words', title: 'Meta’s words' },
+      { id: 'whatsapp-words', title: 'WhatsApp words' },
+      { id: 'upchatz-words', title: 'UpChatz words' },
+      { id: 'next', title: 'What to do next' },
+    ],
   },
   {
     slug: 'facebook-account',
@@ -117,8 +129,15 @@ export const helpGuides: HelpGuide[] = [
       'You log in to Meta with a Facebook account to connect WhatsApp. How to create one, or check the one you already have and keep it secure.',
     topic: 'set-up-meta',
     keywords: ['facebook', 'fb', 'personal account', 'profile', 'log in', 'login', 'two-factor', '2FA', 'security', 'password'],
-    status: 'draft',
-    headings: [],
+    status: 'published',
+    lastChecked: '2026-12-25',
+    headings: [
+      { id: 'before-you-start', title: 'Before you start' },
+      { id: 'create-account', title: 'Create a Facebook account' },
+      { id: 'two-factor', title: 'Turn on two-factor authentication' },
+      { id: 'problems', title: 'If something doesn’t work' },
+      { id: 'next', title: 'What to do next' },
+    ],
   },
   {
     slug: 'meta-business-portfolio',
@@ -128,8 +147,15 @@ export const helpGuides: HelpGuide[] = [
       'A business portfolio, once called Business Manager, holds your WhatsApp Business Account. How to create one or find the one you already have.',
     topic: 'set-up-meta',
     keywords: ['business manager', 'business suite', 'portfolio', 'meta business', 'create business', 'business account'],
-    status: 'draft',
-    headings: [],
+    status: 'published',
+    lastChecked: '2026-12-25',
+    headings: [
+      { id: 'before-you-start', title: 'Before you start' },
+      { id: 'create-portfolio', title: 'Create a business portfolio' },
+      { id: 'already-have-one', title: 'If you already have one' },
+      { id: 'problems', title: 'If something doesn’t work' },
+      { id: 'next', title: 'What to do next' },
+    ],
   },
   {
     slug: 'meta-business-details',
@@ -139,8 +165,15 @@ export const helpGuides: HelpGuide[] = [
       'Add your business name, address, website and email to your Meta business portfolio, written the same way as on your business documents.',
     topic: 'set-up-meta',
     keywords: ['business info', 'address', 'website', 'legal name', 'business email', 'GST', 'details'],
-    status: 'draft',
-    headings: [],
+    status: 'published',
+    lastChecked: '2026-12-25',
+    headings: [
+      { id: 'before-you-start', title: 'Before you start' },
+      { id: 'edit-details', title: 'Add or edit your details' },
+      { id: 'match-documents', title: 'Make them match your documents' },
+      { id: 'problems', title: 'If something doesn’t work' },
+      { id: 'next', title: 'What to do next' },
+    ],
   },
   {
     slug: 'choose-phone-number',
@@ -150,8 +183,15 @@ export const helpGuides: HelpGuide[] = [
       'Which phone number to connect to the WhatsApp Business Platform: a new number or one you have, mobile or landline, and how it gets its code.',
     topic: 'connect-number',
     keywords: ['phone', 'number', 'SIM', 'mobile', 'landline', 'new number', 'OTP', 'code', 'SMS', 'voice call'],
-    status: 'draft',
-    headings: [],
+    status: 'published',
+    lastChecked: '2026-12-25',
+    headings: [
+      { id: 'what-works', title: 'Which numbers work' },
+      { id: 'check-number', title: 'Check your number' },
+      { id: 'landline', title: 'Landline and toll-free numbers' },
+      { id: 'how-many', title: 'How many numbers you can connect' },
+      { id: 'next', title: 'What to do next' },
+    ],
   },
   {
     slug: 'number-already-on-whatsapp',
@@ -162,19 +202,35 @@ export const helpGuides: HelpGuide[] = [
       'Your number is on the WhatsApp app or with another provider? How to back up your chats and free the number before you connect it.',
     topic: 'connect-number',
     keywords: ['already registered', 'already in use', 'delete account', 'backup', 'chats', 'move number', 'another provider', 'WhatsApp Business app', 'migrate'],
-    status: 'draft',
-    headings: [],
+    status: 'published',
+    lastChecked: '2026-12-25',
+    headings: [
+      { id: 'choose', title: 'Choose what to do' },
+      { id: 'use-another-number', title: 'Use another number' },
+      { id: 'delete-whatsapp-account', title: 'Free the number from the WhatsApp app' },
+      { id: 'another-provider', title: 'A number with another provider' },
+      { id: 'problems', title: 'If something doesn’t work' },
+      { id: 'next', title: 'What to do next' },
+    ],
   },
   {
     slug: 'connect-whatsapp-number',
     title: 'Connect your number to UpChatz',
-    menuTitle: 'Connect your number',
+    menuTitle: 'Connect it to UpChatz',
     description:
-      'Connect your WhatsApp number from the UpChatz dashboard through Meta’s signup window: log in, choose your business, add the number, enter the code.',
+      'Connect your WhatsApp number from the UpChatz dashboard through Meta’s signup window: add the number, enter the code and choose your business.',
     topic: 'connect-number',
-    keywords: ['embedded signup', 'connect', 'link number', 'OTP', 'verification code', 'popup', 'WhatsApp number', 'register number'],
-    status: 'draft',
-    headings: [],
+    keywords: ['embedded signup', 'connect', 'link number', 'OTP', 'verification code', 'popup', 'WhatsApp number', 'register number', 'Continue with Facebook', 'Meta window'],
+    status: 'published',
+    lastChecked: '2026-12-25',
+    headings: [
+      { id: 'before-you-start', title: 'Before you start' },
+      { id: 'open-connect', title: 'Open Connect WhatsApp' },
+      { id: 'meta-window', title: 'Finish Meta’s signup window' },
+      { id: 'after-connecting', title: 'After you connect' },
+      { id: 'problems', title: 'If something doesn’t work' },
+      { id: 'next', title: 'What to do next' },
+    ],
   },
   {
     slug: 'whatsapp-display-name',
@@ -184,8 +240,15 @@ export const helpGuides: HelpGuide[] = [
       'The display name is the business name customers see in WhatsApp. How to choose one that matches your business and passes Meta’s review.',
     topic: 'connect-number',
     keywords: ['name', 'display name', 'business name', 'rejected', 'name review', 'change name'],
-    status: 'draft',
-    headings: [],
+    status: 'published',
+    lastChecked: '2026-12-25',
+    headings: [
+      { id: 'rules', title: 'Meta’s rules for display names' },
+      { id: 'examples', title: 'Examples' },
+      { id: 'check-status', title: 'Check the review' },
+      { id: 'change-name', title: 'Change the display name' },
+      { id: 'next', title: 'What to do next' },
+    ],
   },
   {
     slug: 'meta-payment-method',
@@ -194,9 +257,18 @@ export const helpGuides: HelpGuide[] = [
     description:
       'Meta bills its message charges to your own WhatsApp Business Account. How to add a card or another payment method in Meta’s billing settings.',
     topic: 'payments',
-    keywords: ['card', 'credit card', 'debit card', 'payment method', 'billing', 'Meta charges', 'message charges', 'fees', 'invoice'],
-    status: 'draft',
-    headings: [],
+    keywords: ['card', 'credit card', 'debit card', 'payment method', 'billing', 'Meta charges', 'message charges', 'fees', 'invoice', 'UPI', 'prepaid', 'balance', 'add funds', 'RuPay'],
+    status: 'published',
+    lastChecked: '2026-12-25',
+    headings: [
+      { id: 'before-you-start', title: 'Before you start' },
+      { id: 'choose-upi-or-card', title: 'UPI prepaid or card' },
+      { id: 'add-card', title: 'Add a card' },
+      { id: 'add-upi', title: 'Add funds by UPI' },
+      { id: 'without-payment', title: 'Without a payment method' },
+      { id: 'problems', title: 'If something doesn’t work' },
+      { id: 'next', title: 'What to do next' },
+    ],
   },
   {
     slug: 'upchatz-trial-and-plans',
@@ -206,8 +278,16 @@ export const helpGuides: HelpGuide[] = [
       'How the paid trial works, the lower first month that follows it, and how auto-pay renews your UpChatz plan until you cancel.',
     topic: 'payments',
     keywords: ['trial', 'price', 'plan', 'auto-pay', 'autopay', 'UPI', 'card', 'subscription', 'cancel', 'first month', 'discount', 'Razorpay', 'billing'],
-    status: 'draft',
-    headings: [],
+    status: 'published',
+    lastChecked: '2026-12-25',
+    headings: [
+      { id: 'how-it-works', title: 'How the trial works' },
+      { id: 'start-trial', title: 'Start the trial' },
+      { id: 'choose-plan', title: 'Choose a plan' },
+      { id: 'auto-pay', title: 'How auto-pay works' },
+      { id: 'cancel', title: 'Cancel your plan' },
+      { id: 'next', title: 'What to do next' },
+    ],
   },
   {
     slug: 'first-message',
@@ -216,9 +296,17 @@ export const helpGuides: HelpGuide[] = [
     description:
       'Test your connected number: message it from your own phone, reply from the UpChatz inbox, and learn when a message needs an approved template.',
     topic: 'start-messaging',
-    keywords: ['inbox', 'send', 'reply', 'test', 'first message', 'template', '24 hours', 'chat'],
-    status: 'draft',
-    headings: [],
+    keywords: ['inbox', 'send', 'reply', 'test', 'first message', 'template', '24 hours', 'chat', 'test', 'customer service window', 'Send template'],
+    status: 'published',
+    lastChecked: '2026-12-25',
+    headings: [
+      { id: 'before-you-start', title: 'Before you start' },
+      { id: 'test-message', title: 'Send yourself a test message' },
+      { id: 'service-window', title: 'The 24-hour window' },
+      { id: 'templates', title: 'Start a conversation with a template' },
+      { id: 'problems', title: 'If something doesn’t work' },
+      { id: 'next', title: 'What to do next' },
+    ],
   },
   {
     slug: 'meta-business-verification',
@@ -228,8 +316,16 @@ export const helpGuides: HelpGuide[] = [
       'Under Meta’s current rules, business verification can raise your WhatsApp messaging limits. Which documents to keep ready and how to apply.',
     topic: 'grow-and-fix',
     keywords: ['verify', 'verification', 'documents', 'GST certificate', 'Udyam', 'limits', 'messaging limit', 'verified badge'],
-    status: 'draft',
-    headings: [],
+    status: 'published',
+    lastChecked: '2026-12-25',
+    headings: [
+      { id: 'do-you-need-it', title: 'Do you need it?' },
+      { id: 'documents', title: 'Documents to keep ready' },
+      { id: 'verify', title: 'Verify your business' },
+      { id: 'after', title: 'After you apply' },
+      { id: 'problems', title: 'If something doesn’t work' },
+      { id: 'next', title: 'What to do next' },
+    ],
   },
   {
     slug: 'setup-problems',
@@ -238,9 +334,16 @@ export const helpGuides: HelpGuide[] = [
     description:
       'Answers to the problems people meet most during setup: the code doesn’t arrive, the number is already in use, the display name was rejected and more.',
     topic: 'grow-and-fix',
-    keywords: ['problem', 'error', 'not working', 'stuck', 'failed', 'OTP not received', 'code not received', 'rejected', 'help'],
-    status: 'draft',
-    headings: [],
+    keywords: ['problem', 'error', 'not working', 'stuck', 'failed', 'OTP not received', 'code not received', 'rejected', 'help', 'PIN', 'two-step verification', '133005', '3441070', 'pop-up'],
+    status: 'published',
+    lastChecked: '2026-12-25',
+    headings: [
+      { id: 'signing-up', title: 'Signing up and connecting' },
+      { id: 'number-and-code', title: 'The number and its code' },
+      { id: 'name-and-payments', title: 'Display name and payments' },
+      { id: 'sending', title: 'Sending messages' },
+      { id: 'next', title: 'Not listed here?' },
+    ],
   },
 ]
 

@@ -3,6 +3,7 @@
 // description and canonical link in the browser. Structured data must match what visitors see.
 import { HELP_SLUG, site } from '../../config/site'
 import { guideLabel, helpGuides, topicById, type HelpGuide } from './registry'
+import { setupProblems } from './setupProblems'
 
 /** Path of the help home or a guide on the site, without the deploy base: `help/` or `help/<slug>/`. */
 export function helpPagePath(slug?: string) {
@@ -54,7 +55,8 @@ export function helpHomeJsonLd(siteUrl: string) {
 
 /**
  * A guide's structured data: its breadcrumb (as shown above the title), and for a written guide a
- * TechArticle with the date its steps were last checked. Guides still being written get no article.
+ * TechArticle with the date its steps were last checked (drafts get none), and for the problems guide
+ * its questions as FAQ data.
  */
 export function guideJsonLd(guide: HelpGuide, siteUrl: string) {
   const url = `${siteUrl}${helpPagePath(guide.slug)}`
@@ -65,6 +67,21 @@ export function guideJsonLd(guide: HelpGuide, siteUrl: string) {
     { name: guideLabel(guide) },
   ])
   if (guide.status !== 'published') return [crumbs]
+  // The problems guide shows questions and answers: the same strings as FAQ data (setupProblems.ts).
+  const faq =
+    guide.slug === 'setup-problems'
+      ? [
+          {
+            '@context': 'https://schema.org',
+            '@type': 'FAQPage',
+            mainEntity: setupProblems.map((item) => ({
+              '@type': 'Question',
+              name: item.question,
+              acceptedAnswer: { '@type': 'Answer', text: item.answer },
+            })),
+          },
+        ]
+      : []
   return [
     {
       '@context': 'https://schema.org',
@@ -78,6 +95,7 @@ export function guideJsonLd(guide: HelpGuide, siteUrl: string) {
       publisher: { '@type': 'Organization', name: site.name, url: siteUrl },
     },
     crumbs,
+    ...faq,
   ]
 }
 
