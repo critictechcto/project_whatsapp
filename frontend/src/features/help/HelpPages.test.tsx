@@ -7,17 +7,21 @@ import { helpNavigation } from './components/context'
 import HelpApp from './HelpApp'
 import { guideBySlug, guideLabel, helpGuides, helpRouteFor, neighbours, type HelpGuide } from './registry'
 import { guideMeta } from './seo'
+import { setupProblems } from './setupProblems'
 
 const base = import.meta.env.BASE_URL
 const published = helpGuides.filter((guide) => guide.status === 'published')
 
 afterEach(() => {
+  window.history.replaceState(null, '', '/')
   document.head.querySelectorAll('link[rel="canonical"], meta[property="og:url"]').forEach((tag) => tag.remove())
   vi.restoreAllMocks()
 })
 
 /** Renders a guide and waits for its lazily loaded text. */
 async function renderGuide(guide: HelpGuide) {
+  // Links to landing sections depend on the current address, as in the browser.
+  window.history.replaceState(null, '', helpHref(guide.slug))
   const view = render(<HelpApp pathname={helpHref(guide.slug)} />)
   if (guide.status === 'published') {
     await screen.findByRole('heading', { level: 2, name: guide.headings[0].title })
@@ -57,15 +61,6 @@ describe('help pages', () => {
     if (next) expect(within(pager).getByRole('link', { name: /Next/ })).toHaveAttribute('href', helpHref(next.slug))
     // Contact details come from config/site.ts.
     expect(screen.getByRole('link', { name: `Email ${site.email.support}` })).toHaveAttribute('href', `mailto:${site.email.support}`)
-  })
-
-  it('marks guides still being written noindex, with links to the checklist and to contact', async () => {
-    const draft = helpGuides.find((guide) => guide.status === 'draft')!
-    await renderGuide(draft)
-    expect(screen.getByText(/This guide is being written/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'setup checklist' })).toHaveAttribute('href', site.links.setupChecklist)
-    expect(screen.getByRole('link', { name: 'contact us' })).toHaveAttribute('href', `${site.links.contact}#support`)
-    expect(document.head.querySelector('meta[name="robots"]')).toHaveAttribute('content', 'noindex')
   })
 
   it('keeps published guides indexable, with a last-checked date', async () => {
@@ -113,6 +108,26 @@ describe('help pages', () => {
     }
   })
 
+  it('shows every setup problem with its answer, as in its FAQ data', async () => {
+    await renderGuide(guideBySlug('setup-problems')!)
+    const main = screen.getByRole('main')
+    for (const item of setupProblems) {
+      expect(within(main).getByRole('heading', { level: 3, name: item.question })).toBeInTheDocument()
+      expect(main).toHaveTextContent(item.answer)
+    }
+  })
+
+  it('never says the app keeps working on a connected number, nor calls the trial free', async () => {
+    for (const guide of helpGuides) {
+      const view = await renderGuide(guide)
+      const text = screen.getByRole('main').textContent ?? ''
+      expect(text, guide.slug).not.toMatch(/coexist/i)
+      expect(text, guide.slug).not.toMatch(/keep(s)? (using )?the (WhatsApp Business )?app (on|with) (the same|your connected)/i)
+      expect(text, guide.slug).not.toMatch(/free trial|trial (is )?free|being written/i)
+      view.unmount()
+    }
+  })
+
   it('shows the not-found page, marked noindex, for an unknown help address', async () => {
     render(<HelpApp pathname={`${base}help/no-such-guide/`} />)
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('This page doesn’t exist')
@@ -129,6 +144,7 @@ describe('help pages', () => {
     expect(menuButton).toHaveAttribute('aria-expanded', 'true')
     const panel = document.getElementById('help-menu-panel')!
     expect(within(panel).getByRole('link', { name: 'Create your account' })).toHaveAttribute('aria-current', 'page')
+    expect(within(panel).getByRole('link', { name: 'Connect it to UpChatz' })).toHaveAttribute('href', helpHref('connect-whatsapp-number'))
     expect(within(panel).getByRole('link', { name: 'Log in' })).toHaveAttribute('href', site.links.login)
     await user.keyboard('{Escape}')
     expect(document.getElementById('help-menu-panel')).toBeNull()
@@ -177,7 +193,7 @@ describe('help search box', () => {
     const box = await screen.findByRole('combobox', { name: 'Search the help centre' })
 
     await user.type(box, 'card{Enter}')
-    expect(go).toHaveBeenCalledWith(helpHref('meta-payment-method'))
+    expect(go).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^${helpHref('meta-payment-method')}`)))
 
     await user.clear(box)
     await user.type(box, 'qwertyuiop')

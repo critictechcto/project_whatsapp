@@ -93,6 +93,17 @@ describe('prerendered pages and their head tags', () => {
     expect(text).not.toMatch(/\d+% off your first month|First month ₹/)
   })
 
+  it('prerenders the landing page’s links to the help centre: the navbar item and the guides line', async () => {
+    mockReducedMotion(false)
+    const markup = await render(base)
+    expect(markup).toMatch(new RegExp(`<a[^>]*href="${base}help/"[^>]*>Help</a>`))
+    expect(markup).toContain('Step-by-step guides')
+    for (const slug of ['how-setup-works', 'connect-whatsapp-number', 'meta-payment-method', 'setup-problems']) {
+      expect(markup).toContain(`href="${base}help/${slug}/"`)
+    }
+    expect(markup).toContain('See all guides')
+  })
+
   it('keeps "free trial" out of the extra pages’ titles, descriptions and structured data', () => {
     for (const page of extraPages) {
       const head = JSON.stringify([page.title, page.description, page.jsonLd('https://upchatz.com/')])

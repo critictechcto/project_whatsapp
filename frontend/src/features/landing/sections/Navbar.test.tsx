@@ -1,5 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { site } from '../../../config/site'
 import { Navbar } from './Navbar'
 
 type Callback = (entries: Partial<IntersectionObserverEntry>[]) => void
@@ -50,5 +52,15 @@ describe('Navbar', () => {
     expect(pricing).not.toHaveAttribute('aria-current')
 
     vi.unstubAllGlobals()
+  })
+
+  it('links the help centre from the top bar and the phone menu', async () => {
+    render(<Navbar />)
+    const primary = screen.getByRole('navigation', { name: 'Primary' })
+    expect(within(primary).getByRole('link', { name: 'Help' })).toHaveAttribute('href', site.links.help)
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Open menu' }))
+    const mobile = screen.getByRole('navigation', { name: 'Mobile' })
+    expect(within(mobile).getByRole('link', { name: 'Help' })).toHaveAttribute('href', site.links.help)
   })
 })

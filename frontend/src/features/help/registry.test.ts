@@ -7,6 +7,7 @@ import { articleSlugs } from './articles'
 import { formatCheckedDate, guidesInTopic, helpGuides, helpRouteFor, helpTopics, neighbours } from './registry'
 import { searchHelp } from './search'
 import { guideJsonLd, helpHomeJsonLd, helpPrerenderPages } from './seo'
+import { setupProblemGroups, setupProblems } from './setupProblems'
 
 const base = import.meta.env.BASE_URL
 const published = helpGuides.filter((guide) => guide.status === 'published')
@@ -26,9 +27,9 @@ describe('help registry', () => {
     for (const topic of helpTopics) expect(guidesInTopic(topic.id).length).toBeGreaterThan(0)
   })
 
-  it('has a content file for exactly the published guides', () => {
-    expect([...articleSlugs].sort()).toEqual(published.map((guide) => guide.slug).sort())
-    expect(published.map((guide) => guide.slug)).toContain('create-upchatz-account')
+  it('has a content file for every guide, and every guide is published', () => {
+    expect([...articleSlugs].sort()).toEqual(helpGuides.map((guide) => guide.slug).sort())
+    expect(drafts).toEqual([])
   })
 
   it('gives published guides a last-checked date and headings, and drafts neither', () => {
@@ -130,6 +131,20 @@ describe('help head tags and structured data', () => {
     expect(article).toMatchObject({ url: `https://upchatz.com/help/${published[0].slug}/`, dateModified: published[0].lastChecked })
     expect(helpHomeJsonLd('https://upchatz.com/')[0]).toMatchObject({ '@type': 'CollectionPage', url: 'https://upchatz.com/help/' })
   })
+
+  it('gives the problems guide FAQ data made of the same questions and answers it shows', () => {
+    const faq = guideJsonLd(helpGuides.find((guide) => guide.slug === 'setup-problems')!, 'https://upchatz.com/').find(
+      (item) => item['@type'] === 'FAQPage',
+    ) as { mainEntity: { name: string; acceptedAnswer: { text: string } }[] }
+    expect(faq.mainEntity.map((item) => [item.name, item.acceptedAnswer.text])).toEqual(
+      setupProblems.map((item) => [item.question, item.answer]),
+    )
+    const headings = helpGuides.find((guide) => guide.slug === 'setup-problems')!.headings.map((heading) => heading.id)
+    for (const group of setupProblemGroups) expect(headings).toContain(group.id)
+    for (const guide of helpGuides.filter((item) => item.slug !== 'setup-problems')) {
+      expect(guideJsonLd(guide, 'https://upchatz.com/').some((item) => item['@type'] === 'FAQPage')).toBe(false)
+    }
+  })
 })
 
 describe('help search', () => {
@@ -151,6 +166,9 @@ describe('help search', () => {
     expect(found('verify')).toContain('meta-business-verification')
     expect(top('business manager')).toBe('meta-business-portfolio')
     expect(top('auto-pay')).toBe('upchatz-trial-and-plans')
+    expect(found('UPI')).toEqual(expect.arrayContaining(['meta-payment-method', 'upchatz-trial-and-plans']))
+    expect(top('PIN')).toBe('setup-problems')
+    expect(top('delete my account')).toBe('number-already-on-whatsapp')
     expect(top('display name rejected')).toBe('whatsapp-display-name')
   })
 
