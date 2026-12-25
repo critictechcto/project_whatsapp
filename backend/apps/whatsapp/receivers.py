@@ -15,11 +15,10 @@ from common.events import (
 )
 
 from .models import PhoneNumber, WhatsAppBusinessAccount
-from .services import digits_only
+from .services import DISCONNECT_EVENTS, digits_only, is_outdated_disconnect
 
 Status = WhatsAppBusinessAccount.Status
 
-DISCONNECT_EVENTS = frozenset({"PARTNER_REMOVED", "PARTNER_APP_UNINSTALLED", "ACCOUNT_DELETED"})
 RESTRICT_EVENTS = frozenset({"ACCOUNT_VIOLATION", "ACCOUNT_RESTRICTION"})
 NOTE_EVENTS = frozenset({"VERIFIED_ACCOUNT", "BUSINESS_VERIFICATION_STATUS_UPDATE"})
 
@@ -94,6 +93,8 @@ def on_account_updated(sender, event: AccountUpdate, **kwargs) -> None:
         return
     if waba.status == Status.DISCONNECTED:
         return  # Only a new Embedded Signup brings a disconnected account back.
+    if is_outdated_disconnect(waba, event):
+        return
     change = _account_status(waba, event)
     if change is None:
         return

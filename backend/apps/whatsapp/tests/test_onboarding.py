@@ -316,6 +316,348 @@ def test_finish_onboarding_ignores_missing_or_disconnected(pending_waba, fake_gr
     assert fake_graph.calls_to("subscribe_app") == []
 
 
+# --- Several numbers on one account -------------------------------------------------------------
+
+OLD_ID = "204000000000000"  # sorts and is created before the chosen number
+EXTRA_ID = "204000000000009"
+PIN_ERROR = errors.PhoneRegistrationError("Two-step PIN mismatch", code=133005)
+
+
+@pytest.fixture
+def register_errors(fake_graph, monkeypatch):
+    """Per-number registration failures: ``{phone_number_id: [error, ...]}``, used in order."""
+    planned: dict[str, list] = {}
+    register = type(fake_graph).register_phone
+
+    def register_phone(self, phone_number_id, pin):
+        if planned.get(phone_number_id):
+            fake_graph.fail("register_phone", planned[phone_number_id].pop(0))
+        return register(self, phone_number_id, pin)
+
+    monkeypatch.setattr(type(fake_graph), "register_phone", register_phone)
+    return planned
+
+
+@pytest.fixture
+def two_numbers(fake_graph):
+    """An account whose old number is listed before the one chosen in signup."""
+    fake_graph.add_waba(WABA_ID, name="Sharma Traders")
+    fake_graph.add_phone_number(WABA_ID, OLD_ID, display_phone_number="+91 98000 41200")
+    fake_graph.add_phone_number(WABA_ID, PHONE_ID, display_phone_number="+91 98000 41207")
+    return fake_graph.add_signup(SIGNUP_CODE, waba_id=WABA_ID)
+
+
+def registered_ids(fake_graph):
+    return [call.kwargs["phone_number_id"] for call in fake_graph.calls_to("register_phone")]
+
+
+def numbers_of(waba):
+    return {phone.phone_number_id: phone for phone in waba.phone_numbers.all()}
+
+
+def test_failing_old_number_does_not_fail_the_chosen_one(
+    workspace, user, fake_graph, two_numbers, register_errors, django_capture_on_commit_callbacks
+):
+    register_errors[OLD_ID] = [PIN_ERROR]
+
+    with django_capture_on_commit_callbacks(execute=True):
+        waba = signup(workspace, user)
+
+    waba.refresh_from_db()
+    assert waba.status == Status.ACTIVE
+    assert waba.onboarding_status == Onboarding.COMPLETED
+    assert waba.last_error == ""
+    numbers = numbers_of(waba)
+    assert numbers[PHONE_ID].registration_status == Registration.REGISTERED
+    assert numbers[PHONE_ID].is_default is True
+    assert numbers[OLD_ID].registration_status == Registration.FAILED
+    assert numbers[OLD_ID].last_error == "Two-step PIN mismatch"
+    assert registered_ids(fake_graph) == [PHONE_ID, OLD_ID]  # the chosen number goes first
+
+
+def test_failed_other_number_can_be_retried(
+    workspace, user, fake_graph, two_numbers, register_errors, django_capture_on_commit_callbacks
+):
+    register_errors[OLD_ID] = [PIN_ERROR, PIN_ERROR]
+    with django_capture_on_commit_callbacks(execute=True):
+        waba = signup(workspace, user)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        services.retry_registration(numbers_of(waba)[OLD_ID])
+
+    # Failing again leaves the live account alone.
+    waba.refresh_from_db()
+    assert waba.status == Status.ACTIVE
+    assert waba.onboarding_status == Onboarding.COMPLETED
+    assert numbers_of(waba)[OLD_ID].registration_status == Registration.FAILED
+
+    with django_capture_on_commit_callbacks(execute=True):
+        services.retry_registration(numbers_of(waba)[OLD_ID])
+
+    old = numbers_of(waba)[OLD_ID]
+    assert old.registration_status == Registration.REGISTERED
+    assert old.last_error == ""
+
+
+def test_chosen_number_failing_fails_the_setup(
+    workspace, user, fake_graph, two_numbers, register_errors, django_capture_on_commit_callbacks
+):
+    register_errors[PHONE_ID] = [PIN_ERROR]
+
+    with django_capture_on_commit_callbacks(execute=True):
+        waba = signup(workspace, user)
+
+    waba.refresh_from_db()
+    assert waba.status == Status.PENDING
+    assert waba.onboarding_status == Onboarding.FAILED
+    assert waba.last_error == "Two-step PIN mismatch"
+    assert numbers_of(waba)[PHONE_ID].registration_status == Registration.FAILED
+
+
+def test_reconnect_choosing_a_number_that_fails_keeps_live_numbers_sending(
+    workspace, user, fake_graph, meta_signup, register_errors, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        signup(workspace, user)
+    fake_graph.add_phone_number(WABA_ID, EXTRA_ID, display_phone_number="+91 98000 41209")
+    fake_graph.add_signup("signup-code-2", waba_id=WABA_ID)
+    register_errors[EXTRA_ID] = [PIN_ERROR]
+
+    with django_capture_on_commit_callbacks(execute=True):
+        waba = signup(workspace, user, code="signup-code-2", phone_number_id=EXTRA_ID)
+
+    waba.refresh_from_db()
+    assert waba.onboarding_status == Onboarding.FAILED
+    assert waba.last_error == "Two-step PIN mismatch"
+    assert waba.status == Status.ACTIVE
+    assert numbers_of(waba)[PHONE_ID].registration_status == Registration.REGISTERED
+
+
+def test_reconnect_with_a_failing_old_number_completes(
+    workspace, user, fake_graph, two_numbers, register_errors, django_capture_on_commit_callbacks
+):
+    register_errors[OLD_ID] = [PIN_ERROR, PIN_ERROR]
+    with django_capture_on_commit_callbacks(execute=True):
+        services.disconnect_waba(signup(workspace, user))
+    fake_graph.add_signup("signup-code-2", waba_id=WABA_ID)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        waba = signup(workspace, user, code="signup-code-2")
+
+    waba.refresh_from_db()
+    assert waba.status == Status.ACTIVE
+    assert waba.onboarding_status == Onboarding.COMPLETED
+    assert numbers_of(waba)[OLD_ID].registration_status == Registration.FAILED
+
+
+def test_without_a_chosen_number_one_live_number_is_enough(
+    workspace, user, fake_graph, two_numbers, register_errors, django_capture_on_commit_callbacks
+):
+    register_errors[OLD_ID] = [PIN_ERROR]
+
+    with django_capture_on_commit_callbacks(execute=True):
+        waba = signup(workspace, user, phone_number_id=None)
+
+    waba.refresh_from_db()
+    assert waba.status == Status.ACTIVE
+    assert waba.onboarding_status == Onboarding.COMPLETED
+    numbers = numbers_of(waba)
+    assert numbers[OLD_ID].registration_status == Registration.FAILED
+    # The default was the first number; one that can't send must not stay the default.
+    assert numbers[PHONE_ID].is_default is True
+    assert numbers[OLD_ID].is_default is False
+
+
+def test_without_a_chosen_number_all_failing_fails(
+    workspace, user, fake_graph, two_numbers, register_errors, django_capture_on_commit_callbacks
+):
+    register_errors[OLD_ID] = [PIN_ERROR]
+    register_errors[PHONE_ID] = [PIN_ERROR]
+
+    with django_capture_on_commit_callbacks(execute=True):
+        waba = signup(workspace, user, phone_number_id=None)
+
+    waba.refresh_from_db()
+    assert waba.status == Status.PENDING
+    assert waba.onboarding_status == Onboarding.FAILED
+    assert waba.last_error == "Two-step PIN mismatch"
+
+
+@pytest.mark.usefixtures("eager_retries")
+def test_temporary_error_on_another_number_is_retried_after_completing(
+    workspace, user, fake_graph, two_numbers, register_errors
+):
+    waba = signup(workspace, user)
+    chosen = numbers_of(waba)[PHONE_ID]
+    register_errors[OLD_ID] = [errors.RateLimitedError("Slow down", code=130429)]
+    statuses = []
+    register = type(fake_graph).register_phone
+
+    def spy(self, phone_number_id, pin):
+        waba.refresh_from_db()
+        statuses.append((phone_number_id, waba.onboarding_status))
+        return register(self, phone_number_id, pin)
+
+    type(fake_graph).register_phone = spy
+    try:
+        finish_onboarding.delay(str(waba.pk), str(chosen.pk))
+    finally:
+        type(fake_graph).register_phone = register
+
+    # The person sees "connected" before the other number is tried.
+    assert statuses == [
+        (PHONE_ID, Onboarding.REGISTERING),
+        (OLD_ID, Onboarding.COMPLETED),
+        (OLD_ID, Onboarding.COMPLETED),
+    ]
+    assert numbers_of(waba)[OLD_ID].registration_status == Registration.REGISTERED
+
+
+@pytest.mark.usefixtures("eager_retries")
+def test_exhausted_retries_show_on_the_other_number_only(
+    workspace, user, fake_graph, two_numbers, register_errors, monkeypatch
+):
+    monkeypatch.setattr(services, "_check_number_quota", lambda *args: None)  # three numbers
+    fake_graph.add_phone_number(WABA_ID, EXTRA_ID, display_phone_number="+91 98000 41209")
+    waba = signup(workspace, user)
+    register_errors[OLD_ID] = [errors.NetworkError("timeout")] * 10
+    register_errors[EXTRA_ID] = [PIN_ERROR] * 10
+
+    finish_onboarding.delay(str(waba.pk), str(numbers_of(waba)[PHONE_ID].pk))
+
+    waba.refresh_from_db()
+    assert waba.status == Status.ACTIVE
+    assert waba.onboarding_status == Onboarding.COMPLETED
+    assert waba.last_error == ""
+    old = numbers_of(waba)[OLD_ID]
+    assert old.registration_status == Registration.FAILED
+    assert old.last_error == "timeout"
+    calls = registered_ids(fake_graph)
+    assert calls.count(PHONE_ID) == 1
+    assert calls.count(OLD_ID) == 6
+    # Meta limits registration attempts per number: a refusal isn't repeated by our own retries.
+    assert calls.count(EXTRA_ID) == 1
+
+
+@pytest.mark.usefixtures("eager_retries")
+def test_exhausted_retries_on_the_chosen_number_show_on_it(pending_waba, fake_graph):
+    fake_graph.fail("register_phone", errors.NetworkError("timeout"), times=10)
+
+    finish_onboarding.delay(str(pending_waba.pk))
+
+    pending_waba.refresh_from_db()
+    assert pending_waba.onboarding_status == Onboarding.FAILED
+    assert pending_waba.last_error == "timeout"
+    phone = pending_waba.phone_numbers.get()
+    assert phone.registration_status == Registration.FAILED
+    assert phone.last_error == "timeout"
+
+
+@pytest.mark.usefixtures("eager_retries")
+def test_retries_for_another_number_leave_a_newer_account_status_alone(
+    workspace, user, fake_graph, two_numbers, monkeypatch
+):
+    waba = signup(workspace, user)
+    register = type(fake_graph).register_phone
+    failed = []
+
+    def register_phone(self, phone_number_id, pin):
+        if phone_number_id == OLD_ID and not failed:
+            failed.append(True)
+            # Meta restricts the account while the other number waits for its retry.
+            WhatsAppBusinessAccount.objects.filter(pk=waba.pk).update(status=Status.RESTRICTED)
+            raise errors.RateLimitedError("Slow down", code=130429)
+        return register(self, phone_number_id, pin)
+
+    monkeypatch.setattr(type(fake_graph), "register_phone", register_phone)
+
+    finish_onboarding.delay(str(waba.pk), str(numbers_of(waba)[PHONE_ID].pk))
+
+    waba.refresh_from_db()
+    assert waba.status == Status.RESTRICTED
+    assert numbers_of(waba)[OLD_ID].registration_status == Registration.REGISTERED
+
+
+def test_disconnect_during_setup_is_not_overwritten(
+    workspace, user, fake_graph, meta_signup, monkeypatch
+):
+    waba = signup(workspace, user)
+    register = type(fake_graph).register_phone
+
+    def register_phone(self, phone_number_id, pin):
+        WhatsAppBusinessAccount.objects.filter(pk=waba.pk).update(
+            status=Status.DISCONNECTED, access_token=""
+        )
+        return register(self, phone_number_id, pin)
+
+    monkeypatch.setattr(type(fake_graph), "register_phone", register_phone)
+
+    finish_onboarding.delay(str(waba.pk))
+
+    waba.refresh_from_db()
+    assert waba.status == Status.DISCONNECTED
+
+
+@pytest.mark.usefixtures("eager_retries")
+def test_retry_before_registering_still_tries_numbers_that_failed_earlier(pending_waba, fake_graph):
+    """A reconnect: the number was refused last time, and now subscribing fails once."""
+    pending_waba.phone_numbers.update(registration_status=Registration.FAILED)
+    fake_graph.fail("subscribe_app", errors.TransientError("Temporary", code=1))
+
+    finish_onboarding.delay(str(pending_waba.pk))
+
+    pending_waba.refresh_from_db()
+    assert pending_waba.onboarding_status == Onboarding.COMPLETED
+    assert pending_waba.phone_numbers.get().registration_status == Registration.REGISTERED
+
+
+def test_a_number_removed_in_meta_does_not_decide_the_result(
+    workspace, user, fake_graph, meta_signup, register_errors, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        waba = signup(workspace, user)
+    # Meta now lists only the new number; ours still has the old one as registered.
+    old = numbers_of(waba)[PHONE_ID]
+    PhoneNumber.objects.filter(pk=old.pk).update(phone_number_id=OLD_ID)
+    fake_graph.add_signup("signup-code-2", waba_id=WABA_ID)
+    register_errors[PHONE_ID] = [PIN_ERROR]
+
+    with django_capture_on_commit_callbacks(execute=True):
+        waba = signup(workspace, user, code="signup-code-2")
+
+    waba.refresh_from_db()
+    assert waba.onboarding_status == Onboarding.FAILED
+    assert waba.last_error == "Two-step PIN mismatch"
+
+
+def test_tasks_queued_by_the_previous_release_still_finish(
+    workspace, user, fake_graph, two_numbers, register_errors
+):
+    """Queued before the deploy with the account only, on an account an old number had failed."""
+    waba = signup(workspace, user)
+    WhatsAppBusinessAccount.objects.filter(pk=waba.pk).update(onboarding_status=Onboarding.FAILED)
+    register_errors[OLD_ID] = [PIN_ERROR]
+
+    finish_onboarding.delay(str(waba.pk))
+
+    waba.refresh_from_db()
+    assert waba.status == Status.ACTIVE
+    assert waba.onboarding_status == Onboarding.COMPLETED
+
+
+def test_single_number_signup_keeps_the_previous_task_arguments(
+    workspace, user, fake_graph, meta_signup, monkeypatch, django_capture_on_commit_callbacks
+):
+    """During a deploy the old worker may still run and accepts only the account id."""
+    sent = []
+    monkeypatch.setattr(finish_onboarding, "delay", lambda *args: sent.append(args))
+
+    with django_capture_on_commit_callbacks(execute=True):
+        waba = signup(workspace, user)
+
+    assert sent == [(str(waba.pk),)]
+
+
 # --- Disconnect ----------------------------------------------------------------------------------
 
 

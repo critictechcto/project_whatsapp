@@ -26,9 +26,48 @@ def _update(instance, **fields) -> None:
     instance.save(update_fields=[*fields, "updated_at"])
 
 
+def _set_result(waba: WhatsAppBusinessAccount, **fields) -> bool:
+    """Save the result unless the account was disconnected while the task was running."""
+    updated = (
+        WhatsAppBusinessAccount.objects.filter(pk=waba.pk)
+        .exclude(status=WhatsAppBusinessAccount.Status.DISCONNECTED)
+        .update(**fields, updated_at=timezone.now())
+    )
+    return updated == 1
+
+
+def _bring_one_live(
+    candidates: list[PhoneNumber], client
+) -> tuple[PhoneNumber | None, list[PhoneNumber]]:
+    """Register ``candidates`` in turn until one is live. Returns it (None for no candidates) and
+    the numbers Meta refused on the way.
+
+    When none is live, raises a retryable error if there was one, else the first refusal.
+    """
+    failures: list[GraphAPIError] = []
+    refused: list[PhoneNumber] = []
+    for phone in candidates:
+        try:
+            services.register_phone_number(phone, client)
+        except GraphAPIError as exc:
+            failures.append(exc)
+            if not exc.retryable:
+                refused.append(phone)
+        else:
+            return phone, refused
+    if failures:
+        raise next((exc for exc in failures if exc.retryable), failures[0])
+    return None, refused
+
+
 @shared_task(bind=True, name="whatsapp.finish_onboarding", max_retries=MAX_RETRIES)
-def finish_onboarding(self, waba_pk: str) -> None:
-    """Subscribe webhooks, register numbers and refresh details. Each step is skipped when done."""
+def finish_onboarding(self, waba_pk: str, chosen_phone_pk: str | None = None) -> None:
+    """Subscribe webhooks, register numbers and refresh details. Each step is skipped when done.
+
+    One number decides the result: the one chosen in Embedded Signup. Without it (a resync, a
+    registration retry, or a signup that named no number) one live number is enough. The
+    account's other numbers are registered after that; their failures stay on the number.
+    """
     waba = WhatsAppBusinessAccount.objects.filter(pk=waba_pk).first()
     if waba is None or waba.status == WhatsAppBusinessAccount.Status.DISCONNECTED:
         return
@@ -36,40 +75,100 @@ def finish_onboarding(self, waba_pk: str) -> None:
         return
     statuses = WhatsAppBusinessAccount.OnboardingStatus
     client = get_client(waba.access_token)
-    try:
-        if waba.subscribed_at is None:
-            _update(waba, onboarding_status=statuses.SUBSCRIBING)
-            client.subscribe_app(waba.waba_id)
-            _update(waba, subscribed_at=timezone.now())
+    # Whether an earlier attempt of this run got as far as registering numbers.
+    is_retry = self.request.retries > 0 and waba.onboarding_status in (
+        statuses.REGISTERING,
+        statuses.COMPLETED,
+    )
+    can_retry = self.request.retries < self.max_retries
 
-        phones = list(waba.phone_numbers.all())
-        for phone in phones:
-            if phone.is_coexistence or (
-                phone.registration_status == PhoneNumber.RegistrationStatus.REGISTERED
-            ):
-                continue
-            if waba.onboarding_status != statuses.REGISTERING:
+    phones = sorted(waba.phone_numbers.all(), key=lambda phone: not phone.is_default)
+    # Meta limits registration attempts per number, so our own retries never repeat a refusal.
+    # A new run (signup, resync, retry-registration) does try refused numbers again.
+    to_register = [
+        phone
+        for phone in phones
+        if not services.is_live(phone)
+        and not (is_retry and phone.registration_status == PhoneNumber.RegistrationStatus.FAILED)
+    ]
+    chosen = [phone for phone in phones if str(phone.pk) == chosen_phone_pk]
+    candidates = chosen or [phone for phone in phones if services.is_live(phone)] or to_register
+
+    # A retry on a completed account is only about its other numbers.
+    if not (is_retry and waba.onboarding_status == statuses.COMPLETED):
+        try:
+            if waba.subscribed_at is None:
+                _update(waba, onboarding_status=statuses.SUBSCRIBING)
+                client.subscribe_app(waba.waba_id)
+                _update(waba, subscribed_at=timezone.now())
+            if candidates and not services.is_live(candidates[0]):
                 _update(waba, onboarding_status=statuses.REGISTERING)
-            services.register_phone_number(phone, client)
-
-        for phone in phones:
-            services.sync_phone_number(phone, client)
-
-        _update(
+            live, refused = _bring_one_live(candidates, client)
+            if live is not None:
+                services.sync_phone_number(live, client)
+        except GraphAPIError as exc:
+            if exc.retryable and can_retry:
+                raise self.retry(
+                    exc=exc, countdown=backoff_seconds(self.request.retries, exc)
+                ) from None
+            _fail_onboarding(waba, candidates, exc)
+            return
+        completed = _set_result(
             waba,
             status=WhatsAppBusinessAccount.Status.ACTIVE,
             onboarding_status=statuses.COMPLETED,
             last_error="",
         )
-    except GraphAPIError as exc:
-        if exc.retryable and self.request.retries < self.max_retries:
-            raise self.retry(
-                exc=exc, countdown=backoff_seconds(self.request.retries, exc)
-            ) from None
-        logger.warning(
-            "WhatsApp onboarding failed for WABA %s: %s", waba.waba_id, type(exc).__name__
-        )
-        _update(waba, onboarding_status=statuses.FAILED, last_error=exc.message or str(type(exc)))
+        if not completed:
+            return
+        if live is not None:
+            services.replace_unusable_default(waba, live)
+        for phone in phones:
+            if phone != live and services.is_live(phone):
+                refresh_phone_number.delay(str(phone.pk))
+        to_register = [phone for phone in to_register if phone not in refused]
+
+    _register_other_numbers(self, to_register, client, can_retry=can_retry)
+
+
+def _fail_onboarding(
+    waba: WhatsAppBusinessAccount, candidates: list[PhoneNumber], exc: GraphAPIError
+) -> None:
+    logger.warning("WhatsApp onboarding failed for WABA %s: %s", waba.waba_id, type(exc).__name__)
+    result = {
+        "onboarding_status": WhatsAppBusinessAccount.OnboardingStatus.FAILED,
+        "last_error": exc.message or type(exc).__name__,
+    }
+    if waba.subscribed_at is not None:
+        # Out of retries while registering: show it on the number too, where it can be retried.
+        for phone in candidates:
+            if phone.registration_status != PhoneNumber.RegistrationStatus.FAILED and (
+                not services.is_live(phone)
+            ):
+                services.mark_registration_failed(phone, exc)
+        # Reconnecting to add a number that Meta refuses must not stop the numbers that work.
+        others = [phone for phone in waba.phone_numbers.all() if phone not in candidates]
+        if not isinstance(exc, TokenInvalidError) and any(map(services.is_live, others)):
+            result["status"] = WhatsAppBusinessAccount.Status.ACTIVE
+    _set_result(waba, **result)
+
+
+def _register_other_numbers(task, phones: list[PhoneNumber], client, *, can_retry: bool) -> None:
+    """Register the numbers that don't decide the result, retrying only temporary errors."""
+    waiting: list[tuple[PhoneNumber, GraphAPIError]] = []
+    for phone in phones:
+        try:
+            services.register_phone_number(phone, client)
+        except GraphAPIError as exc:
+            if exc.retryable:
+                waiting.append((phone, exc))
+    if not waiting:
+        return
+    if can_retry:
+        exc = waiting[0][1]
+        raise task.retry(exc=exc, countdown=backoff_seconds(task.request.retries, exc))
+    for phone, exc in waiting:
+        services.mark_registration_failed(phone, exc)
 
 
 @shared_task(bind=True, name="whatsapp.refresh_phone_number", max_retries=3)

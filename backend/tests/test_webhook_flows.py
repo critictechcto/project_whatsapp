@@ -3,16 +3,20 @@
 import hashlib
 import hmac
 import json
+from datetime import UTC, datetime
 
 import pytest
 from django.conf import settings
 from django.urls import reverse
 
+from apps.campaigns.factories import CampaignFactory
+from apps.campaigns.models import Campaign
 from apps.contacts.models import ConsentEvent, Contact
 from apps.message_templates.factories import MessageTemplateFactory
 from apps.message_templates.models import MessageTemplate
 from apps.webhooks.models import WebhookEvent
 from apps.whatsapp.factories import PhoneNumberFactory
+from apps.whatsapp.models import WhatsAppBusinessAccount
 
 pytestmark = pytest.mark.django_db
 
@@ -166,3 +170,144 @@ def test_template_status_webhooks_update_template(deliver, number):
     template.refresh_from_db()
     assert template.status == MessageTemplate.Status.REJECTED
     assert template.rejected_reason
+
+
+# --- Disconnected from Meta's side ----------------------------------------------------------------
+
+PARTNER_BUSINESS_ID = "2949482758682047"
+REMOVED_WABA_ID = "980198427658004"
+
+
+def partner_event(event: str, waba_id: str = REMOVED_WABA_ID, *, entry_time: int = 1748477359):
+    """Meta's documented sample: ``entry.id`` is the partner's business, not the account."""
+    return {
+        "object": "whatsapp_business_account",
+        "entry": [
+            {
+                "id": PARTNER_BUSINESS_ID,
+                "time": entry_time,
+                "changes": [
+                    {
+                        "value": {
+                            "event": event,
+                            "waba_info": {
+                                "waba_id": waba_id,
+                                "owner_business_id": "2329417887457253",
+                            },
+                        },
+                        "field": "account_update",
+                    }
+                ],
+            }
+        ],
+    }
+
+
+def running_campaign(phone):
+    template = MessageTemplateFactory(waba=phone.waba, status=MessageTemplate.Status.APPROVED)
+    return CampaignFactory(
+        workspace=phone.workspace,
+        phone_number=phone,
+        template=template,
+        status=Campaign.Status.RUNNING,
+    )
+
+
+@pytest.mark.parametrize("event", ["PARTNER_REMOVED", "PARTNER_APP_UNINSTALLED"])
+def test_disconnect_in_meta_disconnects_only_that_account(
+    deliver, workspace, other_workspace, event
+):
+    removed = PhoneNumberFactory(
+        workspace=workspace,
+        waba__workspace=workspace,
+        waba__waba_id=REMOVED_WABA_ID,
+        is_default=True,
+    )
+    # Same workspace and another workspace; the latter even holds the id sent in entry.id.
+    sibling = PhoneNumberFactory(workspace=workspace, waba__workspace=workspace)
+    foreign = PhoneNumberFactory(
+        workspace=other_workspace,
+        waba__workspace=other_workspace,
+        waba__waba_id=PARTNER_BUSINESS_ID,
+        is_default=True,
+    )
+    campaign = running_campaign(removed)
+    others = [running_campaign(sibling), running_campaign(foreign)]
+
+    deliver(partner_event(event))
+
+    delivery = WebhookEvent.objects.get()
+    assert delivery.status == WebhookEvent.Status.PROCESSED
+    assert delivery.workspace_id == workspace.pk
+    waba = removed.waba
+    waba.refresh_from_db()
+    removed.refresh_from_db()
+    assert waba.status == WhatsAppBusinessAccount.Status.DISCONNECTED
+    assert waba.access_token == ""
+    assert removed.is_default is False
+    campaign.refresh_from_db()
+    assert campaign.status == Campaign.Status.PAUSED
+    assert "Connect WhatsApp again" in campaign.last_error
+
+    foreign.refresh_from_db()
+    assert foreign.is_default is True
+    for phone, other_campaign in zip([sibling, foreign], others, strict=True):
+        phone.waba.refresh_from_db()
+        other_campaign.refresh_from_db()
+        assert phone.waba.status == WhatsAppBusinessAccount.Status.ACTIVE
+        assert phone.waba.access_token
+        assert other_campaign.status == Campaign.Status.RUNNING
+
+
+def test_disconnect_event_for_an_unknown_account_is_unroutable(deliver, number):
+    deliver(partner_event("PARTNER_REMOVED"))
+
+    assert WebhookEvent.objects.get().status == WebhookEvent.Status.UNROUTABLE
+    number.waba.refresh_from_db()
+    assert number.waba.status == WhatsAppBusinessAccount.Status.ACTIVE
+
+
+def test_partner_added_changes_nothing(deliver, number):
+    deliver(partner_event("PARTNER_ADDED", WABA_ID))
+
+    number.waba.refresh_from_db()
+    assert number.waba.status == WhatsAppBusinessAccount.Status.ACTIVE
+    assert number.waba.last_error == ""
+
+
+def test_other_account_updates_still_route_by_entry_id(deliver, number):
+    campaign = running_campaign(number)
+
+    deliver(
+        waba_payload(
+            "account_update",
+            {"event": "ACCOUNT_VIOLATION", "violation_info": {"violation_type": "SCAM"}},
+        )
+    )
+
+    number.waba.refresh_from_db()
+    campaign.refresh_from_db()
+    assert number.waba.status == WhatsAppBusinessAccount.Status.RESTRICTED
+    assert campaign.status == Campaign.Status.PAUSED
+
+
+def test_late_disconnect_event_does_not_undo_a_newer_connection(deliver, number):
+    """An old delivery (a Meta retry, or an admin reprocessing it) after the seller reconnected."""
+    connected_at = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    WhatsAppBusinessAccount.objects.filter(pk=number.waba_id).update(subscribed_at=connected_at)
+    campaign = running_campaign(number)
+    at = int(connected_at.timestamp())
+
+    deliver(partner_event("PARTNER_REMOVED", WABA_ID, entry_time=at - 60))
+
+    number.waba.refresh_from_db()
+    campaign.refresh_from_db()
+    assert number.waba.status == WhatsAppBusinessAccount.Status.ACTIVE
+    assert campaign.status == Campaign.Status.RUNNING
+
+    deliver(partner_event("PARTNER_REMOVED", WABA_ID, entry_time=at + 60))
+
+    number.waba.refresh_from_db()
+    campaign.refresh_from_db()
+    assert number.waba.status == WhatsAppBusinessAccount.Status.DISCONNECTED
+    assert campaign.status == Campaign.Status.PAUSED

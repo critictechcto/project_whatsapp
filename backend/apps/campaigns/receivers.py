@@ -6,8 +6,8 @@ from typing import Any
 
 from django.dispatch import receiver
 
-from apps.whatsapp.models import PhoneNumber
-from apps.whatsapp.services import digits_only
+from apps.whatsapp.models import PhoneNumber, WhatsAppBusinessAccount
+from apps.whatsapp.services import DISCONNECT_EVENTS, digits_only, is_outdated_disconnect
 from common.events import (
     AccountUpdate,
     MessageDeliveryUpdated,
@@ -33,16 +33,11 @@ ACTIVE = (Campaign.Status.SCHEDULED, Campaign.Status.RUNNING)
 # Template events that leave the template sendable (FLAGGED is a quality warning only).
 SENDABLE_TEMPLATE_EVENTS = frozenset({"APPROVED", "REINSTATED", "FLAGGED"})
 PHONE_PAUSE_EVENTS = frozenset({"DOWNGRADE", "FLAGGED"})
-ACCOUNT_PAUSE_EVENTS = frozenset(
-    {
-        "ACCOUNT_VIOLATION",
-        "ACCOUNT_RESTRICTION",
-        "DISABLED_UPDATE",
-        "PARTNER_REMOVED",
-        "PARTNER_APP_UNINSTALLED",
-        "ACCOUNT_DELETED",
-    }
-)
+ACCOUNT_PAUSE_EVENTS = DISCONNECT_EVENTS | {
+    "ACCOUNT_VIOLATION",
+    "ACCOUNT_RESTRICTION",
+    "DISABLED_UPDATE",
+}
 
 
 @receiver(message_delivery_updated, dispatch_uid="campaigns.on_message_delivery_updated")
@@ -136,13 +131,25 @@ def _restricts(event: AccountUpdate) -> bool:
 def on_account_updated(sender, event: AccountUpdate, **kwargs) -> None:
     if not _restricts(event):
         return
+    waba = WhatsAppBusinessAccount.objects.filter(
+        workspace_id=event.workspace_id, waba_id=event.waba_id
+    ).first()
+    if waba is None or is_outdated_disconnect(waba, event):
+        return
     campaign_ids = Campaign.objects.filter(
         workspace_id=event.workspace_id,
         status__in=ACTIVE,
-        phone_number__waba__waba_id=event.waba_id,
+        phone_number__waba=waba,
     ).values_list("pk", flat=True)
-    reason = (
-        f"Meta reported {str(event.event).upper()} for your WhatsApp Business Account. Sending "
-        "was paused; resolve it in WhatsApp Manager, then resume."
-    )
+    name = str(event.event).upper()
+    if name in DISCONNECT_EVENTS:
+        reason = (
+            f"Your WhatsApp Business Account was disconnected on Meta's side ({name}). Sending "
+            "was paused. Connect WhatsApp again, then resume."
+        )
+    else:
+        reason = (
+            f"Meta reported {name} for your WhatsApp Business Account. Sending was paused; "
+            "resolve it in WhatsApp Manager, then resume."
+        )
     services.pause_active(list(campaign_ids), reason)
