@@ -84,6 +84,7 @@ export const site = {
     { label: 'Pricing', id: 'pricing' },
     { label: 'Cost calculator', id: 'pricing-calculator', href: `${BASE_URL}${PRICING_CALCULATOR_SLUG}/` },
     { label: 'FAQ', id: 'faq' },
+    { label: 'Help', id: 'help', href: `${BASE_URL}${HELP_SLUG}/` },
   ],
 } as const
 
@@ -136,6 +137,15 @@ export function helpHref(slug?: string, hash?: string) {
   return `${BASE_URL}${HELP_SLUG}/${slug ? `${slug}/` : ''}${hash ? `#${hash}` : ''}`
 }
 
+/**
+ * The full address of a help page on the public site (`https://upchatz.com/help/…`), for the dashboard:
+ * it runs on app.upchatz.com, which hosts no public pages, so it links out (in a new tab) to the site's
+ * own origin, never to `VITE_APP_URL` or this build's base.
+ */
+export function helpUrl(slug?: string, hash?: string) {
+  return `https://${site.domain}/${HELP_SLUG}/${slug ? `${slug}/` : ''}${hash ? `#${hash}` : ''}`
+}
+
 export function isLandingPath(pathname: string = currentPathname()) {
   return pathname === BASE_URL || pathname === BASE_URL.replace(/\/$/, '') || pathname === `${BASE_URL}index.html`
 }
@@ -165,6 +175,22 @@ export const metaFees = {
   billedByMeta:
     'Meta bills its charges to your own WhatsApp Business Account. Without a payment method there, Meta stops delivering messages, replies included.',
   ratesChange: 'Meta sets these rates and may change them.',
+} as const
+
+/**
+ * Which phone number can be connected: one source for the landing page, the setup checklist and the
+ * help centre. UpChatz doesn’t offer keeping the WhatsApp Business app on the same number
+ * (Meta’s shared-number feature), so a number active on WhatsApp is refused by Meta until it is freed. Say so plainly
+ * and never promise that the app keeps working on a connected number.
+ */
+export const numberRule = {
+  /** The rule. */
+  rule: 'Use a number that is not active on WhatsApp or the WhatsApp Business app.',
+  /** What to do when it is. */
+  ifActive:
+    'If it is, use another number, or back up your chats, delete the WhatsApp account on that number and wait a few minutes.',
+  /** Why another number is usually the easier choice. */
+  historyLost: 'Deleting the WhatsApp account removes its chat history, and the app stops working on that number.',
 } as const
 
 /** The hero's trust line. Text only: no Meta or WhatsApp logos, and no claim that Meta endorses UpChatz. */

@@ -2,7 +2,7 @@
 // data are also written into the page's <head> at build time (scripts/prerender.mjs, via
 // entry-server.tsx); structured data must match what visitors see.
 // Keep Meta's rules accurate and hedged: Meta sets the limits, reviews and charges, and changes them.
-import { metaFees, SETUP_CHECKLIST_SLUG, site } from '../../config/site'
+import { metaFees, numberRule, SETUP_CHECKLIST_SLUG, site } from '../../config/site'
 
 export const setupChecklistPath = `${SETUP_CHECKLIST_SLUG}/`
 
@@ -13,7 +13,13 @@ export const setupChecklistMeta = {
     'Everything you need before your first WhatsApp Business API message: Meta account, phone number, display name, payment method, opt-ins and verification.',
 }
 
-export type ChecklistItem = { id: string; title: string; detail: string }
+export type ChecklistItem = {
+  id: string
+  title: string
+  detail: string
+  /** The help centre guide with the full steps (its slug), when there is one. */
+  guide?: string
+}
 
 export type ChecklistSection = {
   id: string
@@ -36,33 +42,39 @@ export const checklistSections: ChecklistSection[] = [
         title: 'A Facebook account',
         detail:
           'You log in with it during Meta’s signup. A personal account is fine: it is only used to manage your business assets.',
+        guide: 'facebook-account',
       },
       {
         id: 'business-portfolio',
         title: 'A Meta Business portfolio',
         detail: 'Formerly called Business Manager. If you don’t have one yet, you can create it during signup.',
+        guide: 'meta-business-portfolio',
       },
       {
         id: 'whatsapp-business-account',
         title: 'A WhatsApp Business Account',
         detail: 'Created for you during signup, inside your business portfolio.',
+        guide: 'connect-whatsapp-number',
       },
       {
         id: 'phone-number',
         title: 'A phone number',
         detail:
-          'Mobile, landline or toll-free, able to receive a one-time code by SMS or voice call. It can be a new number or the one you use on the WhatsApp Business app: where Meta supports coexistence, you keep using the app on the same number. A number on personal WhatsApp must have that account deleted first.',
+          `Mobile, landline or toll-free, able to receive a one-time code by SMS or voice call. ${numberRule.rule} ${numberRule.ifActive}`,
+        guide: 'choose-phone-number',
       },
       {
         id: 'display-name',
         title: 'A display name',
         detail:
           'The business name customers see in WhatsApp. It must match or clearly relate to your business or brand, and Meta reviews it.',
+        guide: 'whatsapp-display-name',
       },
       {
         id: 'payment-method',
         title: 'A payment method in WhatsApp Manager',
         detail: `Add it in Meta’s WhatsApp Manager under Payment settings. ${metaFees.billedByMeta}`,
+        guide: 'meta-payment-method',
       },
     ],
   },
@@ -100,17 +112,20 @@ export const checklistSections: ChecklistSection[] = [
         title: 'Meta business verification',
         detail:
           'Done in Meta Business Settings. Without it, Meta currently limits business-initiated messages to 250 unique customers per 24 hours. Keep ready a document in your business name (GST certificate, Udyam registration or incorporation certificate), a website with the same business name, and a business email on that website’s domain.',
+        guide: 'meta-business-verification',
       },
       {
         id: 'templates',
         title: 'Your first message templates',
         detail: `Write them in ${site.name} → Templates. Meta approves each template before you can use it to start a conversation, or to message someone more than 24 hours after they last wrote to you.`,
+        guide: 'first-message',
       },
       {
         id: 'verified-badge',
         title: 'Verified badge (optional)',
         detail:
           'Once your business is verified you can apply for Meta’s verified badge. It is a separate Meta product, paid to Meta.',
+        guide: 'meta-business-verification',
       },
     ],
   },
@@ -151,11 +166,13 @@ export const checklistSections: ChecklistSection[] = [
         id: 'business-email',
         title: 'A business email',
         detail: `For your ${site.name} login. Confirm it from the email we send you.`,
+        guide: 'create-upchatz-account',
       },
       {
         id: 'website',
         title: 'Your website or privacy policy link',
         detail: 'Shown on your WhatsApp business profile. Meta also asks for it during business verification.',
+        guide: 'meta-business-details',
       },
       {
         id: 'team',
@@ -166,6 +183,7 @@ export const checklistSections: ChecklistSection[] = [
         id: 'migration',
         title: 'Moving from another provider? (optional)',
         detail: 'Your number can move without changing it. Your old provider must release it first, and we guide you through the rest.',
+        guide: 'number-already-on-whatsapp',
       },
     ],
   },
@@ -187,9 +205,8 @@ export const setupChecklistFaq: FaqItem[] = [
       'Not to start: you can connect a number and send messages without business verification, within Meta’s starter limit. To raise your limits, Meta’s business verification asks for a document in your business name, such as a GST certificate, Udyam registration or incorporation certificate.',
   },
   {
-    question: 'Can I keep using the WhatsApp Business app on the same number?',
-    answer:
-      'Yes, where Meta supports coexistence: you connect the same number and keep using the app. A number on personal WhatsApp must have that account deleted first, which removes its chat history.',
+    question: 'Can I keep the WhatsApp Business app on the number I connect?',
+    answer: `No, not today: a number connected to ${site.name} can’t stay on the WhatsApp Business app. Keep the app on your current number and use another number for ${site.name}, or free your current number: back up your chats, delete the WhatsApp account on it and wait a few minutes. ${numberRule.historyLost}`,
   },
   {
     question: 'How long does setup take?',

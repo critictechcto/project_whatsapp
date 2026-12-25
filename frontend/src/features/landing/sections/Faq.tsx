@@ -2,19 +2,19 @@ import { Accordion, type AccordionItem } from '../../../components/ui/Accordion'
 import { Container } from '../../../components/ui/Container'
 import { Reveal } from '../../../components/ui/Reveal'
 import { SectionHeader } from '../../../components/ui/SectionHeader'
-import { metaFees, site } from '../../../config/site'
+import { metaFees, numberRule, site } from '../../../config/site'
 import { trialPlanName } from '../lib/trialCopy'
 
 const faqs: AccordionItem[] = [
   {
     question: 'Do I need a new phone number?',
     answer:
-      'No. Any number your business owns that can receive an SMS or voice call works, including landlines. The only rule is that it can’t be active on WhatsApp at the same time — unless you connect a WhatsApp Business app number using coexistence.',
+      `No. Any number your business owns that can receive an SMS or voice call works, including landlines. ${numberRule.rule} ${numberRule.ifActive}`,
   },
   {
     question: 'Can I keep using the WhatsApp Business app on my phone?',
     answer:
-      'In many cases, yes. Meta’s coexistence feature lets a WhatsApp Business app number stay on the app while also being connected to us, with recent chat history synced. It works with the WhatsApp Business app only, not personal WhatsApp, and availability depends on Meta.',
+      `Not on the same number: a number connected to ${site.name} can’t stay on the WhatsApp Business app today. Keep the app on your current number and use another number for ${site.name}, or free your current number: back up your chats, delete the WhatsApp account on it and wait a few minutes. ${numberRule.historyLost}`,
   },
   {
     question: 'Does my business need to be verified by Meta?',

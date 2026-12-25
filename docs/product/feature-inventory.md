@@ -64,7 +64,7 @@ From `backend/apps/billing/plans.py` and `entitlements.py` (decided 2026-11-30, 
 | Feature | What it does | Status | Gate today | Plan |
 |---|---|---|---|---|
 | Embedded Signup | Connect a number in a few clicks the official way | Built | `whatsapp_numbers` | All plans (1 number on Seller and Marketer, 2 on Complete) |
-| Coexistence | Keep using the WhatsApp Business app on the same number | Built | `whatsapp_numbers` | All plans |
+| Coexistence | Keep using the WhatsApp Business app on the same number | Backend only, not offered yet | `whatsapp_numbers` | All plans |
 | Several numbers / accounts | More than one WABA and number per workspace, default number | Built | `whatsapp_numbers` | Complete (2 numbers); Seller and Marketer have 1 |
 | Number health | Quality rating, messaging-limit tier, display-name status, nightly refresh | Built | none | All plans |
 | Safety auto-pause | Campaigns pause on quality drop, template change or account restriction | Built | none | Marketer, Complete (it pauses campaigns) |
