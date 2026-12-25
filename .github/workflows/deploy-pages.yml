@@ -69,6 +69,9 @@ jobs:
       # The pricing calculator is prerendered into its own folder (scripts/prerender.mjs), so it returns 200.
       - run: test -f dist/whatsapp-api-pricing-calculator/index.html
       - run: test -f dist/whatsapp-api-setup-checklist/index.html
+      # The help centre: its home and one folder per guide in features/help/registry.ts (16 pages).
+      - run: test -f dist/help/index.html && test -f dist/help/create-upchatz-account/index.html
+      - run: test "$(ls dist/help/*/index.html | wc -l)" -ge 15
 
       - uses: actions/configure-pages@v6
 
