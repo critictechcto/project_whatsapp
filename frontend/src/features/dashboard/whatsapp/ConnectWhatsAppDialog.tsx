@@ -11,6 +11,7 @@ import { cn } from '../../../lib/cn'
 import { useWorkspace } from '../../../lib/workspace'
 import { useEmailVerification } from '../auth/emailVerification'
 import { EmailVerificationNotice } from '../auth/EmailVerificationNotice'
+import { HelpLink } from '../help/HelpLink'
 import { actionErrorMessage } from '../settings/ui/hooks'
 import { Notice } from '../settings/ui/Notice'
 import { setupSteps, type SetupStepState } from './meta'
@@ -155,6 +156,7 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
             About Embedded Signup on Meta's site
             <ExternalLink className="size-3.5" aria-hidden="true" />
           </a>
+          <HelpLink slug="connect-whatsapp-number">Step-by-step guide in the Help Centre</HelpLink>
         </div>
       ) : phase.kind === 'meta' ? (
         <Waiting label="Finish the steps in the Facebook window." hint="If you don't see it, check whether your browser blocked a pop-up." />

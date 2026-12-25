@@ -5,6 +5,7 @@ import { Skeleton } from '../../../../components/app'
 import { cn } from '../../../../lib/cn'
 import { usePrefersReducedMotion } from '../../../../lib/motion'
 import './checklist.css'
+import { HelpLink } from '../../help/HelpLink'
 
 export type StepState = 'loading' | 'done' | 'todo' | 'unknown'
 
@@ -20,6 +21,8 @@ export type SetupStep = {
   state: StepState
   /** An outside link instead of `to`, opened in a new tab. */
   href?: string
+  /** A help guide with the step-by-step instructions (its slug), opened on upchatz.com in a new tab. */
+  helpSlug?: string
   /** A manual step: shows "Mark as done" (and an undo once done). */
   onToggleDone?: (done: boolean) => void
 }
@@ -76,6 +79,12 @@ function StepActions({ step }: { step: SetupStep }) {
           {step.cta}
           <ArrowRight className="size-3.5" aria-hidden="true" />
         </Link>
+      )}
+      {!done && step.helpSlug && (
+        <HelpLink slug={step.helpSlug} className="min-h-11 sm:min-h-0">
+          How to
+          <span className="sr-only">: {step.title}</span>
+        </HelpLink>
       )}
       {step.onToggleDone && (
         <button type="button" onClick={() => step.onToggleDone?.(!done)} className={toggleClasses}>

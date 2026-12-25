@@ -10,6 +10,7 @@ import { AccountCard } from './AccountCard'
 import { ConnectWhatsAppDialog } from './ConnectWhatsAppDialog'
 import { tierExplanation } from './meta'
 import { useWhatsAppAccounts } from './queries'
+import { HelpLink } from '../help/HelpLink'
 
 export function WhatsAppPage() {
   const { can } = useWorkspace()
@@ -71,6 +72,9 @@ export function WhatsAppPage() {
               )
             }
           />
+          <p className="-mt-2 flex justify-center px-5 pb-6">
+            <HelpLink slug="connect-whatsapp-number">How to connect your number, step by step</HelpLink>
+          </p>
         </div>
       )}
 

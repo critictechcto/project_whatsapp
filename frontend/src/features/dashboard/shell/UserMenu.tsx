@@ -1,7 +1,7 @@
-import { ChevronsUpDown, Compass, ExternalLink, ListChecks, LogOut } from 'lucide-react'
+import { ChevronsUpDown, CircleHelp, Compass, ExternalLink, ListChecks, LogOut } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import { Avatar, DropdownMenu } from '../../../components/app'
-import { site } from '../../../config/site'
+import { helpUrl, site } from '../../../config/site'
 import { useWorkspace } from '../../../lib/workspace'
 import { useLogout, useMe } from '../auth/session'
 import { useUpdateOnboarding } from '../onboarding/api'
@@ -53,6 +53,12 @@ export function UserMenu() {
             updateOnboarding.mutate({ checklist_dismissed: false })
             navigate(`/app/w/${workspaceId}`)
           },
+        },
+        {
+          id: 'help-centre',
+          label: 'Help Centre',
+          icon: <CircleHelp />,
+          onSelect: () => window.open(helpUrl(), '_blank', 'noopener'),
         },
         {
           id: 'help',

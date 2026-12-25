@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { buttonClasses, PageHeader, Spinner } from '../../../components/app'
 import { useWorkspace } from '../../../lib/workspace'
+import { HelpLink } from '../help/HelpLink'
 import { BillingProfileSummary } from './BillingProfileSummary'
 import { InvoicesCard } from './InvoicesCard'
 import { useSubscription } from './queries'
@@ -19,11 +20,14 @@ export function BillingPage() {
         title="Billing"
         description="Your plan, usage, billing details and invoices."
         actions={
-          can('owner') && (
-            <Link to={`/app/w/${workspaceId}/billing/plans`} className={buttonClasses('secondary', 'md')}>
-              See plans
-            </Link>
-          )
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <HelpLink slug="upchatz-trial-and-plans">How the trial and plans work</HelpLink>
+            {can('owner') && (
+              <Link to={`/app/w/${workspaceId}/billing/plans`} className={buttonClasses('secondary', 'md')}>
+                See plans
+              </Link>
+            )}
+          </div>
         }
       />
       <CashfreeReturn />

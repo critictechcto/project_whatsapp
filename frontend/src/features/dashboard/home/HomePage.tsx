@@ -23,6 +23,7 @@ import { MetaSpendCard } from './components/MetaSpendCard'
 import { CampaignsCard, ConnectionCard, ConversationsCard, SubscriptionCard, TemplatesCard } from './components/OverviewCards'
 import { SetupChecklist, type SetupStep, type StepState } from './components/SetupChecklist'
 import { useMetaPaymentStep } from './metaPaymentStep'
+import { HelpLink } from '../help/HelpLink'
 
 type QueryState<T> = Pick<UseQueryResult<T>, 'isPending' | 'isError' | 'data'>
 
@@ -84,7 +85,7 @@ export function HomePage() {
   const steps: SetupStep[] = goalSteps(onboarding.data?.goals).flatMap((step) => {
     const state = stepStates[step.id]
     if (state === 'missing' || (commerceUnavailable && COMMERCE_STEPS.includes(step.id))) return []
-    return [{ ...step, state }]
+    return [{ ...step, state, ...(step.id === 'whatsapp' ? { helpSlug: 'connect-whatsapp-number' } : {}) }]
   })
   // Manual step, never ticked from data: no failed messages doesn't prove a valid payment method.
   const paymentStep: SetupStep = {
@@ -94,6 +95,7 @@ export function HomePage() {
     description: "Under Meta's current rules, Indian accounts must be billed in INR from 1 January 2027.",
     href: WHATSAPP_MANAGER_URL,
     cta: 'Open WhatsApp Manager',
+    helpSlug: 'meta-payment-method',
     state: paymentStepDone ? 'done' : 'todo',
     onToggleDone: setPaymentStepDone,
   }
@@ -106,6 +108,7 @@ export function HomePage() {
         eyebrow={workspace.name}
         title={firstName ? `Welcome, ${firstName}` : 'Welcome'}
         description="Your WhatsApp workspace at a glance."
+        actions={<HelpLink className="text-sm">Help: setup guides</HelpLink>}
       />
 
       <MetaPaymentIssueBanner />
