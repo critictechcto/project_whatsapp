@@ -9,7 +9,8 @@
 // - Only the landing index.html gets the canonical link and og:url (SITE_URL): the shell also serves
 //   the site pages and 404s, which must not claim to be the home page.
 // - dist/<path>index.html for each of entry-server's `extraPages` (the WhatsApp API pricing
-//   calculator): its markup, its own title, description, canonical link, og tags and JSON-LD, and
+//   calculator, the setup checklist and the help centre pages): its markup, its own title, description,
+//   canonical link, og tags, JSON-LD and robots noindex when `noindex` is set, and
 //   <html data-prerendered> so the inline script shows it and main.tsx hydrates it.
 // - All get the Content-Security-Policy meta tag (scripts/csp.mjs), hashed from their final text.
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -80,7 +81,9 @@ function extraPage(html, page) {
   result = setContent(result, /(<meta\s+name="description"\s+content=")[^"]*(")/, page.description, 'meta description')
   result = setContent(result, /(<meta\s+property="og:title"\s+content=")[^"]*(")/, page.title, 'og:title')
   result = setContent(result, /(<meta\s+property="og:description"\s+content=")[^"]*(")/, page.description, 'og:description')
-  const head = `    <link rel="canonical" href="${url}" />
+  // Pages not ready for search engines (help guides still being written) say so in the written HTML.
+  const robots = page.noindex ? `    <meta name="robots" content="noindex" />\n` : ''
+  const head = `${robots}    <link rel="canonical" href="${url}" />
     <meta property="og:url" content="${url}" />
 ${jsonLd}
   </head>`

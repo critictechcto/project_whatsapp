@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react'
-import { isLandingPath, isPricingCalculatorPath, isSetupChecklistPath } from './config/site'
+import { isHelpPath, isLandingPath, isPricingCalculatorPath, isSetupChecklistPath } from './config/site'
 import { LandingPage } from './features/landing/LandingPage'
 import { sitePageFor } from './features/site-pages/paths'
 
@@ -23,6 +23,9 @@ const PricingCalculatorPage = lazy(() => import('./features/pricing-calculator/P
 
 // The WhatsApp Business API setup checklist: prerendered and hydrated too, own chunk.
 const SetupChecklistPage = lazy(() => import('./features/setup-checklist/SetupChecklistPage'))
+
+// The help centre (`/help/…`): prerendered and hydrated, own chunk; each guide's text is a further chunk.
+const HelpApp = lazy(() => import('./features/help/HelpApp'))
 
 // Privacy, terms, contact and 404 pages: their own chunk, so the landing bundle carries none of their text.
 const SitePage = lazy(() => import('./features/site-pages/SitePage'))
@@ -84,6 +87,13 @@ export default function App({ path }: { path?: string }) {
       return (
         <Suspense fallback={null}>
           <SetupChecklistPage />
+        </Suspense>
+      )
+    }
+    if (isHelpPath(pathname)) {
+      return (
+        <Suspense fallback={null}>
+          <HelpApp pathname={pathname} />
         </Suspense>
       )
     }

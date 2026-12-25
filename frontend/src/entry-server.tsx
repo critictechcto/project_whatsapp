@@ -6,6 +6,7 @@ import {
   pricingCalculatorMeta,
   pricingCalculatorPath,
 } from './features/pricing-calculator/content'
+import { helpPrerenderPages } from './features/help/seo'
 import { setupChecklistJsonLd, setupChecklistMeta, setupChecklistPath } from './features/setup-checklist/content'
 
 /*
@@ -19,6 +20,10 @@ export async function render(path: string = import.meta.env.BASE_URL): Promise<s
     <StrictMode>
       <App path={path} />
     </StrictMode>,
+    // Write every Suspense boundary in place. React otherwise moves large ones that finished late (a
+    // help guide's lazily loaded text) to the end of the page with an inline script that swaps them in:
+    // static pages must work without it, and hydrate straight from the markup.
+    { progressiveChunkSize: Number.POSITIVE_INFINITY },
   )
   return new Response(prelude).text()
 }
@@ -40,4 +45,7 @@ export const extraPages = [
     description: setupChecklistMeta.description,
     jsonLd: setupChecklistJsonLd,
   },
+  // The help centre: its home and every guide in features/help/registry.ts. Guides still being written
+  // are prerendered too (so they answer 200) with `noindex`.
+  ...helpPrerenderPages(),
 ]

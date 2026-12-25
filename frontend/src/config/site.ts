@@ -6,6 +6,8 @@ const BASE_URL = import.meta.env.BASE_URL
 export const PRICING_CALCULATOR_SLUG = 'whatsapp-api-pricing-calculator'
 /** URL segment of the WhatsApp Business API setup checklist page, prerendered like the calculator. */
 export const SETUP_CHECKLIST_SLUG = 'whatsapp-api-setup-checklist'
+/** URL segment of the help centre: `/help/` and one flat `/help/<guide>/` per guide, all prerendered. */
+export const HELP_SLUG = 'help'
 /** Where the dashboard lives when it is not this site (`VITE_APP_URL`, e.g. https://app.upchatz.com). */
 const APP_BASE = import.meta.env.VITE_APP_URL ? `${import.meta.env.VITE_APP_URL.replace(/\/+$/, '')}/` : BASE_URL
 
@@ -69,6 +71,7 @@ export const site = {
     // Prerendered SEO page (scripts/prerender.mjs writes `<slug>/index.html`).
     pricingCalculator: `${BASE_URL}${PRICING_CALCULATOR_SLUG}/`,
     setupChecklist: `${BASE_URL}${SETUP_CHECKLIST_SLUG}/`,
+    help: `${BASE_URL}${HELP_SLUG}/`,
     terms: `${BASE_URL}terms/`,
     contact: `${BASE_URL}contact/`,
   },
@@ -120,6 +123,17 @@ export function isPricingCalculatorPath(pathname: string = currentPathname()) {
 export function isSetupChecklistPath(pathname: string = currentPathname()) {
   const page = `${BASE_URL}${SETUP_CHECKLIST_SLUG}`
   return pathname === page || pathname === `${page}/` || pathname === `${page}/index.html`
+}
+
+/** Any help centre path: the home page `/help/` and every `/help/<guide>/`, known or not. */
+export function isHelpPath(pathname: string = currentPathname()) {
+  const page = `${BASE_URL}${HELP_SLUG}`
+  return pathname === page || pathname.startsWith(`${page}/`)
+}
+
+/** Link to the help centre home, a guide, or a heading in a guide: `helpHref('create-upchatz-account', 'confirm-email')`. */
+export function helpHref(slug?: string, hash?: string) {
+  return `${BASE_URL}${HELP_SLUG}/${slug ? `${slug}/` : ''}${hash ? `#${hash}` : ''}`
 }
 
 export function isLandingPath(pathname: string = currentPathname()) {
