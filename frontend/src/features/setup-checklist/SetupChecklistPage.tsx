@@ -1,7 +1,7 @@
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { Button } from '../../components/ui/Button'
 import { Container } from '../../components/ui/Container'
-import { metaFees, site } from '../../config/site'
+import { helpHref, metaFees, site } from '../../config/site'
 import { Footer } from '../landing/sections/Footer'
 import { Navbar } from '../landing/sections/Navbar'
 import { TRIAL_CTA, trialPlanName } from '../landing/lib/trialCopy'
@@ -154,6 +154,18 @@ function ChecklistGroup({
                   <span className="mt-1 block text-[14.5px] leading-relaxed text-muted">{item.detail}</span>
                 </span>
               </label>
+              {/* Outside the label, so following the link never ticks the box. */}
+              {item.guide && (
+                <p className="-mt-2 pb-3 pl-[3.125rem] pr-4 md:pl-[3.375rem] md:pr-5">
+                  <a
+                    href={helpHref(item.guide)}
+                    className="inline-flex min-h-11 items-center text-[14.5px] font-medium text-accent-2 underline decoration-accent-2/40 underline-offset-[3px] hover:decoration-accent-2 md:min-h-0"
+                  >
+                    Step-by-step guide
+                    <span className="sr-only">: {item.title}</span>
+                  </a>
+                </p>
+              )}
             </li>
           )
         })}

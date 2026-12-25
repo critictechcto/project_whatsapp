@@ -3,7 +3,7 @@ import { Container } from '../../../components/ui/Container'
 import { Reveal } from '../../../components/ui/Reveal'
 import { SectionHeader } from '../../../components/ui/SectionHeader'
 import { TiltCard } from '../../../components/ui/TiltCard'
-import { site } from '../../../config/site'
+import { helpHref, site } from '../../../config/site'
 import { SwipeRow } from './SwipeRow'
 
 const cards = [
@@ -12,16 +12,16 @@ const cards = [
     points: [
       'Any number your business owns — mobile, landline or toll-free',
       'It must be able to receive a one-time code by SMS or voice call',
-      'It can’t be active on WhatsApp at the same time (see coexistence)',
+      'It can’t be active on WhatsApp or the WhatsApp Business app',
       'One number connects to one WhatsApp Business Account at a time',
     ],
   },
   {
     title: 'Already using WhatsApp on it?',
     points: [
-      'WhatsApp Business app: keep using the app and connect the same number through Meta’s coexistence feature, where Meta supports it',
-      'Personal WhatsApp: delete the WhatsApp account on that number first (chat history is lost), then connect',
-      'Or simply use a different number for customer messaging',
+      'Simplest: use another number for customer messaging, and keep the app on your current one',
+      'Or free the number: back up your chats, delete the WhatsApp account on it and wait a few minutes',
+      'Deleting the account removes its chat history, and the app stops working on that number',
     ],
   },
   {
@@ -57,6 +57,45 @@ const limits: Array<[string, string, string]> = [
   ['What Meta asks for', 'Nothing extra', 'Business documents such as GST certificate, Udyam or incorporation certificate'],
 ]
 
+/** Key help guides, by slug and plain title: the landing bundle never loads the help centre's registry. */
+const keyGuides: Array<[slug: string, title: string]> = [
+  ['how-setup-works', 'How setup works'],
+  ['connect-whatsapp-number', 'Connect your number'],
+  ['meta-payment-method', 'Add a payment method at Meta'],
+  ['setup-problems', 'Fix setup problems'],
+]
+
+const guideLink =
+  'font-medium text-accent-2 underline decoration-accent-2/40 underline-offset-[3px] hover:decoration-accent-2 touch:inline-flex touch:min-h-11 touch:items-center'
+
+/** One quiet line of step-by-step guides from the help centre. */
+function SetupGuides() {
+  return (
+    <nav
+      aria-labelledby="setup-guides-title"
+      className="mt-8 flex flex-wrap items-baseline gap-x-5 gap-y-1 border-t border-line pt-5 text-[15px] md:mt-10"
+    >
+      <h3 id="setup-guides-title" className="w-full font-semibold text-ink sm:w-auto">
+        Step-by-step guides
+      </h3>
+      <ul className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+        {keyGuides.map(([slug, title]) => (
+          <li key={slug}>
+            <a href={helpHref(slug)} className={guideLink}>
+              {title}
+            </a>
+          </li>
+        ))}
+        <li>
+          <a href={site.links.help} className={guideLink}>
+            See all guides
+          </a>
+        </li>
+      </ul>
+    </nav>
+  )
+}
+
 export function GettingConnected() {
   return (
     <section id="requirements" className="border-t border-line py-16 md:py-28">
@@ -91,6 +130,8 @@ export function GettingConnected() {
             </Reveal>
           ))}
         </SwipeRow>
+
+        <SetupGuides />
 
         <Reveal className="mt-12 grid grid-cols-1 gap-6 md:mt-16 md:gap-10 lg:grid-cols-12">
           <div className="lg:col-span-4">
