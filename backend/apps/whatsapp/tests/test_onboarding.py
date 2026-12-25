@@ -630,6 +630,68 @@ def test_a_number_removed_in_meta_does_not_decide_the_result(
     assert waba.last_error == "Two-step PIN mismatch"
 
 
+@pytest.mark.parametrize(
+    "error", [errors.InvalidParameterError("Gone", code=100), errors.NetworkError("timeout")]
+)
+def test_failing_refresh_of_a_live_number_does_not_block_retrying_another(
+    workspace, user, fake_graph, two_numbers, register_errors, error, monkeypatch
+):
+    """The live number was deleted in Meta, say: its details can't be read any more."""
+    waba = signup(workspace, user)
+    waba.phone_numbers.filter(phone_number_id=OLD_ID).update(
+        registration_status=Registration.REGISTERED
+    )
+    refreshed = []
+    monkeypatch.setattr(refresh_phone_number, "delay", refreshed.append)
+    fake_graph.fail("get_phone_number", error)
+
+    finish_onboarding.delay(str(waba.pk))
+
+    waba.refresh_from_db()
+    numbers = numbers_of(waba)
+    assert waba.onboarding_status == Onboarding.COMPLETED
+    assert numbers[PHONE_ID].registration_status == Registration.REGISTERED
+    assert refreshed == [str(numbers[OLD_ID].pk)]  # Retried on its own, and shown on the number.
+
+
+def test_retrying_the_default_number_keeps_it_the_default(
+    workspace, user, fake_graph, two_numbers, register_errors, django_capture_on_commit_callbacks
+):
+    waba = signup(workspace, user)
+    waba.phone_numbers.filter(phone_number_id=OLD_ID).update(
+        registration_status=Registration.REGISTERED
+    )
+    chosen = numbers_of(waba)[PHONE_ID]
+    assert chosen.is_default is True
+
+    with django_capture_on_commit_callbacks(execute=True):
+        services.retry_registration(chosen)
+
+    chosen.refresh_from_db()
+    assert chosen.registration_status == Registration.REGISTERED
+    assert chosen.is_default is True
+
+
+def test_disconnect_while_subscribing_stops_the_setup(
+    workspace, user, fake_graph, meta_signup, monkeypatch
+):
+    waba = signup(workspace, user)
+    subscribe = type(fake_graph).subscribe_app
+
+    def subscribe_app(self, waba_id):
+        WhatsAppBusinessAccount.objects.filter(pk=waba.pk).update(status=Status.DISCONNECTED)
+        return subscribe(self, waba_id)
+
+    monkeypatch.setattr(type(fake_graph), "subscribe_app", subscribe_app)
+
+    finish_onboarding.delay(str(waba.pk))
+
+    waba.refresh_from_db()
+    assert waba.status == Status.DISCONNECTED
+    assert waba.subscribed_at is None
+    assert registered_ids(fake_graph) == []
+
+
 def test_tasks_queued_by_the_previous_release_still_finish(
     workspace, user, fake_graph, two_numbers, register_errors
 ):

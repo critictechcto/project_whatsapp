@@ -248,6 +248,9 @@ def test_disconnect_in_meta_disconnects_only_that_account(
     campaign.refresh_from_db()
     assert campaign.status == Campaign.Status.PAUSED
     assert "Connect WhatsApp again" in campaign.last_error
+    for text in (campaign.last_error, waba.last_error):
+        assert "PARTNER" not in text  # Meta's event name means nothing to a shop owner.
+    assert "Reconnect required" in waba.last_error
 
     foreign.refresh_from_db()
     assert foreign.is_default is True
@@ -257,6 +260,27 @@ def test_disconnect_in_meta_disconnects_only_that_account(
         assert phone.waba.status == WhatsAppBusinessAccount.Status.ACTIVE
         assert phone.waba.access_token
         assert other_campaign.status == Campaign.Status.RUNNING
+
+
+@pytest.mark.parametrize(
+    ("app_id", "status"),
+    [
+        ("1234567890", WhatsAppBusinessAccount.Status.DISCONNECTED),  # META_APP_ID in tests
+        ("869361281603019", WhatsAppBusinessAccount.Status.ACTIVE),
+    ],
+)
+def test_uninstalling_another_app_does_not_disconnect(deliver, number, app_id, status):
+    campaign = running_campaign(number)
+    payload = partner_event("PARTNER_APP_UNINSTALLED", WABA_ID)
+    payload["entry"][0]["changes"][0]["value"]["waba_info"]["partner_app_id"] = app_id
+
+    deliver(payload)
+
+    number.waba.refresh_from_db()
+    campaign.refresh_from_db()
+    assert number.waba.status == status
+    paused = status == WhatsAppBusinessAccount.Status.DISCONNECTED
+    assert (campaign.status == Campaign.Status.PAUSED) is paused
 
 
 def test_disconnect_event_for_an_unknown_account_is_unroutable(deliver, number):

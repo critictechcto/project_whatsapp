@@ -1,5 +1,6 @@
 """React to Meta webhook events parsed by the webhooks app. Every receiver is idempotent."""
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 
@@ -15,9 +16,11 @@ from common.events import (
 )
 
 from .models import PhoneNumber, WhatsAppBusinessAccount
-from .services import DISCONNECT_EVENTS, digits_only, is_outdated_disconnect
+from .services import DISCONNECT_EVENTS, digits_only, is_irrelevant_disconnect
 
 Status = WhatsAppBusinessAccount.Status
+
+logger = logging.getLogger(__name__)
 
 RESTRICT_EVENTS = frozenset({"ACCOUNT_VIOLATION", "ACCOUNT_RESTRICTION"})
 NOTE_EVENTS = frozenset({"VERIFIED_ACCOUNT", "BUSINESS_VERIFICATION_STATUS_UPDATE"})
@@ -60,7 +63,8 @@ def _account_status(waba: WhatsAppBusinessAccount, event: AccountUpdate) -> tupl
     completed = waba.onboarding_status == WhatsAppBusinessAccount.OnboardingStatus.COMPLETED
     recovered = Status.ACTIVE if completed else Status.PENDING
     if name in DISCONNECT_EVENTS:
-        return Status.DISCONNECTED, f"Meta account update: {name}. Reconnect required"
+        logger.info("WABA %s disconnected by Meta event %s", waba.waba_id, name)
+        return Status.DISCONNECTED, "This account was disconnected in Meta. Reconnect required"
     if name == "DISABLED_UPDATE":
         ban_info = _value(event.payload, "ban_info")
         ban_state = str(ban_info.get("waba_ban_state", "")) if isinstance(ban_info, Mapping) else ""
@@ -93,7 +97,7 @@ def on_account_updated(sender, event: AccountUpdate, **kwargs) -> None:
         return
     if waba.status == Status.DISCONNECTED:
         return  # Only a new Embedded Signup brings a disconnected account back.
-    if is_outdated_disconnect(waba, event):
+    if is_irrelevant_disconnect(waba, event):
         return
     change = _account_status(waba, event)
     if change is None:

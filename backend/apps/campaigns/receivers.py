@@ -7,7 +7,7 @@ from typing import Any
 from django.dispatch import receiver
 
 from apps.whatsapp.models import PhoneNumber, WhatsAppBusinessAccount
-from apps.whatsapp.services import DISCONNECT_EVENTS, digits_only, is_outdated_disconnect
+from apps.whatsapp.services import DISCONNECT_EVENTS, digits_only, is_irrelevant_disconnect
 from common.events import (
     AccountUpdate,
     MessageDeliveryUpdated,
@@ -134,7 +134,7 @@ def on_account_updated(sender, event: AccountUpdate, **kwargs) -> None:
     waba = WhatsAppBusinessAccount.objects.filter(
         workspace_id=event.workspace_id, waba_id=event.waba_id
     ).first()
-    if waba is None or is_outdated_disconnect(waba, event):
+    if waba is None or is_irrelevant_disconnect(waba, event):
         return
     campaign_ids = Campaign.objects.filter(
         workspace_id=event.workspace_id,
@@ -144,8 +144,8 @@ def on_account_updated(sender, event: AccountUpdate, **kwargs) -> None:
     name = str(event.event).upper()
     if name in DISCONNECT_EVENTS:
         reason = (
-            f"Your WhatsApp Business Account was disconnected on Meta's side ({name}). Sending "
-            "was paused. Connect WhatsApp again, then resume."
+            "Your WhatsApp Business Account was disconnected in Meta. Sending was paused. "
+            "Connect WhatsApp again, then resume."
         )
     else:
         reason = (

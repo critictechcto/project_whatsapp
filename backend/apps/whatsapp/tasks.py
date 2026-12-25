@@ -100,12 +100,14 @@ def finish_onboarding(self, waba_pk: str, chosen_phone_pk: str | None = None) ->
             if waba.subscribed_at is None:
                 _update(waba, onboarding_status=statuses.SUBSCRIBING)
                 client.subscribe_app(waba.waba_id)
-                _update(waba, subscribed_at=timezone.now())
+                waba.subscribed_at = timezone.now()
+                if not _set_result(waba, subscribed_at=waba.subscribed_at):
+                    return
             if candidates and not services.is_live(candidates[0]):
                 _update(waba, onboarding_status=statuses.REGISTERING)
             live, refused = _bring_one_live(candidates, client)
             if live is not None:
-                services.sync_phone_number(live, client)
+                _sync_live_number(live, client)
         except GraphAPIError as exc:
             if exc.retryable and can_retry:
                 raise self.retry(
@@ -121,14 +123,24 @@ def finish_onboarding(self, waba_pk: str, chosen_phone_pk: str | None = None) ->
         )
         if not completed:
             return
-        if live is not None:
-            services.replace_unusable_default(waba, live)
         for phone in phones:
             if phone != live and services.is_live(phone):
                 refresh_phone_number.delay(str(phone.pk))
         to_register = [phone for phone in to_register if phone not in refused]
 
     _register_other_numbers(self, to_register, client, can_retry=can_retry)
+    services.replace_failed_default(waba)
+
+
+def _sync_live_number(phone: PhoneNumber, client) -> None:
+    """Refresh the deciding number's details. It can already send, so only a dead token (which
+    affects the whole account) fails the setup; anything else is retried for the number alone."""
+    try:
+        services.sync_phone_number(phone, client)
+    except TokenInvalidError:
+        raise
+    except GraphAPIError:
+        refresh_phone_number.delay(str(phone.pk))
 
 
 def _fail_onboarding(

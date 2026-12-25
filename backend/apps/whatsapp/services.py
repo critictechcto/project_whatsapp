@@ -2,6 +2,7 @@
 
 import re
 import secrets
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -304,11 +305,14 @@ def register_phone_number(phone: PhoneNumber, client: GraphClient) -> None:
     phone.save(update_fields=["registration_status", "last_error", "updated_at"])
 
 
-def replace_unusable_default(waba: WhatsAppBusinessAccount, live: PhoneNumber) -> None:
-    """Make ``live`` the default when the default is a number of ``waba`` that can't send."""
-    default = PhoneNumber.objects.filter(waba=waba, is_default=True).first()
-    if default is not None and not is_live(default):
-        set_default_phone_number(live)
+def replace_failed_default(waba: WhatsAppBusinessAccount) -> None:
+    """Move the default to a number that can send when Meta refused the default one."""
+    phones = list(PhoneNumber.objects.filter(waba=waba))
+    failed = PhoneNumber.RegistrationStatus.FAILED
+    if any(p.is_default and not is_live(p) and p.registration_status == failed for p in phones):
+        live = next(filter(is_live, phones), None)
+        if live is not None:
+            set_default_phone_number(live)
 
 
 def sync_phone_number(phone: PhoneNumber, client: GraphClient | None = None) -> PhoneNumber:
@@ -320,16 +324,20 @@ def sync_phone_number(phone: PhoneNumber, client: GraphClient | None = None) -> 
     return phone
 
 
-def is_outdated_disconnect(waba: WhatsAppBusinessAccount, event: AccountUpdate) -> bool:
-    """A disconnect from before the current connection: a late Meta retry, or an old delivery
-    reprocessed after the customer reconnected. ``subscribed_at`` is when Meta last accepted our
-    access to the account."""
-    return bool(
-        event.event.upper() in DISCONNECT_EVENTS
-        and event.occurred_at
-        and waba.subscribed_at
-        and event.occurred_at < waba.subscribed_at
-    )
+def is_irrelevant_disconnect(waba: WhatsAppBusinessAccount, event: AccountUpdate) -> bool:
+    """A disconnect that isn't about our current connection.
+
+    Either another app was uninstalled, or it happened before the current connection: a late Meta
+    retry, or an old delivery reprocessed after the customer reconnected. ``subscribed_at`` is when
+    Meta last accepted our access; it is empty for the seconds a reconnect takes to subscribe.
+    """
+    if event.event.upper() not in DISCONNECT_EVENTS:
+        return False
+    waba_info = event.payload.get("waba_info")
+    app_id = waba_info.get("partner_app_id") if isinstance(waba_info, Mapping) else None
+    if app_id and settings.META_APP_ID and str(app_id) != str(settings.META_APP_ID):
+        return True
+    return bool(event.occurred_at and waba.subscribed_at and event.occurred_at < waba.subscribed_at)
 
 
 def mark_reconnect_required(waba: WhatsAppBusinessAccount) -> None:
