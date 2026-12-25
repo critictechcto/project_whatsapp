@@ -96,6 +96,13 @@ describe('Embedded Signup launcher', () => {
     expect(error).toMatchObject({ metaMessage: 'This number is in use.', code: '3441070', sessionId: 'abc-123' })
   })
 
+  it('reads error details sent with a cancel event too', async () => {
+    const { outcome, close } = await launch()
+    post('CANCEL', { error_message: 'This number is in use.', error_code: 3441070, session_id: 'abc-123' })
+    close()
+    expect((await outcome).error).toMatchObject({ name: 'EmbeddedSignupFailed', code: '3441070' })
+  })
+
   it('still connects when the person gets past an error', async () => {
     const { outcome, finish } = await launch()
     post('ERROR', { error_message: 'Wrong code', error_code: 1 })

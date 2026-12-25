@@ -4,6 +4,7 @@ import { EmbeddedSignupCancelled, EmbeddedSignupFailed, EmbeddedSignupUnfinished
 import { ids } from '../../../mocks/seed'
 import { findDialog, renderDashboard, signIn } from '../../../test/render'
 import { whatsappState } from './mockState'
+import { accountsRefetchInterval } from './queries'
 
 const launch = vi.hoisted(() => vi.fn())
 const signupResult = {
@@ -81,6 +82,26 @@ describe('WhatsApp', () => {
     expect(dialog.queryByText(/90000 00001/)).not.toBeInTheDocument()
     expect(dialog.getByText(/Without a payment method there, Meta stops delivering messages/)).toBeInTheDocument()
     expect(dialog.getByRole('link', { name: /Open WhatsApp Manager/ })).toHaveAttribute('href', 'https://business.facebook.com/wa/manage/')
+  })
+
+  it('stops waiting when the account is disconnected during setup', async () => {
+    const { dialog } = await startSignup()
+    await vi.waitFor(() => expect(whatsappState().accounts.some((account) => account.waba_id === signupResult.waba_id)).toBe(true))
+    const account = whatsappState().accounts.find((candidate) => candidate.waba_id === signupResult.waba_id)!
+    account.status = 'disconnected'
+    expect(await dialog.findByText('WhatsApp was disconnected', {}, { timeout: 5_000 })).toBeInTheDocument()
+    expect(dialog.getByRole('button', { name: 'Start again' })).toBeEnabled()
+  })
+
+  it('keeps checking while a number is being registered, but not for ever', () => {
+    const now = Date.parse('2026-12-25T10:00:00Z')
+    const number = { registration_status: 'pending', is_coexistence: false, updated_at: '2026-12-25T09:50:00Z' } as const
+    const account = { status: 'active', onboarding_status: 'completed', phone_numbers: [number] } as const
+    expect(accountsRefetchInterval([{ ...account, onboarding_status: 'registering' }], now)).toBe(3000)
+    expect(accountsRefetchInterval([account], now)).toBe(10_000)
+    expect(accountsRefetchInterval([account], now + 3_600_000)).toBe(false)
+    expect(accountsRefetchInterval([{ ...account, phone_numbers: [{ ...number, registration_status: 'failed' }] }], now)).toBe(false)
+    expect(accountsRefetchInterval([{ ...account, status: 'disconnected', onboarding_status: 'registering' }], now)).toBe(false)
   })
 
   it('says to click the last button when the window was closed on the final screen', async () => {

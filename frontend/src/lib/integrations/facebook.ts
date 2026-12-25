@@ -146,11 +146,11 @@ const realLauncher: EmbeddedSignupLauncher = {
           return
         }
         if (payload?.type !== 'WA_EMBEDDED_SIGNUP') return
-        if (payload.event === 'CANCEL') {
+        if (payload.event === 'ERROR' || (payload.event === 'CANCEL' && (payload.data?.error_code || payload.data?.error_message))) {
+          failure = new EmbeddedSignupFailed(payload.data)
+        } else if (payload.event === 'CANCEL') {
           cancelled = true
           cancelledStep = payload.data?.current_step ?? null
-        } else if (payload.event === 'ERROR') {
-          failure = new EmbeddedSignupFailed(payload.data)
         } else if (payload.event === 'FINISH' || payload.event === 'FINISH_ONLY_WABA') {
           session = payload.data ?? null
           failure = null // The person got past it.

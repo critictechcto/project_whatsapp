@@ -16,7 +16,7 @@ import { EmailVerificationNotice } from '../auth/EmailVerificationNotice'
 import { actionErrorMessage } from '../settings/ui/hooks'
 import { Notice } from '../settings/ui/Notice'
 import { setupSteps, signupErrorAdvice, type SetupStepState } from './meta'
-import { useSignupConfig, whatsappKeys } from './queries'
+import { isOnboardingInProgress, useSignupConfig, whatsappKeys } from './queries'
 
 type Phase =
   | { kind: 'intro'; message?: string }
@@ -231,17 +231,14 @@ function SetupProgress({ accountId, phoneNumberId, onClose, onRetry }: SetupProg
     queryKey: whatsappKeys.detail(workspaceId, accountId),
     queryFn: async ({ signal }) => {
       const data = await unwrap(api.GET('/api/v1/whatsapp/accounts/{id}/', { params: { path: { id: accountId } }, signal }))
-      if ((data.onboarding_status === 'completed' || data.onboarding_status === 'failed') && !refreshed.current) {
+      if (!isOnboardingInProgress(data) && !refreshed.current) {
         // Refresh everything that lists numbers (inbox, campaigns, usage) once setup settles.
         refreshed.current = true
         void queryClient.invalidateQueries({ queryKey: queryKeys.workspace(workspaceId) })
       }
       return data
     },
-    refetchInterval: (query) => {
-      const status = query.state.data?.onboarding_status
-      return status === 'completed' || status === 'failed' ? false : 1500
-    },
+    refetchInterval: (query) => (query.state.data && !isOnboardingInProgress(query.state.data) ? false : 1500),
   })
 
   const status = account.data?.onboarding_status ?? null
@@ -252,7 +249,9 @@ function SetupProgress({ accountId, phoneNumberId, onClose, onRetry }: SetupProg
     numbers.find((candidate) => candidate.phone_number_id === phoneNumberId) ??
     numbers.find((candidate) => candidate.registration_status === 'registered')
 
-  if (status === 'completed') {
+  const disconnected = account.data?.status === 'disconnected'
+
+  if (status === 'completed' && !disconnected) {
     return (
       <div className="flex flex-col gap-4">
         <Steps steps={steps} />
@@ -286,11 +285,13 @@ function SetupProgress({ accountId, phoneNumberId, onClose, onRetry }: SetupProg
     )
   }
 
-  if (status === 'failed') {
+  if (status === 'failed' || disconnected) {
     return (
       <div className="flex flex-col gap-4">
-        <Notice tone="danger" role="alert" title="Setup didn't finish">
-          {account.data?.last_error || 'Meta returned an error while setting up the number.'}
+        <Notice tone="danger" role="alert" title={disconnected ? 'WhatsApp was disconnected' : "Setup didn't finish"}>
+          {disconnected
+            ? 'The account was disconnected before setup finished. Please start again.'
+            : account.data?.last_error || 'Meta returned an error while setting up the number.'}
         </Notice>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>

@@ -29,6 +29,7 @@ function toAccount(account: MockAccount): Schemas['WhatsAppBusinessAccount'] {
 
 /** Advances an in-progress setup by one step. */
 function advance(account: MockAccount) {
+  if (account.status === 'disconnected') return
   const now = nowIso()
   if (account.onboarding_status === 'code_exchanged' || account.onboarding_status === 'subscribing') {
     account.onboarding_status = 'registering'
