@@ -1,7 +1,17 @@
 import { screen, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { EmbeddedSignupCancelled, EmbeddedSignupFailed, EmbeddedSignupUnfinished } from '../../../lib/integrations/facebook'
 import { ids } from '../../../mocks/seed'
 import { findDialog, renderDashboard, signIn } from '../../../test/render'
+import { whatsappState } from './mockState'
+
+const launch = vi.hoisted(() => vi.fn())
+const signupResult = {
+  code: 'test-code',
+  waba_id: '109283746501928',
+  phone_number_id: '110293847561029',
+  business_id: '564738291056473',
+}
 
 // Tests run in live API mode, so replace the Facebook SDK with a launcher that succeeds at once.
 vi.mock('../../../lib/integrations/facebook', async (importOriginal) => {
@@ -11,17 +21,26 @@ vi.mock('../../../lib/integrations/facebook', async (importOriginal) => {
     useFacebookSdk: () => ({
       ready: true,
       error: null,
-      launcher: {
-        launch: async () => ({
-          code: 'test-code',
-          waba_id: '109283746501928',
-          phone_number_id: '110293847561029',
-          business_id: '564738291056473',
-        }),
-      },
+      launcher: { launch },
     }),
   }
 })
+
+beforeEach(() => {
+  launch.mockReset().mockResolvedValue(signupResult)
+})
+
+/** Opens the dialog and starts Meta's signup. */
+async function startSignup() {
+  signIn()
+  const { user } = renderDashboard(`/app/w/${ids.kaveriClinic}/whatsapp`)
+  await user.click(await screen.findByRole('button', { name: 'Connect WhatsApp' }))
+  const dialog = await findDialog({ name: 'Connect WhatsApp' })
+  const start = within(dialog).getByRole('button', { name: 'Continue with Facebook' })
+  await vi.waitFor(() => expect(start).toBeEnabled())
+  await user.click(start)
+  return { user, dialog: within(dialog) }
+}
 
 describe('WhatsApp', () => {
   it('shows connected numbers with quality and limits', async () => {
@@ -47,5 +66,55 @@ describe('WhatsApp', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Done' }))
 
     expect(await screen.findByText('Kaveri Dental Clinic', { selector: 'h2, h3' })).toBeInTheDocument()
+  })
+
+  it('names the chosen number and asks for a payment method with Meta once connected', async () => {
+    const { dialog } = await startSignup()
+    await vi.waitFor(() => expect(whatsappState().numbers.some((number) => number.phone_number_id === signupResult.phone_number_id)).toBe(true))
+    // An older number on the same account, listed first and not registered.
+    const numbers = whatsappState().numbers
+    const chosen = numbers.find((number) => number.phone_number_id === signupResult.phone_number_id)!
+    numbers.unshift({ ...chosen, id: 'older-number', phone_number_id: '1', display_phone_number: '+91 90000 00001', is_default: false })
+
+    expect(await dialog.findByText('WhatsApp is connected', {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(dialog.getByText(new RegExp(chosen.display_phone_number.replace('+', '\\+')))).toBeInTheDocument()
+    expect(dialog.queryByText(/90000 00001/)).not.toBeInTheDocument()
+    expect(dialog.getByText(/Without a payment method there, Meta stops delivering messages/)).toBeInTheDocument()
+    expect(dialog.getByRole('link', { name: /Open WhatsApp Manager/ })).toHaveAttribute('href', 'https://business.facebook.com/wa/manage/')
+  })
+
+  it('says to click the last button when the window was closed on the final screen', async () => {
+    launch.mockRejectedValue(new EmbeddedSignupUnfinished())
+    const { dialog } = await startSignup()
+    expect(await dialog.findByText(/Meta finished its part, but the window was closed too early.*click the last button/)).toBeInTheDocument()
+    expect(dialog.queryByText(/nothing was connected/)).not.toBeInTheDocument()
+    expect(dialog.getByRole('button', { name: 'Continue with Facebook' })).toBeEnabled()
+  })
+
+  it('keeps the message for a real cancel', async () => {
+    launch.mockRejectedValue(new EmbeddedSignupCancelled('PHONE_NUMBER_SETUP'))
+    const { dialog } = await startSignup()
+    expect(await dialog.findByText(/closed before signup finished, so nothing was connected/)).toBeInTheDocument()
+  })
+
+  it.each([3441070, 3441072])('explains a number that is already on WhatsApp (%i)', async (code) => {
+    launch.mockRejectedValue(new EmbeddedSignupFailed({ error_message: 'Raw text from Meta', error_code: code, session_id: 'abc-123' }))
+    const { dialog } = await startSignup()
+    const alert = await dialog.findByRole('alert')
+    expect(alert).toHaveTextContent('This number is already on WhatsApp')
+    expect(alert).toHaveTextContent(/Use another number.*back up your chats, delete the WhatsApp account on that number, wait a few minutes/)
+    expect(alert).toHaveTextContent(`error code ${code}`)
+    expect(alert).toHaveTextContent('session ID abc-123')
+    expect(alert).not.toHaveTextContent('Raw text from Meta')
+    expect(dialog.getByRole('button', { name: 'Try again' })).toBeEnabled()
+  })
+
+  it("shows other Meta errors as plain text with the code", async () => {
+    launch.mockRejectedValue(new EmbeddedSignupFailed({ error_message: '<img src=x> Portfolio limit reached', error_code: 3441110 }))
+    const { dialog } = await startSignup()
+    const alert = await dialog.findByRole('alert')
+    expect(alert).toHaveTextContent("Meta's message: <img src=x> Portfolio limit reached")
+    expect(alert.querySelector('img')).toBeNull()
+    expect(alert).toHaveTextContent('error code 3441110')
   })
 })

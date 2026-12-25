@@ -58,6 +58,25 @@ export const onboardingBadges: Record<Schemas['WabaOnboardingStatusEnum'], { lab
   failed: { label: 'Setup failed', tone: 'red' },
 }
 
+/**
+ * Plain advice for errors Meta shows in its signup window, by Meta's error code. The codes mean the
+ * number is on WhatsApp or the WhatsApp Business app, which UpChatz can't connect as it is.
+ */
+const numberInUse = {
+  title: 'This number is already on WhatsApp',
+  advice:
+    'Use another number that isn’t on WhatsApp or the WhatsApp Business app. Or, to use this one, back up your chats, delete the WhatsApp account on that number, wait a few minutes and try again.',
+}
+const signupErrors: Record<string, { title: string; advice: string }> = {
+  '3441069': numberInUse,
+  '3441070': numberInUse,
+  '3441072': numberInUse,
+}
+
+export function signupErrorAdvice(code: string): { title: string; advice: string } | null {
+  return Object.hasOwn(signupErrors, code) ? signupErrors[code] : null
+}
+
 export type SetupStepState = 'done' | 'current' | 'pending'
 
 /** Progress steps after Meta's signup window closes, driven by `onboarding_status`. */
