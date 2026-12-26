@@ -44,15 +44,15 @@ export default function NumberAlreadyOnWhatsapp() {
         <p>This works the same for WhatsApp and for the WhatsApp Business app.</p>
         <Steps label="Free the number">
           <Step title="Back up your chats" see="a recent backup in the app’s chat backup settings.">
-            <p>In the app’s settings, back up your chats, so you keep a copy of your history.</p>
+            <p>In the app’s settings (usually Settings, Chats, Chat backup), back up your chats, so you keep a copy.</p>
           </Step>
           <Step
             title="Delete the WhatsApp account on that number"
             see="the app asking you to register a number, as if newly installed."
           >
             <p>
-              In the app, open <Ui>Settings</Ui>, then <Ui>Account</Ui>, then <Ui>Delete my account</Ui>, and confirm with
-              the phone number.
+              In the app, open <Ui>Settings</Ui>, then <Ui>Account</Ui>, then <Ui>Delete my account</Ui> (the same menu in
+              most versions), and confirm with the phone number.
             </p>
           </Step>
           <Step title="Wait a few minutes" see={`Meta accepting the number when you connect it to ${site.name}.`}>
@@ -77,6 +77,25 @@ export default function NumberAlreadyOnWhatsapp() {
           <p>
             The account was deleted only a moment ago, or not at all. Wait a few minutes after deleting it and try again.
             Check that no phone has registered the number on the app again.
+          </p>
+        </Problem>
+        <Problem title="Setup didn’t finish because of a two-step verification PIN">
+          <p>
+            A number that already has a different two-step verification PIN can fail to connect (Meta error 133005). Turn
+            the PIN off first, then connect again:
+          </p>
+          <List>
+            <li>
+              If the number is still on the WhatsApp or WhatsApp Business app, the setting is usually in the app under{' '}
+              <Ui>Settings</Ui>, <Ui>Account</Ui>, <Ui>Two-step verification</Ui>.
+            </li>
+            <li>
+              If it was used with the WhatsApp Business Platform before, open WhatsApp Manager, then <Ui>Account tools</Ui>,{' '}
+              <Ui>Phone numbers</Ui>, the number and <Ui>Two-step verification</Ui>. No such tab means there is no PIN.
+            </li>
+          </List>
+          <p>
+            More: <GuideLink slug="setup-problems" hash="number-and-code" />.
           </p>
         </Problem>
         <Problem title="Meta says the number is connected to another provider">
