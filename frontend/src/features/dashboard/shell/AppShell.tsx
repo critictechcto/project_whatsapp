@@ -1,6 +1,7 @@
 import { useCallback, useState, type ReactNode } from 'react'
 import { Menu } from 'lucide-react'
 import { Drawer } from '../../../components/app'
+import { Logo } from '../../../components/ui/Logo'
 import { cn } from '../../../lib/cn'
 import { site } from '../../../config/site'
 import { useWorkspace } from '../../../lib/workspace'
@@ -65,7 +66,7 @@ function ShellFrame({ children }: { children: ReactNode }) {
       <RouteProgress />
 
       <aside className="hidden w-64 shrink-0 flex-col border-r border-line bg-paper px-3 py-4 lg:sticky lg:top-0 lg:flex lg:h-[calc(100dvh-var(--demo-banner-height,0px))]">
-        <p className="mb-3 shrink-0 px-2.5 font-display text-lg font-semibold tracking-[-0.02em] text-ink">{site.name}</p>
+        <Logo className="mb-3 ml-2.5 mt-1" />
         <SidebarContent className="min-h-0 flex-1" />
       </aside>
 

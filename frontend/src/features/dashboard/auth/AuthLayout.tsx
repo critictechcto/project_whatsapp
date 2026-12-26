@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
-import { site } from '../../../config/site'
+import { Logo } from '../../../components/ui/Logo'
 
 type AuthLayoutProps = {
   title: string
@@ -13,8 +13,8 @@ export function AuthLayout({ title, description, children, footer }: AuthLayoutP
   return (
     <div className="flex min-h-dvh flex-col bg-paper">
       <header className="px-5 py-5 sm:px-8">
-        <a href={import.meta.env.BASE_URL} className="font-display text-lg font-semibold tracking-[-0.02em] text-ink">
-          {site.name}
+        <a href={import.meta.env.BASE_URL} className="inline-flex py-1">
+          <Logo />
         </a>
       </header>
       <main className="flex flex-1 items-start justify-center px-4 pb-16 pt-6 sm:pt-14">

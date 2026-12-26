@@ -1,4 +1,4 @@
-import { site } from '../../../config/site'
+import { Logo } from '../../../components/ui/Logo'
 import { DrawnButton, DrawnField, Highlight, Screen } from './Screen'
 
 /**
@@ -9,7 +9,7 @@ export function SignUpScreen() {
   return (
     <Screen address="app.upchatz.com/app/register" className="mx-auto max-w-[26rem]">
       <div className="bg-paper px-4 pb-5 pt-3">
-        <p className="font-display text-[14px] font-semibold tracking-[-0.02em] text-ink">{site.name}</p>
+        <Logo className="h-[22px] w-auto" />
         <div className="mx-auto mt-3 max-w-[19rem]">
           <p className="font-display text-[18px] font-semibold tracking-[-0.02em] text-ink">Create your account</p>
           <p className="mt-1 text-[12px] leading-snug text-muted">
