@@ -126,7 +126,6 @@ def account_event(waba, event, **payload):
             {"restriction_info": [{"restriction_type": "RESTRICTED_ADD_PHONE_NUMBER_ACTION"}]},
             Status.RESTRICTED,
         ),
-        ("PARTNER_REMOVED", {}, Status.DISCONNECTED),
     ],
 )
 def test_account_update_maps_status(waba, event, payload, status):
@@ -154,6 +153,7 @@ def test_partner_removed_clears_token_and_default(waba):
 
     waba.refresh_from_db()
     phone.refresh_from_db()
+    assert waba.status == Status.DISCONNECTED
     assert waba.access_token == ""
     assert "Reconnect required" in waba.last_error
     assert phone.is_default is False

@@ -17,6 +17,28 @@ export class EmbeddedSignupCancelled extends Error {
   }
 }
 
+/** Meta's setup finished, but its window was closed without the last click, so there is no code to connect with. */
+export class EmbeddedSignupUnfinished extends Error {
+  constructor() {
+    super("Meta's window was closed before the last step.")
+    this.name = 'EmbeddedSignupUnfinished'
+  }
+}
+
+/** An error Meta showed in its window. `metaMessage` is Meta's text: cleaned and shortened, but only ever plain text. */
+export class EmbeddedSignupFailed extends Error {
+  readonly metaMessage: string
+  readonly code: string
+  readonly sessionId: string
+  constructor(data: SessionInfo['data']) {
+    super('Meta reported an error during WhatsApp signup.')
+    this.name = 'EmbeddedSignupFailed'
+    this.metaMessage = plainText(data?.error_message, 300)
+    this.code = reference(data?.error_code)
+    this.sessionId = reference(data?.session_id)
+  }
+}
+
 export interface EmbeddedSignupLauncher {
   /** Opens Meta's Embedded Signup popup. Must be called from a click handler (popup blockers). */
   launch(config: SignupConfig): Promise<EmbeddedSignupResult>
@@ -37,7 +59,35 @@ declare global {
   }
 }
 
-type SessionInfo = { type?: string; event?: string; data?: { phone_number_id?: string; waba_id?: string; business_id?: string; current_step?: string } }
+type SessionInfo = {
+  type?: string
+  event?: string
+  data?: {
+    phone_number_id?: string
+    waba_id?: string
+    business_id?: string
+    current_step?: string
+    error_message?: unknown
+    error_code?: unknown
+    session_id?: unknown
+  }
+}
+
+/** One line without control or text-direction characters, at most `max` characters. */
+function plainText(value: unknown, max: number): string {
+  if (typeof value !== 'string') return ''
+  const text = value.replace(/[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]+/gu, ' ').replace(/\s+/g, ' ').trim()
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text
+}
+
+/** An error code or session id for support, or '' when it doesn't look like one. */
+function reference(value: unknown): string {
+  const text = typeof value === 'number' || typeof value === 'string' ? String(value) : ''
+  return /^[\w.:-]{1,100}$/.test(text) ? text : ''
+}
+
+/** How long to wait for Meta's last event when its window closes without a code. */
+const CLOSED_GRACE_MS = 1000
 
 let initialisedAppId: string | null = null
 
@@ -59,8 +109,21 @@ const realLauncher: EmbeddedSignupLauncher = {
     return new Promise<EmbeddedSignupResult>((resolve, reject) => {
       let session: SessionInfo['data'] | null = null
       let code: string | null = null
+      let cancelled = false
       let cancelledStep: string | null = null
+      let failure: EmbeddedSignupFailed | null = null
+      let closed = false
       let settled = false
+
+      const fail = (error: Error) => {
+        if (settled) return
+        settled = true
+        window.removeEventListener('message', onMessage)
+        reject(error)
+      }
+
+      /** The window closed without a code: the events Meta sent say why. */
+      const failClosed = () => fail(failure ?? (session ? new EmbeddedSignupUnfinished() : new EmbeddedSignupCancelled(cancelledStep)))
 
       const finish = () => {
         if (settled || !code || !session?.waba_id) return
@@ -82,12 +145,18 @@ const realLauncher: EmbeddedSignupLauncher = {
         } catch {
           return
         }
-        if (payload.type !== 'WA_EMBEDDED_SIGNUP') return
-        if (payload.event === 'CANCEL') cancelledStep = payload.data?.current_step ?? null
-        if (payload.event === 'FINISH' || payload.event === 'FINISH_ONLY_WABA') {
+        if (payload?.type !== 'WA_EMBEDDED_SIGNUP') return
+        if (payload.event === 'ERROR' || (payload.event === 'CANCEL' && (payload.data?.error_code || payload.data?.error_message))) {
+          failure = new EmbeddedSignupFailed(payload.data)
+        } else if (payload.event === 'CANCEL') {
+          cancelled = true
+          cancelledStep = payload.data?.current_step ?? null
+        } else if (payload.event === 'FINISH' || payload.event === 'FINISH_ONLY_WABA') {
           session = payload.data ?? null
+          failure = null // The person got past it.
           finish()
-        }
+        } else return
+        if (closed) failClosed()
       }
       window.addEventListener('message', onMessage)
 
@@ -95,25 +164,24 @@ const realLauncher: EmbeddedSignupLauncher = {
         (response) => {
           code = response.authResponse?.code ?? null
           if (!code) {
-            settled = true
-            window.removeEventListener('message', onMessage)
-            reject(new EmbeddedSignupCancelled(cancelledStep))
+            closed = true
+            if (session || failure || cancelled) failClosed()
+            else setTimeout(failClosed, CLOSED_GRACE_MS)
             return
           }
           // The session-info message can arrive after the login callback.
           finish()
-          setTimeout(() => {
-            if (settled) return
-            settled = true
-            window.removeEventListener('message', onMessage)
-            reject(new Error('Meta did not return the WhatsApp Business Account. Please try again.'))
-          }, 10_000)
+          setTimeout(
+            () => fail(failure ?? new Error('Meta did not return the WhatsApp Business Account. Please try again.')),
+            10_000,
+          )
         },
         {
           config_id: config.config_id,
           response_type: 'code',
           override_default_response_type: true,
-          extras: { setup: {}, sessionInfoVersion: '3' },
+          // v5 returns no `waba_id`, so stay on v4. Meta ignores `sessionInfoVersion` in v4.
+          extras: { version: 'v4', setup: {} },
         },
       )
     })

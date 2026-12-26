@@ -87,8 +87,19 @@ def parse_payload(payload: Any) -> list[ParsedChange]:
             if parser is None:
                 logger.info("Ignoring unsupported webhook field %r (WABA %s)", field_name, waba_id)
                 continue
+            if field_name == "account_update":
+                value_waba_id = account_update_waba_id(value) or waba_id
+                items.extend(parser(value_waba_id, value, occurred_at=_entry_time(entry)))
+                continue
             items.extend(parser(waba_id, value))
     return items
+
+
+def _entry_time(entry: Mapping[str, Any]) -> datetime | None:
+    try:
+        return parse_timestamp(entry.get("time"))
+    except MalformedItem:
+        return None
 
 
 def _list(value: Any) -> list[Mapping[str, Any]]:
@@ -314,7 +325,7 @@ def parse_error(error: Mapping[str, Any]) -> events.MetaError:
     )
 
 
-# --- WABA-level fields (routed by entry.id) -------------------------------------------------
+# --- WABA-level fields (routed by entry.id, except account updates about a partner) ---------
 
 
 def _template_identity(value: Mapping[str, Any]) -> dict[str, str]:
@@ -326,7 +337,7 @@ def _template_identity(value: Mapping[str, Any]) -> dict[str, str]:
 
 
 def _single(field_name: str, event_class: type, signal: Signal, build_fields):
-    def parse(waba_id: str, value: Mapping[str, Any]) -> list[ParsedChange]:
+    def parse(waba_id: str, value: Mapping[str, Any], **extra: Any) -> list[ParsedChange]:
         if not waba_id:
             logger.warning("Webhook %r change without entry.id; skipping", field_name)
             return []
@@ -341,7 +352,7 @@ def _single(field_name: str, event_class: type, signal: Signal, build_fields):
                 signal=signal,
                 waba_id=waba_id,
                 field_name=field_name,
-                fields={"waba_id": waba_id, **fields, "payload": dict(value)},
+                fields={"waba_id": waba_id, **fields, **extra, "payload": dict(value)},
             )
         ]
 
@@ -380,6 +391,18 @@ def phone_number_quality_fields(value: Mapping[str, Any]) -> dict[str, Any]:
         "current_limit": _str_or_none(value.get("current_limit")),
         "old_limit": _str_or_none(value.get("old_limit")),
     }
+
+
+def account_update_waba_id(value: Mapping[str, Any]) -> str | None:
+    """The account an ``account_update`` is about, when the change names it itself.
+
+    In ``PARTNER_ADDED``, ``PARTNER_REMOVED``, ``PARTNER_APP_INSTALLED``,
+    ``PARTNER_APP_UNINSTALLED``, ``AD_ACCOUNT_LINKED`` and ``MM_LITE_TERMS_SIGNED``, Meta sends
+    the partner's business id as ``entry.id`` and the account in ``waba_info.waba_id``. Every
+    other event has no ``waba_info`` and ``entry.id`` is the account.
+    """
+    waba_info = value.get("waba_info")
+    return _str_or_none(waba_info.get("waba_id")) if isinstance(waba_info, Mapping) else None
 
 
 def account_update_fields(value: Mapping[str, Any]) -> dict[str, Any]:

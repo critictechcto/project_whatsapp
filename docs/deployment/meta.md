@@ -61,22 +61,26 @@ This is the popup a business sees when it clicks **Connect WhatsApp** in the das
 2. **Facebook Login for Business → Settings:**
    - **Client OAuth login:** On.
    - **Web OAuth login:** On.
+   - **Enforce HTTPS:** On.
+   - **Embedded browser OAuth login:** On.
+   - **Use Strict Mode for redirect URIs:** On.
    - **Login with the JavaScript SDK:** On.
    - **Valid OAuth redirect URIs:** `https://app.upchatz.com/`
    - **Allowed domains for the JavaScript SDK:** `https://app.upchatz.com`
    - Save.
 3. **Facebook Login for Business → Configurations → Create configuration:**
    - Name: `UpChatz Embedded Signup`.
-   - Login variation: **General**. Then choose the **WhatsApp Embedded Signup** template (it may be called *"WhatsApp Embedded Signup configuration with 60 expiration token"* or similar).
-   - Access token: **System-user access token** if offered; otherwise the default.
-   - Assets: **WhatsApp accounts**.
-   - Permissions: `whatsapp_business_management` and `whatsapp_business_messaging`. Leave `business_management` and `catalog_management` off for now; they are only for native catalog mode, which comes later.
+   - Login variation: **Embedded Signup** (Meta also calls it *"WhatsApp Embedded Signup"*). Not **General**.
+   - Products: **WhatsApp Cloud API** only. Choosing the products makes this a **version 4** configuration, and Meta then selects the assets and permissions itself.
+   - Check that the permissions include `whatsapp_business_management` and `whatsapp_business_messaging`. The app needs Advanced access for every permission in the list before other businesses can use the window (step 8). `business_management` and `catalog_management` are only for native catalog mode, which comes later.
+   - Access token, if Meta asks: **System-user access token**, with the longest expiry offered.
    - Create it, then copy the **Configuration ID**.
+4. Check it: **WhatsApp → Embedded Signup Builder → Check a launch configuration** (the names may differ), choose the configuration and version **v4**, and fix anything it reports.
 
 - [ ] Facebook Login for Business added and its settings saved.
-- [ ] Embedded Signup configuration created, and the Configuration ID copied.
+- [ ] Embedded Signup configuration created with the **Embedded Signup** login variation, and the Configuration ID copied.
 
-> The dashboard already sends the right Embedded Signup options: code response and `sessionInfoVersion: 3`. The site's Content Security Policy allows Meta's SDK on live builds. Nothing needs to change in the code.
+> The dashboard already sends the right Embedded Signup options: a code response and `extras: { version: 'v4', setup: {} }`. Meta ignores the older `sessionInfoVersion` in version 4, so it isn't sent. Don't move to version 5 without a code change: it doesn't return the WhatsApp account id. The site's Content Security Policy allows Meta's SDK on live builds. Nothing needs to change in the code.
 
 ---
 
@@ -136,7 +140,7 @@ A wrong token returns `Forbidden`, which is correct.
    - `message_template_quality_update`
    - `template_category_update`
    - `phone_number_quality_update`: quality rating and messaging limit changes.
-   - `account_update`: bans, restrictions and business verification changes.
+   - `account_update`: bans, restrictions, business verification changes, and a business removing UpChatz in Meta (UpChatz then marks the account disconnected and pauses its campaigns).
 
 You don't subscribe each customer's WABA yourself. UpChatz does it automatically when a business finishes Embedded Signup, and **Resync** on the dashboard's WhatsApp page repeats it.
 
@@ -149,8 +153,9 @@ You don't subscribe each customer's WABA yourself. UpChatz does it automatically
 
 While the app is in **Development** mode, only people with a role on the app can use Embedded Signup. Add yourself (and any tester) under **App roles → Roles**.
 
-1. Sign in to `https://app.upchatz.com`, open **WhatsApp → Connect WhatsApp**, and finish the Meta popup with your test number (the one from step 0). Create or choose the business and WABA, add the number, and verify it by SMS or call.
-2. Back in the dashboard, the number should show as connected. If it says *pending*, click **Resync**.
+1. Sign in to `https://app.upchatz.com`, open **WhatsApp → Connect WhatsApp**, and finish the Meta popup with your test number (the one from step 0). Log in, enter the number and verify it by SMS or call, choose or create the business and WABA, check the permissions, and click the last button. If you close the window on the last screen, nothing is connected yet: open it again and finish.
+2. Back in the dashboard, the number should show as connected. If it says *pending*, click **Resync**. The number chosen in the popup decides the result: if another number already on the same WABA can't be registered, the account still connects, and that number shows its own error with **Retry registration**.
+   Meta needs a payment method on the WABA (WhatsApp Manager → Payment settings) before it delivers chargeable messages, so add one before step 5.
 3. **Templates:** create a simple UTILITY template and submit it. Within minutes to hours its status should change to **Approved** by itself (this proves `message_template_status_update` webhooks arrive).
 4. **Contacts:** add your personal WhatsApp number as a contact, with opt-in recorded.
 5. **Send:** send the approved template to that contact from a campaign or the inbox. It should arrive on your phone, and the ticks in the inbox should go sent → delivered → read (this proves the `messages` status webhooks).
@@ -167,6 +172,7 @@ While the app is in **Development** mode, only people with a role on the app can
 - `Meta webhook verification rejected`: the verify token doesn't match (step 5 and step 6).
 - Webhooks arrive but nothing updates: wrong `META_APP_SECRET` (signature check fails), or the fields in step 6 aren't subscribed.
 - Popup closes with an error: `app.upchatz.com` is missing from *Allowed domains for the JavaScript SDK* (step 3), or you don't have a role on the app.
+- The dashboard shows an error code after the popup: it is Meta's own code, listed in its [Embedded Signup errors](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/errors). `3441070` and `3441072` mean the number is still on WhatsApp or the WhatsApp Business app. Meta support asks for the code and the session ID.
 - Number stuck on *pending*: click **Resync** on the WhatsApp page. A number still used in the WhatsApp Business app can't be registered.
 
 ---
@@ -212,7 +218,7 @@ Everything below must be ticked before you tell customers to connect:
 
 - [ ] **Business:** portfolio verified; privacy and terms pages final (no draft note).
 - [ ] **App:** Business app with WhatsApp and Facebook Login for Business; domains, icon and contact email set.
-- [ ] **Embedded Signup:** configuration created with `whatsapp_business_management` and `whatsapp_business_messaging`; `app.upchatz.com` in the allowed JS SDK domains.
+- [ ] **Embedded Signup:** version 4 configuration (login variation **Embedded Signup**) with `whatsapp_business_management` and `whatsapp_business_messaging`; `app.upchatz.com` in the allowed JS SDK domains.
 - [ ] **DigitalOcean:** `META_APP_ID`, `META_APP_SECRET`, `META_EMBEDDED_SIGNUP_CONFIG_ID`, `META_WEBHOOK_VERIFY_TOKEN`, `META_GRAPH_API_VERSION` set; `WHATSAPP_GRAPH_CLIENT` is the HTTP client.
 - [ ] **Webhook:** `https://app.upchatz.com/webhooks/meta/` verified; all six fields subscribed.
 - [ ] **Tested:** signup → template approved → sent → delivered/read → inbound reply → STOP, all in the dashboard.

@@ -415,6 +415,48 @@ def test_account_update():
     assert item.fields["payload"]["violation_info"] == {"violation_type": "SCAM"}
 
 
+def test_account_update_routes_by_entry_id_without_waba_info():
+    item = only("account_update.json")
+
+    assert item.waba_id == item.fields["waba_id"] == "102290129340398"
+    assert item.fields["occurred_at"] == datetime.fromtimestamp(1757830750, tz=UTC)
+
+
+def test_partner_removed_routes_by_waba_info_not_the_business_in_entry_id():
+    item = only("account_update_partner_removed.json")
+
+    assert item.waba_id == item.fields["waba_id"] == "980198427658004"
+    assert item.fields["event"] == "PARTNER_REMOVED"
+
+
+@pytest.mark.parametrize("waba_info", [None, "980198427658004", {}, {"waba_id": None}])
+def test_account_update_with_unusable_waba_info_falls_back_to_entry_id(waba_info):
+    payload = load_payload("account_update_partner_removed.json")
+    payload["entry"][0]["changes"][0]["value"]["waba_info"] = waba_info
+
+    [item] = parse_payload(payload)
+
+    assert item.waba_id == "2949482758682047"
+
+
+def test_account_update_without_a_usable_time_still_parses():
+    payload = load_payload("account_update_partner_removed.json")
+    payload["entry"][0]["time"] = "soon"
+
+    [item] = parse_payload(payload)
+
+    assert item.fields["occurred_at"] is None
+
+
+def test_waba_info_is_only_read_on_account_updates():
+    payload = load_payload("template_approved.json")
+    payload["entry"][0]["changes"][0]["value"]["waba_info"] = {"waba_id": "980198427658004"}
+
+    [item] = parse_payload(payload)
+
+    assert item.waba_id == payload["entry"][0]["id"]
+
+
 def test_unknown_field_is_ignored(caplog):
     caplog.set_level("INFO", logger="apps.webhooks.parsers")
 

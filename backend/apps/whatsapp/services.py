@@ -2,6 +2,7 @@
 
 import re
 import secrets
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -11,6 +12,7 @@ from django.utils import timezone
 from rest_framework import exceptions
 
 from apps.billing import entitlements
+from common.events import AccountUpdate
 from common.exceptions import Conflict, UpstreamUnavailable
 from common.phone import InvalidPhoneNumber, normalize_e164
 
@@ -22,6 +24,8 @@ MANAGEMENT_SCOPE = "whatsapp_business_management"
 # Scopes the seller's token needs to create, connect and sync Meta catalogs.
 CATALOG_SCOPES = ("catalog_management", "business_management")
 RECONNECT_REQUIRED = "Reconnect required"
+# ``account_update`` events after which our token no longer reaches the account.
+DISCONNECT_EVENTS = frozenset({"PARTNER_REMOVED", "PARTNER_APP_UNINSTALLED", "ACCOUNT_DELETED"})
 _NON_DIGITS = re.compile(r"\D")
 META_ID = re.compile(r"^\d{1,64}$")
 
@@ -241,17 +245,24 @@ def complete_embedded_signup(
             default.is_default = True
             default.save(update_fields=["is_default", "updated_at"])
 
-        enqueue_finish_onboarding(waba)
+        chosen = next((p for p in phones if p.phone_number_id == phone_number_id), None)
+        # With one number there is nothing to choose between. Leaving the argument out then means a
+        # worker still on the previous release (mid-deploy) can run the task.
+        several = waba.phone_numbers.count() > 1
+        enqueue_finish_onboarding(waba, chosen if several else None)
 
     waba.refresh_from_db()
     return waba
 
 
-def enqueue_finish_onboarding(waba: WhatsAppBusinessAccount) -> None:
+def enqueue_finish_onboarding(
+    waba: WhatsAppBusinessAccount, chosen: PhoneNumber | None = None
+) -> None:
+    """``chosen`` is the number picked in Embedded Signup; it decides the result."""
     from .tasks import finish_onboarding
 
-    waba_pk = str(waba.pk)
-    transaction.on_commit(lambda: finish_onboarding.delay(waba_pk))
+    args = [str(waba.pk)] if chosen is None else [str(waba.pk), str(chosen.pk)]
+    transaction.on_commit(lambda: finish_onboarding.delay(*args))
 
 
 # --- Onboarding steps (used by tasks) ----------------------------------------------------------
@@ -261,13 +272,24 @@ def generate_pin() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
+def is_live(phone: PhoneNumber) -> bool:
+    """Whether the number can send: registered, or shared with the WhatsApp Business app."""
+    return (
+        phone.is_coexistence
+        or phone.registration_status == PhoneNumber.RegistrationStatus.REGISTERED
+    )
+
+
+def mark_registration_failed(phone: PhoneNumber, exc: GraphAPIError) -> None:
+    phone.registration_status = PhoneNumber.RegistrationStatus.FAILED
+    phone.last_error = exc.message or type(exc).__name__
+    phone.save(update_fields=["registration_status", "last_error", "updated_at"])
+
+
 def register_phone_number(phone: PhoneNumber, client: GraphClient) -> None:
     """Register ``phone`` for Cloud API. The PIN is stored (encrypted) before calling Meta, so a
     crash after Meta accepted it can retry with the same PIN."""
-    if (
-        phone.is_coexistence
-        or phone.registration_status == PhoneNumber.RegistrationStatus.REGISTERED
-    ):
+    if is_live(phone):
         return
     if not phone.pin:
         phone.pin = generate_pin()
@@ -276,13 +298,21 @@ def register_phone_number(phone: PhoneNumber, client: GraphClient) -> None:
         client.register_phone(phone.phone_number_id, phone.pin)
     except GraphAPIError as exc:
         if not exc.retryable:
-            phone.registration_status = PhoneNumber.RegistrationStatus.FAILED
-            phone.last_error = exc.message
-            phone.save(update_fields=["registration_status", "last_error", "updated_at"])
+            mark_registration_failed(phone, exc)
         raise
     phone.registration_status = PhoneNumber.RegistrationStatus.REGISTERED
     phone.last_error = ""
     phone.save(update_fields=["registration_status", "last_error", "updated_at"])
+
+
+def replace_failed_default(waba: WhatsAppBusinessAccount) -> None:
+    """Move the default to a number that can send when Meta refused the default one."""
+    phones = list(PhoneNumber.objects.filter(waba=waba))
+    failed = PhoneNumber.RegistrationStatus.FAILED
+    if any(p.is_default and not is_live(p) and p.registration_status == failed for p in phones):
+        live = next(filter(is_live, phones), None)
+        if live is not None:
+            set_default_phone_number(live)
 
 
 def sync_phone_number(phone: PhoneNumber, client: GraphClient | None = None) -> PhoneNumber:
@@ -292,6 +322,22 @@ def sync_phone_number(phone: PhoneNumber, client: GraphClient | None = None) -> 
     phone.last_synced_at = timezone.now()
     phone.save()
     return phone
+
+
+def is_irrelevant_disconnect(waba: WhatsAppBusinessAccount, event: AccountUpdate) -> bool:
+    """A disconnect that isn't about our current connection.
+
+    Either another app was uninstalled, or it happened before the current connection: a late Meta
+    retry, or an old delivery reprocessed after the customer reconnected. ``subscribed_at`` is when
+    Meta last accepted our access; it is empty for the seconds a reconnect takes to subscribe.
+    """
+    if event.event.upper() not in DISCONNECT_EVENTS:
+        return False
+    waba_info = event.payload.get("waba_info")
+    app_id = waba_info.get("partner_app_id") if isinstance(waba_info, Mapping) else None
+    if app_id and settings.META_APP_ID and str(app_id) != str(settings.META_APP_ID):
+        return True
+    return bool(event.occurred_at and waba.subscribed_at and event.occurred_at < waba.subscribed_at)
 
 
 def mark_reconnect_required(waba: WhatsAppBusinessAccount) -> None:

@@ -6,22 +6,25 @@ import { api, unwrap } from '../../../api/client'
 import { errorMessage, isApiError } from '../../../api/errors'
 import { queryKeys } from '../../../api/queryKeys'
 import { Button, buttonClasses, Dialog, Spinner } from '../../../components/app'
-import { EmbeddedSignupCancelled, useFacebookSdk } from '../../../lib/integrations/facebook'
+import { metaFees, site } from '../../../config/site'
+import { EmbeddedSignupCancelled, EmbeddedSignupFailed, EmbeddedSignupUnfinished, useFacebookSdk } from '../../../lib/integrations/facebook'
 import { cn } from '../../../lib/cn'
 import { useWorkspace } from '../../../lib/workspace'
+import { WHATSAPP_MANAGER_URL } from '../analytics/metaSpend'
 import { useEmailVerification } from '../auth/emailVerification'
 import { EmailVerificationNotice } from '../auth/EmailVerificationNotice'
 import { HelpLink } from '../help/HelpLink'
 import { actionErrorMessage } from '../settings/ui/hooks'
 import { Notice } from '../settings/ui/Notice'
-import { setupSteps, type SetupStepState } from './meta'
-import { useSignupConfig, whatsappKeys } from './queries'
+import { setupSteps, signupErrorAdvice, type SetupStepState } from './meta'
+import { isOnboardingInProgress, useSignupConfig, whatsappKeys } from './queries'
 
 type Phase =
   | { kind: 'intro'; message?: string }
   | { kind: 'meta' }
   | { kind: 'saving' }
-  | { kind: 'progress'; accountId: string }
+  | { kind: 'meta-error'; error: EmbeddedSignupFailed }
+  | { kind: 'progress'; accountId: string; phoneNumberId: string }
   | { kind: 'error'; message: string; quota: boolean }
 
 export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
@@ -34,6 +37,7 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
   const sdk = useFacebookSdk(blocked ? undefined : config.data)
   const noticeRef = useRef<HTMLDivElement>(null)
   const busy = phase.kind === 'meta' || phase.kind === 'saving'
+  const canStart = phase.kind === 'intro' || phase.kind === 'error' || phase.kind === 'meta-error'
 
   async function start() {
     if (!config.data || blocked) return
@@ -44,6 +48,13 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
     } catch (error) {
       if (error instanceof EmbeddedSignupCancelled) {
         setPhase({ kind: 'intro', message: 'The Facebook window was closed before signup finished, so nothing was connected.' })
+      } else if (error instanceof EmbeddedSignupUnfinished) {
+        setPhase({
+          kind: 'intro',
+          message: `Meta finished its part, but the window was closed too early, so your number isn't connected to ${site.name} yet. Open it again, choose the same business and number, and click the last button.`,
+        })
+      } else if (error instanceof EmbeddedSignupFailed) {
+        setPhase({ kind: 'meta-error', error })
       } else {
         setPhase({ kind: 'error', message: errorMessage(error, "Meta's signup didn't finish. Please try again."), quota: false })
       }
@@ -65,7 +76,7 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
       )
       queryClient.setQueryData(whatsappKeys.detail(workspaceId, account.id), account)
       void queryClient.invalidateQueries({ queryKey: whatsappKeys.custom(workspaceId, 'accounts') })
-      setPhase({ kind: 'progress', accountId: account.id })
+      setPhase({ kind: 'progress', accountId: account.id, phoneNumberId: result.phone_number_id })
     } catch (error) {
       if (handleRejection(error)) {
         setPhase({ kind: 'intro' })
@@ -84,7 +95,7 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
       description="Connect a number through Meta's Embedded Signup."
       initialFocus={blocked ? noticeRef : undefined}
       footer={
-        phase.kind === 'intro' || phase.kind === 'error' ? (
+        canStart ? (
           <>
             <Button variant="secondary" onClick={onClose}>
               Cancel
@@ -94,7 +105,7 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
               disabled={blocked || !config.data || !sdk.ready}
               loading={!blocked && (config.isPending || (!sdk.ready && !sdk.error))}
             >
-              {phase.kind === 'error' ? 'Try again' : 'Continue with Facebook'}
+              {phase.kind === 'intro' ? 'Continue with Facebook' : 'Try again'}
             </Button>
           </>
         ) : phase.kind === 'progress' ? null : undefined
@@ -104,7 +115,7 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
       {phase.kind !== 'progress' && (
         <EmailVerificationNotice ref={noticeRef} action="connect a WhatsApp number" className={busy ? 'hidden' : 'mb-4'} />
       )}
-      {phase.kind === 'intro' || phase.kind === 'error' ? (
+      {canStart ? (
         <div className="flex flex-col gap-4 text-sm">
           {phase.kind === 'intro' && phase.message && (
             <Notice tone="info" role="status">
@@ -127,6 +138,7 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
               {phase.message}
             </Notice>
           )}
+          {phase.kind === 'meta-error' && <MetaSignupError error={phase.error} />}
           {config.isError && (
             <Notice tone="danger" role="alert" title="Signup isn't available right now">
               {actionErrorMessage(config.error)}
@@ -139,13 +151,15 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
           )}
           <p className="text-ink-2">A Facebook window opens where you:</p>
           <ol className="ml-5 list-decimal space-y-1.5 text-ink-2">
-            <li>Log in and choose or create your Meta Business portfolio.</li>
-            <li>Choose or create a WhatsApp Business Account and set the display name customers see.</li>
-            <li>Add your number and verify it with a code sent by SMS or voice call.</li>
+            <li>Log in to Facebook and continue.</li>
+            <li>Enter your phone number and confirm it with a code sent by SMS or voice call.</li>
+            <li>Choose or create your Meta Business portfolio and WhatsApp account.</li>
+            <li>Check the permissions, then click the last button. Don't close the window before that.</li>
           </ol>
           <p className="text-[13px] text-muted">
-            Use a number that can receive the code. A number already in use on the WhatsApp app or another provider may need to
-            be moved first, depending on what Meta currently allows. Meta reviews display names, which can take some time.
+            Use a number that can receive the code and isn't on WhatsApp or the WhatsApp Business app. If it is, use another
+            number, or back up your chats, delete the WhatsApp account on that number and wait a few minutes. Meta may change
+            these steps, and it reviews display names, which can take some time.
           </p>
           <a
             href="https://developers.facebook.com/docs/whatsapp/embedded-signup"
@@ -163,9 +177,38 @@ export function ConnectWhatsAppDialog({ onClose }: { onClose: () => void }) {
       ) : phase.kind === 'saving' ? (
         <Waiting label="Connecting your account…" />
       ) : (
-        <SetupProgress accountId={phase.accountId} onClose={onClose} onRetry={() => setPhase({ kind: 'intro' })} />
+        <SetupProgress accountId={phase.accountId} phoneNumberId={phase.phoneNumberId} onClose={onClose} onRetry={() => setPhase({ kind: 'intro' })} />
       )}
     </Dialog>
+  )
+}
+
+/** An error Meta showed in its own window: our advice when we know the code, else Meta's words (plain text). */
+function MetaSignupError({ error }: { error: EmbeddedSignupFailed }) {
+  const known = signupErrorAdvice(error.code)
+  return (
+    <Notice tone="danger" role="alert" title={known?.title ?? "Meta couldn't finish the signup"}>
+      <p className="break-words">
+        {known?.advice ?? (error.metaMessage ? `Meta's message: ${error.metaMessage}` : 'Meta reported an error in its window. Please try again.')}
+      </p>
+      {(error.code || error.sessionId) && (
+        <p className="mt-1.5 break-words">
+          If you need help, email {site.email.support} with{' '}
+          {error.code && (
+            <>
+              error code <span className="font-mono text-ink">{error.code}</span>
+            </>
+          )}
+          {error.code && error.sessionId && ' and '}
+          {error.sessionId && (
+            <>
+              session ID <span className="font-mono break-all text-ink">{error.sessionId}</span>
+            </>
+          )}
+          .
+        </p>
+      )}
+    </Notice>
   )
 }
 
@@ -179,7 +222,9 @@ function Waiting({ label, hint }: { label: string; hint?: string }) {
   )
 }
 
-function SetupProgress({ accountId, onClose, onRetry }: { accountId: string; onClose: () => void; onRetry: () => void }) {
+type SetupProgressProps = { accountId: string; phoneNumberId: string; onClose: () => void; onRetry: () => void }
+
+function SetupProgress({ accountId, phoneNumberId, onClose, onRetry }: SetupProgressProps) {
   const { workspaceId } = useWorkspace()
   const queryClient = useQueryClient()
   const refreshed = useRef(false)
@@ -188,30 +233,52 @@ function SetupProgress({ accountId, onClose, onRetry }: { accountId: string; onC
     queryKey: whatsappKeys.detail(workspaceId, accountId),
     queryFn: async ({ signal }) => {
       const data = await unwrap(api.GET('/api/v1/whatsapp/accounts/{id}/', { params: { path: { id: accountId } }, signal }))
-      if ((data.onboarding_status === 'completed' || data.onboarding_status === 'failed') && !refreshed.current) {
+      if (!isOnboardingInProgress(data) && !refreshed.current) {
         // Refresh everything that lists numbers (inbox, campaigns, usage) once setup settles.
         refreshed.current = true
         void queryClient.invalidateQueries({ queryKey: queryKeys.workspace(workspaceId) })
       }
       return data
     },
-    refetchInterval: (query) => {
-      const status = query.state.data?.onboarding_status
-      return status === 'completed' || status === 'failed' ? false : 1500
-    },
+    refetchInterval: (query) => (query.state.data && !isOnboardingInProgress(query.state.data) ? false : 1500),
   })
 
   const status = account.data?.onboarding_status ?? null
   const steps = setupSteps(status)
-  const number = account.data?.phone_numbers[0]
+  // An account can hold older numbers too: name the one chosen in Meta's window.
+  const numbers = account.data?.phone_numbers ?? []
+  const number =
+    numbers.find((candidate) => candidate.phone_number_id === phoneNumberId) ??
+    numbers.find((candidate) => candidate.registration_status === 'registered')
 
-  if (status === 'completed') {
+  const disconnected = account.data?.status === 'disconnected'
+
+  if (status === 'completed' && !disconnected) {
     return (
       <div className="flex flex-col gap-4">
         <Steps steps={steps} />
         <Notice tone="success" role="status" title="WhatsApp is connected">
-          {number ? `${number.display_phone_number} is ready to send and receive messages.` : 'Your account is ready.'} Meta may
+          {number ? `${number.display_phone_number} is ready to use.` : 'Your account is ready.'} Meta may
           still be reviewing the display name.
+        </Notice>
+        <Notice
+          tone="warning"
+          title="Next: add a payment method with Meta"
+          action={
+            <a
+              href={WHATSAPP_MANAGER_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={cn(buttonClasses('secondary', 'sm'), 'min-h-11')}
+            >
+              Open WhatsApp Manager
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+              <span className="sr-only">(opens in a new tab)</span>
+            </a>
+          }
+        >
+          Under Meta's current pricing, some messages are charged. {metaFees.billedByMeta} If you have already added one, you
+          don't need to do anything.
         </Notice>
         <div className="flex justify-end">
           <Button onClick={onClose}>Done</Button>
@@ -220,11 +287,13 @@ function SetupProgress({ accountId, onClose, onRetry }: { accountId: string; onC
     )
   }
 
-  if (status === 'failed') {
+  if (status === 'failed' || disconnected) {
     return (
       <div className="flex flex-col gap-4">
-        <Notice tone="danger" role="alert" title="Setup didn't finish">
-          {account.data?.last_error || 'Meta returned an error while setting up the number.'}
+        <Notice tone="danger" role="alert" title={disconnected ? 'WhatsApp was disconnected' : "Setup didn't finish"}>
+          {disconnected
+            ? 'The account was disconnected before setup finished. Please start again.'
+            : account.data?.last_error || 'Meta returned an error while setting up the number.'}
         </Notice>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>

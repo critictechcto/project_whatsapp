@@ -134,6 +134,7 @@ class AccountUpdate:
     event: str  # e.g. VERIFIED_ACCOUNT, DISABLED_UPDATE, ACCOUNT_VIOLATION, PARTNER_REMOVED
     payload: Mapping[str, Any] = field(default_factory=dict)
     webhook_event_id: uuid.UUID | None = None
+    occurred_at: datetime | None = None  # Meta's ``entry.time``
 
 
 @dataclass(frozen=True, slots=True)
