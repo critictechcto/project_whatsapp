@@ -111,8 +111,8 @@ export default function HowSetupWorks() {
 
       <GuideSection id="how-long">
         <p>
-          Many businesses finish the steps in one sitting. Some parts wait for Meta: it reviews display names, and
-          business verification takes from a few minutes to about two weeks, according to Meta. You don’t need business
+          You can often finish the steps in one sitting. Some parts wait for Meta: it reviews display names, and Meta says
+          a business verification review takes from about 10 minutes to 14 working days. You don’t need business
           verification to start sending.
         </p>
       </GuideSection>

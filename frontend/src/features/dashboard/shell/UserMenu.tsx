@@ -57,6 +57,7 @@ export function UserMenu() {
         {
           id: 'help-centre',
           label: 'Help Centre',
+          srHint: '(opens in a new tab)',
           icon: <CircleHelp />,
           onSelect: () => window.open(helpUrl(), '_blank', 'noopener'),
         },

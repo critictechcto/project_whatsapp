@@ -9,7 +9,7 @@ const faqs: AccordionItem[] = [
   {
     question: 'Do I need a new phone number?',
     answer:
-      `No. Any number your business owns that can receive an SMS or voice call works, including landlines. ${numberRule.rule} ${numberRule.ifActive}`,
+      `Not necessarily. Any number your business owns that can receive an SMS or voice call works, including landlines. ${numberRule.rule} ${numberRule.ifActive}`,
   },
   {
     question: 'Can I keep using the WhatsApp Business app on my phone?',

@@ -11,8 +11,7 @@ export default function MetaBusinessDetails() {
     <>
       <GuideSection id="before-you-start">
         <p>
-          Meta uses your business details for your WhatsApp profile and, later, for business verification. Keep these
-          ready, written exactly as on a business document such as your GST certificate:
+          Meta uses your business details, for example when you verify your business. Keep these ready, written exactly as on a business document such as your GST certificate:
         </p>
         <List>
           <li>the business’s legal name;</li>
@@ -31,7 +30,8 @@ export default function MetaBusinessDetails() {
               <TextLink href="https://business.facebook.com/" external>
                 Meta Business Suite
               </TextLink>
-              , open <Ui>Settings</Ui>, then <Ui>Business portfolio info</Ui>.
+              , open <Ui>Settings</Ui>, then <Ui>Business portfolio info</Ui> (it may be called Business portfolio
+              information).
             </p>
           </Step>
           <Step

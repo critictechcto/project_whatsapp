@@ -73,7 +73,7 @@ export const checklistSections: ChecklistSection[] = [
       {
         id: 'payment-method',
         title: 'A payment method in WhatsApp Manager',
-        detail: `Add it in Meta’s WhatsApp Manager under Payment settings. ${metaFees.billedByMeta}`,
+        detail: `Add it at Meta, in WhatsApp Manager or Business Suite’s Billing & payments. ${metaFees.billedByMeta}`,
         guide: 'meta-payment-method',
       },
     ],
@@ -111,7 +111,7 @@ export const checklistSections: ChecklistSection[] = [
         id: 'business-verification',
         title: 'Meta business verification',
         detail:
-          'Done in Meta Business Settings. Without it, Meta currently limits business-initiated messages to 250 unique customers per 24 hours. Keep ready a document in your business name (GST certificate, Udyam registration or incorporation certificate), a website with the same business name, and a business email on that website’s domain.',
+          'Done in Meta Business Settings. Without it, Meta currently limits business-initiated messages to 250 unique customers per 24 hours. Verification, or enough good-quality messages, can raise that to 2,000 under Meta’s current rules. Keep ready a document in your business name (GST certificate, Udyam registration or incorporation certificate), a website with the same business name, and a business email on that website’s domain.',
         guide: 'meta-business-verification',
       },
       {
@@ -182,7 +182,7 @@ export const checklistSections: ChecklistSection[] = [
       {
         id: 'migration',
         title: 'Moving from another provider? (optional)',
-        detail: 'Your number can move without changing it. Your old provider must release it first, and we guide you through the rest.',
+        detail: `Your old provider must release or disconnect the number first. Write to us before you start, with the number and the provider’s name.`,
         guide: 'number-already-on-whatsapp',
       },
     ],

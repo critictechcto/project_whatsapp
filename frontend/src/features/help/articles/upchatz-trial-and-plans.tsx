@@ -26,7 +26,7 @@ export default function UpchatzTrialAndPlans() {
     <>
       <GuideSection id="how-it-works">
         <p>
-          A new workspace starts with {trialOfPlan(trial, gstRate)}. Until it is paid, you can look around and connect your
+          A new workspace can start with {trialOfPlan(trial, gstRate)}. Until it is paid, you can look around and connect your
           number, but nothing can be sent.
         </p>
         <dl className="divide-y divide-line-2 border-y border-line-2">
@@ -52,7 +52,7 @@ export default function UpchatzTrialAndPlans() {
                 Press <Ui>Start trial</Ui>
               </>
             }
-            see={<>a window titled <Ui>Start your trial</Ui>, with the price, the end date and what it includes.</>}
+            see={<>a window titled <Ui>Start your …-day trial</Ui>, with the price, the end date and what it includes.</>}
           >
             <p>It is in the green strip at the top of every dashboard page, and on the Billing page.</p>
             <Figure source="upchatz" caption="The green trial strip at the top of the dashboard, with Start trial marked.">

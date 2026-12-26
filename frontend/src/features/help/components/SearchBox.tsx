@@ -95,7 +95,7 @@ export function SearchBox({ size = 'compact', autoFocus = false, className }: Se
           id={inputId}
           type="text"
           role="combobox"
-          aria-expanded={showList}
+          aria-expanded={showList && results.length > 0}
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={showList && active >= 0 ? optionId(active) : undefined}
@@ -140,7 +140,7 @@ export function SearchBox({ size = 'compact', autoFocus = false, className }: Se
           id={listId}
           role="listbox"
           aria-label="Search results"
-          hidden={!showList}
+          hidden={!showList || results.length === 0}
           // Keeps the focus in the box while a result is clicked, so the list doesn't close first.
           onMouseDown={(event) => event.preventDefault()}
           className={cn(
@@ -158,22 +158,22 @@ export function SearchBox({ size = 'compact', autoFocus = false, className }: Se
               href={result.href}
               onMouseMove={() => setActive(index)}
               className={cn(
-                'block px-4 py-2.5 touch:min-h-11',
-                index === active ? 'bg-accent-soft/70' : 'hover:bg-paper-2',
+                'block border-l-[3px] px-4 py-2.5 touch:min-h-11',
+                // The chosen result gets a bar as well as a tint, so colour is not the only sign.
+                index === active ? 'border-accent bg-accent-soft/70' : 'border-transparent hover:bg-paper-2',
               )}
             >
               <span className="block text-[15px] font-medium leading-snug text-ink">{resultLabel(result)}</span>
-              <span className="mt-0.5 block text-[13px] leading-snug text-muted">
-                {result.context}
-              </span>
+              <span className="mt-0.5 block text-[13px] leading-snug text-muted">{result.context}</span>
             </a>
           ))}
-          {showList && results.length === 0 && (
-            <p className="px-4 py-3 text-[14.5px] leading-snug text-muted">
-              No guides match “{query.trim()}”. Try a shorter or simpler word, or contact us below.
-            </p>
-          )}
         </div>
+        {/* Outside the listbox, which may hold only options. */}
+        {showList && results.length === 0 && (
+          <p className="absolute inset-x-0 top-full z-40 mt-1.5 rounded-md border border-line bg-card px-4 py-3 text-[14.5px] leading-snug text-muted shadow-[0_18px_40px_-24px_rgb(16_39_31/0.45)]">
+            No guides match “{query.trim()}”. Try a shorter or simpler word, or contact us below.
+          </p>
+        )}
       </div>
       {large && (
         <p id={hintId} className="mt-2.5 text-[14px] text-muted">

@@ -3,9 +3,9 @@
 // and Meta research topic 6: card routes, Visa/Mastercard credit, no Amex/PayPal [O]; debit and RuPay
 // [NC] (not mentioned as accepted); UPI prepaid in the billing hub, INR only, balance covers charges
 // plus GST, not shared between accounts [O]; its button label and minimum are [NC] ("look for…");
-// card error messages and Meta's direct-support path [O]. metaFees for what Meta bills. UpChatz's
+// card error messages and Meta's direct-support path [O]. UpChatz's
 // Home step "Add a payment method in WhatsApp Manager" with "Mark as done" (home/HomePage.tsx).
-import { metaFees, site } from '../../../config/site'
+import { site } from '../../../config/site'
 import { Callout } from '../components/Callout'
 import { Figure } from '../components/Figure'
 import { GuideLink, GuideSection, List, Problem, TextLink, Ui } from '../components/prose'
@@ -17,8 +17,12 @@ export default function MetaPaymentMethod() {
     <>
       <GuideSection id="before-you-start">
         <p>
-          {metaFees.billedByMeta} You add the payment method yourself, at Meta: {site.name} can’t do it for you and never
-          sees it.
+          Meta bills its message charges to your own{' '}
+          <GuideLink slug="words-explained" hash="whatsapp-words">
+            Messaging account
+          </GuideLink>{' '}
+          at Meta (on some screens: WhatsApp Business Account). You add the payment method yourself, at Meta: {site.name}{' '}
+          can’t do it for you and never sees it.
         </p>
         <List>
           <li>
@@ -38,7 +42,8 @@ export default function MetaPaymentMethod() {
           </li>
           <li>
             <strong className="font-semibold text-ink">Card:</strong> Meta charges a Visa or Mastercard credit card. Meta
-            doesn’t take American Express or PayPal.
+            doesn’t take American Express or PayPal. Meta’s pages name Visa and Mastercard credit cards; they don’t say
+            clearly whether debit or RuPay cards work.
           </li>
         </List>
         <Callout tone="warning" title="The choice is permanent">
@@ -97,7 +102,11 @@ export default function MetaPaymentMethod() {
               <TextLink href="https://business.facebook.com/billing_hub/accounts/" external>
                 Meta’s billing hub
               </TextLink>{' '}
-              and choose the Messaging account of your WhatsApp number.
+              and choose the{' '}
+              <GuideLink slug="words-explained" hash="whatsapp-words">
+                Messaging account
+              </GuideLink>{' '}
+              of your WhatsApp number (on some screens: WhatsApp Business Account).
             </p>
           </Step>
           <Step title="Add funds by UPI" see={<>the amount under <Ui>Available funds</Ui>.</>}>
@@ -110,15 +119,15 @@ export default function MetaPaymentMethod() {
         <Callout tone="tip" title="Keep the balance topped up">
           <p>
             The balance must cover Meta’s charges plus GST, and it isn’t shared between accounts. When it runs out, Meta
-            stops delivering your messages.
+            may stop delivering your messages.
           </p>
         </Callout>
       </GuideSection>
 
       <GuideSection id="without-payment">
         <p>
-          Without a payment method or balance, Meta doesn’t send your template messages, and may stop delivering replies
-          too. {metaFees.serviceWindow}
+          Without a working payment method, Meta may stop delivering your messages, and under some of Meta’s rules replies
+          too.
         </p>
         <p>
           In {site.name}, the Home step <Ui>Add a payment method in WhatsApp Manager</Ui> can’t check Meta for you: press{' '}

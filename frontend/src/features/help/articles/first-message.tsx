@@ -33,10 +33,13 @@ export default function FirstMessage() {
       <GuideSection id="test-message">
         <Steps label="Send yourself a test message">
           <Step title="Message your business number from another phone" see="your message sent, with ticks, on that phone.">
-            <p>On your personal WhatsApp, start a chat with your business number and send “Hi”.</p>
+            <p>
+              On your personal WhatsApp, start a chat with your business number and send “Hi”. To find it, save the number in
+              your phone’s contacts with +91 in front, or open wa.me/91 followed by the ten digits in your phone’s browser.
+            </p>
           </Step>
           <Step title={<>Open the <Ui>Inbox</Ui> in {site.name}</>} see="a new conversation with your “Hi” at the top of the list.">
-            <p>It arrives within seconds. Open the conversation.</p>
+            <p>It usually arrives within seconds. Open the conversation.</p>
           </Step>
           <Step title="Reply" see="your reply on the other phone.">
             <p>
@@ -69,7 +72,7 @@ export default function FirstMessage() {
           <Step title={<>Create a template in <Ui>Templates</Ui></>} see="your template waiting for Meta’s approval.">
             <p>
               Under <Ui>Marketing</Ui> in the dashboard menu, open <Ui>Templates</Ui> and create a <Ui>New template</Ui>.
-              Meta reviews it, usually quickly.
+              Meta reviews it, usually quickly, and {site.name} shows when Meta has approved it.
             </p>
           </Step>
           <Step title="Send it" see="the template in the conversation, then the customer’s reply.">

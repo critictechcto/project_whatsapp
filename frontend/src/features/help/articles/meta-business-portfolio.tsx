@@ -72,7 +72,8 @@ export default function MetaBusinessPortfolio() {
       <GuideSection id="already-have-one">
         <p>
           Use the portfolio you already have: you choose it in Meta’s window when you connect your number. To check that you
-          can manage it, open <Ui>Settings</Ui> in Meta Business Suite, then <Ui>Business portfolio info</Ui>. If you see{' '}
+          can manage it, open <Ui>Settings</Ui> in Meta Business Suite, then <Ui>Business portfolio info</Ui> (it may be called Business
+          portfolio information). If you see{' '}
           <Ui>Edit</Ui>, you have full control. If not, ask the person who has it to give you full control.
         </p>
       </GuideSection>

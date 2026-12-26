@@ -49,7 +49,7 @@ export default function WhatsappDisplayName() {
         </p>
         <p>
           In {site.name}, open <Ui>Workspace</Ui>, then <Ui>WhatsApp</Ui>. Next to your number you may see{' '}
-          <Ui>Name in review</Ui>, <Ui>Name declined</Ui> or <Ui>Name expired</Ui>. No label means there is nothing to fix.
+          <Ui>Name in review</Ui>, <Ui>Name declined</Ui> or <Ui>Name expired</Ui>. No label means there is nothing to fix. The label updates after {site.name} next checks your number.
         </p>
       </GuideSection>
 

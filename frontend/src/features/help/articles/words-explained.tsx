@@ -49,7 +49,7 @@ export default function WordsExplained() {
               <em>WhatsApp account</em> holds your phone number and profile, and the <em>Messaging account</em> holds your
               templates and billing. Meta Business Suite shows them as WhatsApp Accounts and Messaging Accounts.
             </p>
-            <p>Some screens, and {site.name}, may still use the old name. They mean the same thing.</p>
+            <p>Where you see WhatsApp Business Account (WABA), it means these two together.</p>
           </Term>
           <Term name="Display name">
             The business name customers see in WhatsApp. Meta reviews it. See <GuideLink slug="whatsapp-display-name" />.

@@ -19,7 +19,17 @@ import { cn } from '../../lib/cn'
 import { buttonClasses, popoverClasses, type ButtonSize, type ButtonVariant } from './styles'
 
 export type MenuEntry =
-  | { type?: 'item'; id: string; label: string; icon?: ReactNode; onSelect: () => void; disabled?: boolean; danger?: boolean }
+  | {
+      type?: 'item'
+      id: string
+      label: string
+      icon?: ReactNode
+      onSelect: () => void
+      disabled?: boolean
+      danger?: boolean
+      /** Read by screen readers after the label, e.g. "(opens in a new tab)". */
+      srHint?: string
+    }
   | { type: 'separator'; id: string }
   | { type: 'label'; id: string; label: ReactNode }
 
@@ -142,6 +152,7 @@ export function DropdownMenu({
                   >
                     {item.icon}
                     {item.label}
+                    {item.srHint && <span className="sr-only"> {item.srHint}</span>}
                   </button>
                 )
               })}
