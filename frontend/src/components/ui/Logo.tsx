@@ -1,25 +1,43 @@
 import { site } from '../../config/site'
 import { cn } from '../../lib/cn'
+import {
+  BUBBLE_PATH,
+  BUBBLE_STROKE,
+  LOGO_GREEN,
+  LOGO_VIEWBOX,
+  MARK_DARK_PATH,
+  MARK_GREEN_PATH,
+  WORD_DARK_PATH,
+  WORD_GREEN_PATH,
+} from './logoPaths'
 
+const HEIGHT = 28
+const WIDTH = Math.round((LOGO_VIEWBOX.width / LOGO_VIEWBOX.height) * HEIGHT)
+
+/**
+ * The UpChatz logo: the chat-bubble mark and the lowercase wordmark, one SVG with a fixed size (no
+ * layout shift, no box behind it). Dark parts use the ink token; the green is the logo's own.
+ * Pass a height class (e.g. `h-6 w-auto`) to resize it.
+ */
 export function Logo({ className }: { className?: string }) {
   return (
-    <span className={cn('inline-flex items-center gap-2.5', className)}>
-      <svg viewBox="0 0 28 28" className="size-7" aria-hidden="true">
-        <rect width="28" height="28" rx="7" className="fill-ink" />
-        <path
-          d="M10.5 8H17.5A3 3 0 0 1 20.5 11V15A3 3 0 0 1 17.5 18H13L9.5 21V18A2 3 0 0 1 7.5 15V11A3 3 0 0 1 10.5 8Z"
-          className="fill-paper"
-        />
-        <path
-          d="M11 13H16.5M14.5 11L16.8 13L14.5 15"
-          fill="none"
-          className="stroke-ink"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-      <span className="text-[17px] font-semibold tracking-[-0.02em]">{site.name}</span>
-    </span>
+    <svg
+      viewBox={`0 0 ${LOGO_VIEWBOX.width} ${LOGO_VIEWBOX.height}`}
+      width={WIDTH}
+      height={HEIGHT}
+      role="img"
+      aria-label={site.name}
+      className={cn('block shrink-0', className)}
+    >
+      <path
+        d={BUBBLE_PATH}
+        fill="none"
+        className="stroke-ink"
+        strokeWidth={BUBBLE_STROKE}
+        strokeLinejoin="round"
+      />
+      <path d={MARK_DARK_PATH + WORD_DARK_PATH} className="fill-ink" />
+      <path d={MARK_GREEN_PATH + WORD_GREEN_PATH} fill={LOGO_GREEN} />
+    </svg>
   )
 }
