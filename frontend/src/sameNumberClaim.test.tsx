@@ -37,13 +37,14 @@ describe('the "same number" claim', () => {
     expect(text).toContain(numberRule.rule)
   })
 
-  it('appears in no page text: "coexistence" is left only in the API types and the connect call', () => {
+  it('appears in no page text: only code identifiers named after the API field remain', () => {
     const src = path.resolve(__dirname)
-    const allowed = ['api/schema.d.ts', 'features/dashboard/whatsapp/ConnectWhatsAppDialog.tsx', 'features/dashboard/whatsapp/mocks.ts', 'mocks/seed.ts']
+    // The API field and its readers (`is_coexistence`, `coexistence: false`, `body.coexistence`) are code,
+    // not words a customer reads. Anything else that mentions it is page text and must go.
+    const identifiers = /\bis_coexistence\b|\bcoexistence\s*[:?]|\.coexistence\b/g
     const offenders = sourceFiles(src)
       .map((file) => path.relative(src, file).replaceAll('\\', '/'))
-      .filter((file) => !allowed.includes(file))
-      .filter((file) => /coexist/i.test(readFileSync(path.join(src, file), 'utf8')))
+      .filter((file) => /coexist/i.test(readFileSync(path.join(src, file), 'utf8').replace(identifiers, '')))
     expect(offenders).toEqual([])
   })
 })
