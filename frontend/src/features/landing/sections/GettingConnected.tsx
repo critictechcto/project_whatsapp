@@ -38,8 +38,8 @@ const cards = [
     points: [
       'Your number can be moved to us without changing it',
       'Your Meta business verification stays with your business',
-      'We guide you through the migration step by step',
-      'Your old provider must release the number first',
+      'Your old provider must release or disconnect the number first',
+      'Write to us before you start, so we can check the steps with you',
     ],
   },
 ]
