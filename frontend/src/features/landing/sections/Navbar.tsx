@@ -78,7 +78,8 @@ export function Navbar() {
         </a>
 
         <nav aria-label="Primary" className="hidden lg:block">
-          <ul className="flex items-center gap-7">
+          {/* Tighter below 1280 px, so all seven items fit on one line at 1024 px. */}
+          <ul className="flex items-center gap-5 xl:gap-7">
             {site.nav.map((item) => {
               const current = active === item.id || pageCurrent(item)
               return (
@@ -87,8 +88,8 @@ export function Navbar() {
                     href={navHref(item)}
                     aria-current={current ? (isPageLink(item) ? 'page' : 'true') : undefined}
                     className={cn(
-                      'relative text-[14px] transition-colors hover:text-ink',
-                      // On touch an invisible layer makes each link a 44 px target; gaps of 28 px keep them apart.
+                      'relative whitespace-nowrap text-[14px] transition-colors hover:text-ink',
+                      // On touch an invisible layer makes each link a 44 px target; it reaches 10 px each side, within the gap.
                       "touch:before:absolute touch:before:-inset-x-2.5 touch:before:-inset-y-3.5 touch:before:content-['']",
                       current
                         ? 'text-ink after:absolute after:inset-x-0 after:-bottom-1.5 after:h-px after:bg-accent'
