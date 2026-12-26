@@ -28,9 +28,14 @@ export const setupProblemGroups: SetupProblemGroup[] = [
         guide: { slug: 'connect-whatsapp-number', hash: 'open-connect' },
       },
       {
-        question: 'I closed Meta’s window and nothing was connected.',
-        answer: `Meta sends the connection only when you press the button on its last screen. Press Continue with Facebook again and go through the window to the end, without closing it.`,
+        question: 'The Facebook window closed and nothing was connected.',
+        answer: `${site.name} says the Facebook window was closed before signup finished, or that Meta finished its part but the window was closed too early. Meta sends the connection only when you press the button on its last screen. Press Continue with Facebook again, choose the same business and number, and go through the window to the end.`,
         guide: { slug: 'connect-whatsapp-number', hash: 'meta-window' },
+      },
+      {
+        question: `${site.name} says Meta couldn’t finish the signup.`,
+        answer: `Meta showed an error in its own window. ${site.name} shows Meta’s message, an error code and a session ID. Fix what Meta says, then press Try again. If you need help, email ${site.email.support} with the error code and session ID.`,
+        guide: { slug: 'connect-whatsapp-number', hash: 'problems' },
       },
       {
         question: 'Meta says my Facebook account is too new, or asks for two-factor authentication.',
@@ -60,7 +65,7 @@ export const setupProblemGroups: SetupProblemGroup[] = [
       {
         question: 'Setup didn’t finish because of a two-step verification PIN (error 133005).',
         answer:
-          'The number still has a six-digit PIN from an earlier setup. In WhatsApp Manager, open Account tools, then Phone numbers, choose the number, open Two-step verification and turn it off. Then try the connection again.',
+          'The number still has a different six-digit PIN from an earlier setup, so Meta refuses it. Turn the PIN off first. In WhatsApp Manager, open Account tools, then Phone numbers, choose the number, open Two-step verification and turn it off. If there is no Two-step verification tab, there is no PIN to turn off. If the number is still on the WhatsApp or WhatsApp Business app, the setting is usually in the app under Settings, Account, Two-step verification. Then try the connection again.',
       },
       {
         question: 'The verification code doesn’t arrive.',
@@ -117,7 +122,7 @@ export const setupProblemGroups: SetupProblemGroup[] = [
       {
         question: 'I can’t reply: the window is closed (error 131047).',
         answer:
-          'More than 24 hours have passed since the customer’s last message. Send an approved template instead; free replies open again when the customer writes.',
+          'More than 24 hours have passed since the customer’s last message. Send an approved template instead. You can reply normally again once the customer writes.',
         guide: { slug: 'first-message', hash: 'templates' },
       },
       {
