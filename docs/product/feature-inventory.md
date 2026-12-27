@@ -73,7 +73,7 @@ From `backend/apps/billing/plans.py` and `entitlements.py` (decided 2026-11-30, 
 
 | Feature | What it does | Status | Gate today | Plan |
 |---|---|---|---|---|
-| Template builder | Marketing, utility, authentication; text/image/video/document/location header; quick reply, URL, phone, copy-code, OTP buttons; live preview | Built | none | All plans |
+| Template builder | Marketing, utility, authentication; text/image/video/document/location header (the review sample is uploaded from the builder); quick reply, URL, phone, copy-code, OTP buttons; live preview | Built | none | All plans |
 | Submit, sync, duplicate | Submit to Meta, hourly sync, rejection reasons, duplicate, delete on Meta | Built | none | All plans |
 | Template quality | Meta's quality score and status shown | Built | none | All plans |
 
@@ -105,7 +105,7 @@ From `backend/apps/billing/plans.py` and `entitlements.py` (decided 2026-11-30, 
 | Feature | What it does | Status | Gate today | Plan |
 |---|---|---|---|---|
 | Broadcast | One approved template to tags (any/all) or picked contacts, from one chosen number | Built | none | Marketer, Complete |
-| Personalisation | Variables from contact field, attribute or fixed text, with fallback; media header | Built | none | Marketer, Complete |
+| Personalisation | Variables from contact field, attribute or fixed text, with fallback; media header from an uploaded file | Built | none | Marketer, Complete |
 | Consent rules | Opted-out skipped; marketing needs opt-in; per-user marketing limit handled | Built | none | Marketer, Complete |
 | Cost estimate | Estimated Meta charge in INR before sending | Built | none | Marketer, Complete |
 | Send now | Launch immediately | Built | none | Marketer, Complete |
