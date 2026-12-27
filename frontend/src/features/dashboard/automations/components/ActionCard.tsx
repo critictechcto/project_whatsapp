@@ -17,6 +17,8 @@ import { useWorkspace } from '../../../../lib/workspace'
 import { VariableSourceFields } from '../../campaigns/components/VariableSourceFields'
 import { defaultBodySource } from '../../campaigns/variables'
 import { useTagOptions, useTemplate } from '../../campaigns/wizard/queries'
+import { HeaderFileField } from '../../inbox/components/HeaderFileField'
+import { headerFileFormat } from '../../inbox/headerFile'
 import { actionLabels, useCollections, useMembers, type AutomationActionType } from '../api'
 import { useFlows } from '../flows/api'
 import {
@@ -105,6 +107,7 @@ export function ActionCard({ index, count, onMove, onRemove, readOnly }: ActionC
   const actionErrors = errors.actions?.[index]
   const position = index + 1
   const bodyNames = type === 'send_template' && template.data ? templateVariables(template.data).body.names : []
+  const fileFormat = type === 'send_template' ? headerFileFormat(template.data) : null
 
   return (
     <li className="rounded-xl border border-line bg-card">
@@ -171,6 +174,7 @@ export function ActionCard({ index, count, onMove, onRemove, readOnly }: ActionC
                 disabled={readOnly}
                 onChange={(selected) => {
                   setValue(`actions.${index}.template_id`, selected?.id ?? '', { shouldDirty: true, shouldValidate: isSubmitted })
+                  setValue(`actions.${index}.header_media_id`, '', { shouldDirty: true })
                   setValue(
                     `actions.${index}.body_params`,
                     selected ? templateVariables(selected).body.names.map((_, position) => defaultBodySource(position)) : [],
@@ -179,6 +183,21 @@ export function ActionCard({ index, count, onMove, onRemove, readOnly }: ActionC
                 }}
               />
             </Field>
+            {fileFormat && (
+              <Controller
+                control={control}
+                name={`actions.${index}.header_media_id`}
+                render={({ field }) => (
+                  <HeaderFileField
+                    format={fileFormat}
+                    value={field.value}
+                    onChange={(id) => field.onChange(id ?? '')}
+                    disabled={readOnly}
+                    error={actionErrors?.header_media_id?.message}
+                  />
+                )}
+              />
+            )}
             {bodyNames.map((name, position) => (
               <Controller
                 key={name}

@@ -188,7 +188,12 @@ export const configSchemas: Record<FlowNodeType, z.ZodType<NodeConfig>> = {
   assign: z.object({ user_id: z.string().min(1, 'Choose a team member.') }),
   handover: z.object({ text: optionalText(4096), user_id: z.string().nullable() }),
   opt_in_request: optIn,
-  send_template: z.object({ template_id: z.string().min(1, 'Choose an approved template.'), body_params: z.array(variableSourceSchema) }),
+  send_template: z.object({
+    template_id: z.string().min(1, 'Choose an approved template.'),
+    body_params: z.array(variableSourceSchema),
+    // The uploaded file for a picture, video or document header (inbox media id).
+    header_media_id: z.string().optional(),
+  }),
   send_store: z
     .object({ kind: z.enum(['shop_menu', 'catalog', 'collection']), collection_id: z.string().optional() })
     .superRefine((value, ctx) => {

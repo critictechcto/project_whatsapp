@@ -13,6 +13,8 @@ import { useWorkspace } from '../../../../../../lib/workspace'
 import { VariableSourceFields } from '../../../../campaigns/components/VariableSourceFields'
 import { defaultBodySource } from '../../../../campaigns/variables'
 import { useTemplate } from '../../../../campaigns/wizard/queries'
+import { HeaderFileField } from '../../../../inbox/components/HeaderFileField'
+import { headerFileFormat } from '../../../../inbox/headerFile'
 import { nextOptionId } from '../ids'
 import { DEFAULT_NO_LABEL, DEFAULT_YES_LABEL, MAX_CAPTION } from '../nodeTypes'
 import { MediaField } from './MediaField'
@@ -204,6 +206,7 @@ export function SendTemplateForm({ readOnly }: FormProps) {
   const template = useTemplate(workspaceId, templateId || undefined)
   const errors = useFormContext().formState.errors
   const names = template.data ? templateVariables(template.data).body.names : []
+  const fileFormat = headerFileFormat(template.data)
   return (
     <Section title="Template">
       <Field label="Template" hint="Approved templates reach the customer even after the 24-hour window." error={errorAt(errors, 'template_id')} required>
@@ -212,12 +215,28 @@ export function SendTemplateForm({ readOnly }: FormProps) {
           disabled={readOnly}
           onChange={(selected) => {
             setValue('template_id', selected?.id ?? '', { shouldDirty: true, shouldValidate: true })
+            setValue('header_media_id', '', { shouldDirty: true })
             setValue('body_params', selected ? templateVariables(selected).body.names.map((_, position) => defaultBodySource(position)) : [], {
               shouldDirty: true,
             })
           }}
         />
       </Field>
+      {fileFormat && (
+        <Controller
+          control={control}
+          name="header_media_id"
+          render={({ field }) => (
+            <HeaderFileField
+              format={fileFormat}
+              value={str(field.value)}
+              onChange={(id) => field.onChange(id ?? '')}
+              disabled={readOnly}
+              error={errorAt(errors, 'header_media_id')}
+            />
+          )}
+        />
+      )}
       {names.map((name, position) => (
         <Controller
           key={name}

@@ -45,6 +45,9 @@ export const campaignIds = {
 
 export const mockTagIds = { regular: seedTags[0].id, diwali: seedTags[1].id, wholesale: seedTags[2].id } as const
 
+/** An uploaded header picture (inbox media) the seeded Diwali campaigns send. */
+export const MOCK_HEADER_FILE_ID = '0b6f4c1e-1d2a-4f3b-9c8d-7e6f5a4b3c2d'
+
 const templateIds = { orderShipped: seedTemplates[0].id, diwali: seedTemplates[1].id } as const
 
 const cities = ['Jaipur', 'Delhi', 'Mumbai', 'Pune'] as const
@@ -243,7 +246,8 @@ function build(): CampaignRecord[] {
   const [rohan, priya] = seedUsers
   const contactId = (i: number) => `e0f1a2b3-c4d5-4e6f-8a9b-${String(i + 1).padStart(12, '0')}`
   const greeting: Mapping = {
-    header: null,
+    // diwali_early_access has a picture header: its campaigns send one uploaded file.
+    header: { source: 'media', value: MOCK_HEADER_FILE_ID, fallback: '' },
     body: [
       { source: 'contact_field', value: 'name', fallback: 'there' },
       { source: 'static', value: '20 Oct', fallback: '' },

@@ -20,6 +20,8 @@ const actionSchema = z
     text: z.string(),
     template_id: z.string(),
     body_params: z.array(variableSourceSchema),
+    /** The uploaded file for a picture, video or document header (inbox media id). */
+    header_media_id: z.string(),
     tag_ids: z.array(z.string()),
     user_id: z.string(),
     collection_id: z.string(),
@@ -85,6 +87,7 @@ export function emptyAction(type: AutomationActionType = 'send_text'): ActionFor
     text: optIn ? DEFAULT_OPT_IN_TEXT : '',
     template_id: '',
     body_params: [],
+    header_media_id: '',
     tag_ids: [],
     user_id: '',
     collection_id: '',
@@ -121,6 +124,7 @@ export function ruleToForm(rule: AutomationRule | null): RuleFormValues {
           text: text(action.config?.text),
           template_id: text(action.config?.template_id),
           body_params: sources(action.config?.body_params),
+          header_media_id: text(action.config?.header_media_id),
           tag_ids: strings(action.config?.tag_ids),
           user_id: text(action.config?.user_id),
           collection_id: text(action.config?.collection_id),
@@ -141,7 +145,11 @@ export function actionConfig(action: ActionFormValues): Record<string, unknown> 
     case 'send_text':
       return { text: action.text }
     case 'send_template':
-      return { template_id: action.template_id, body_params: action.body_params }
+      return {
+        template_id: action.template_id,
+        body_params: action.body_params,
+        ...(action.header_media_id ? { header_media_id: action.header_media_id } : {}),
+      }
     case 'add_tags':
       return { tag_ids: action.tag_ids }
     case 'assign':
