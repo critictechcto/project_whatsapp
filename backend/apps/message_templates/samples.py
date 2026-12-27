@@ -11,7 +11,8 @@ the media sent to customers is chosen when sending, and the handle is not a medi
 Nothing is stored: the file is checked, passed to Meta and dropped; only Meta's handle is kept, in
 the template's components.
 
-The type is read from the file's first bytes, never from its name or the browser's type. The size
+The type is read from the file's first bytes, never from its name or the browser's type. The
+request body is capped before Django reads it by ``common.upload_limits`` (config/asgi.py). The size
 caps follow Meta's media limits (image 5 MB, video 16 MB); PDFs are capped at 16 MB by UpChatz,
 well under Meta's 100 MB document limit, because a review sample doesn't need more. The type
 signatures are a small copy of ``apps.inbox.media`` (which other apps may not import) limited to
@@ -81,8 +82,9 @@ def max_bytes_message(header_format: str) -> str:
 
 
 class SampleSizeLimitHandler(FileUploadHandler):
-    """Stops reading the request as soon as an uploaded file passes ``max_bytes``, so an
-    oversized body (for example one sent without a Content-Length) is never read in full."""
+    """Stops multipart parsing as soon as an uploaded file passes ``max_bytes``. Under daphne the
+    body was already received by then: the cap on what is received at all is the ASGI wrapper
+    ``common.upload_limits.UploadSizeLimit`` (config/asgi.py). This is the second line."""
 
     def __init__(self, request=None, *, max_bytes: int = LARGEST) -> None:
         super().__init__(request)

@@ -28,9 +28,21 @@ email_verification.required_from()
 
 # WebSockets: Origin must be in WS_ALLOWED_ORIGINS, then a single-use ticket authenticates the
 # connection (common.ws_auth), then routes collected from each app's routing.py handle it.
+from apps.inbox import media as inbox_media  # noqa: E402
+from apps.message_templates import samples as template_samples  # noqa: E402
+from common.upload_limits import UploadSizeLimit  # noqa: E402
+
+# Upload endpoints: refuse bodies over the largest accepted file before Django reads them.
+UPLOAD_LIMITS = {
+    "/api/v1/templates/media-samples/": template_samples.LARGEST
+    + template_samples.REQUEST_OVERHEAD,
+    "/api/v1/inbox/media/": max(inbox_media.META_MAX_BYTES.values())
+    + template_samples.REQUEST_OVERHEAD,
+}
+
 application = ProtocolTypeRouter(
     {
-        "http": django_asgi_app,
+        "http": UploadSizeLimit(django_asgi_app, UPLOAD_LIMITS),
         "websocket": websocket_application(websocket_urlpatterns),
     }
 )
