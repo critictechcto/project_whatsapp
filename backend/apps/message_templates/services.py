@@ -544,6 +544,13 @@ def build_send_components(
     }
 
 
+MISSING_HEADER_FILE = {
+    "IMAGE": "This template's header needs a picture. Add one before sending.",
+    "VIDEO": "This template's header needs a video. Add one before sending.",
+    "DOCUMENT": "This template's header needs a document. Add one before sending.",
+}
+
+
 def _header_parameters(
     header: Mapping[str, Any], header_param: Any, errors: dict[str, list[str]]
 ) -> dict[str, Any] | None:
@@ -561,14 +568,17 @@ def _header_parameters(
 
     kind = header_format.lower()
     if not isinstance(header_param, Mapping) or not header_param:
-        errors["header_param"] = [f"The {kind} header needs a {kind} object."]
+        if header_format == "LOCATION":
+            errors["header_param"] = ["The location header needs latitude and longitude."]
+        else:
+            errors["header_param"] = [MISSING_HEADER_FILE[header_format]]
         return None
     if header_format == "LOCATION":
         if "latitude" not in header_param or "longitude" not in header_param:
             errors["header_param"] = ["The location header needs latitude and longitude."]
             return None
     elif not (header_param.get("id") or header_param.get("link")):
-        errors["header_param"] = [f"The {kind} header needs a media id or link."]
+        errors["header_param"] = [MISSING_HEADER_FILE.get(header_format, "Add the header file.")]
         return None
     return {"type": "header", "parameters": [{"type": kind, kind: dict(header_param)}]}
 

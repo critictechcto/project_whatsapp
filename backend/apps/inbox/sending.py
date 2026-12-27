@@ -60,10 +60,16 @@ class TextContent:
 
 @dataclass(frozen=True, slots=True)
 class TemplateContent:
+    """A template message. For an IMAGE, VIDEO or DOCUMENT header, pass either ``header_media``
+    (an uploaded :class:`MediaAsset`; it is uploaded to the sending number at dispatch and Meta's
+    media id is reused for 25 days) or ``header_param`` with a public ``{"link"}`` (kept for
+    stored campaign mappings and API payloads)."""
+
     template: MessageTemplate
     body_params: Sequence[str] = ()
     header_param: str | Mapping[str, Any] | None = None
     button_params: Mapping[int, str] | None = None
+    header_media: MediaAsset | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -489,10 +495,13 @@ def _template_fields(
     if template.status != MessageTemplate.Status.APPROVED:
         raise TemplateNotApproved()
     body_params = [str(value) for value in content.body_params]
+    header_param = content.header_param
+    if content.header_media is not None:
+        header_param = header_media_param(workspace, template, content.header_media, header_param)
     template_object = template_services.build_send_components(
         template,
         body_params=body_params,
-        header_param=content.header_param,
+        header_param=header_param,
         button_params=content.button_params,
     )
     header_variables = [content.header_param] if isinstance(content.header_param, str) else []
@@ -511,7 +520,87 @@ def _template_fields(
         "template_language": template.language,
         "template_category": template.category,
         "template_components": template_object["components"],
+        # Uploaded to the sending number at dispatch; its media id replaces the placeholder.
+        "media_asset": content.header_media,
     }
+
+
+# Stands in for Meta's media id in a stored template payload until dispatch uploads the file.
+HEADER_MEDIA_PENDING = "pending-upload"
+HEADER_MEDIA_KINDS = {"IMAGE": "image", "VIDEO": "video", "DOCUMENT": "document"}
+_KIND_WORDS = {"image": "a picture", "video": "a video", "document": "a document"}
+
+
+def template_header_format(template: MessageTemplate) -> str | None:
+    """The template's header format (``IMAGE``, ``TEXT``...), or None without a header."""
+    for component in template.components or ():
+        if isinstance(component, Mapping) and str(component.get("type", "")).upper() == "HEADER":
+            return str(component.get("format", "")).upper() or "TEXT"
+    return None
+
+
+def check_header_media(workspace, template: MessageTemplate, asset: MediaAsset) -> str:
+    """The Cloud API media kind (``image``...) for ``asset`` as ``template``'s header file.
+    Raises a ValidationError on ``header_media_id`` when it doesn't fit."""
+    if asset.workspace_id != workspace.pk:
+        raise ValidationError({"header_media_id": ["The file belongs to a different workspace."]})
+    kind = HEADER_MEDIA_KINDS.get(template_header_format(template) or "")
+    if kind is None:
+        raise ValidationError(
+            {"header_media_id": ["This template has no picture, video or document header."]}
+        )
+    asset_kind = media_type_for(asset.mime_type)
+    if asset_kind != kind:
+        raise ValidationError(
+            {
+                "header_media_id": [
+                    f"The template's header needs {_KIND_WORDS[kind]}, but this file is "
+                    f"{_KIND_WORDS.get(asset_kind, 'another kind of file')}."
+                ]
+            }
+        )
+    return kind
+
+
+def header_media_param(workspace, template: MessageTemplate, asset: MediaAsset, header_param):
+    if header_param is not None:
+        raise ValidationError(
+            {"header_param": ["Send either a header file or a header value, not both."]}
+        )
+    kind = check_header_media(workspace, template, asset)
+    param: dict[str, Any] = {"id": HEADER_MEDIA_PENDING}
+    if kind == "document" and asset.file_name:
+        param["filename"] = asset.file_name
+    return param
+
+
+def fill_header_media_id(payload: Mapping[str, Any], media_id: str) -> bool:
+    """Put Meta's media id into a template payload's header placeholder; False if it has none."""
+    template = payload.get("template") if isinstance(payload, Mapping) else None
+    filled = False
+    for component in (template or {}).get("components") or ():
+        if not isinstance(component, dict) or component.get("type") != "header":
+            continue
+        for parameter in component.get("parameters") or ():
+            kind = parameter.get("type") if isinstance(parameter, dict) else None
+            media = parameter.get(kind) if kind in _KIND_WORDS else None
+            if isinstance(media, dict) and media.get("id") == HEADER_MEDIA_PENDING:
+                media["id"] = media_id
+                filled = True
+    return filled
+
+
+def has_pending_header_media(payload: Mapping[str, Any]) -> bool:
+    template = payload.get("template") if isinstance(payload, Mapping) else None
+    for component in (template or {}).get("components") or ():
+        if not isinstance(component, Mapping) or component.get("type") != "header":
+            continue
+        for parameter in component.get("parameters") or ():
+            kind = parameter.get("type") if isinstance(parameter, Mapping) else None
+            media = parameter.get(kind) if kind in _KIND_WORDS else None
+            if isinstance(media, Mapping) and media.get("id") == HEADER_MEDIA_PENDING:
+                return True
+    return False
 
 
 def media_type_for(mime_type: str) -> str:

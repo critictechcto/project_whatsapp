@@ -328,10 +328,20 @@ class ConversationViewSet(WorkspaceScopedGenericViewSet):
             ).first()
             if template is None:
                 raise _invalid("template_id", "Template not found.")
+            header_media = None
+            if data.get("header_media_id"):
+                header_media = MediaAsset.objects.filter(
+                    workspace=workspace, pk=data["header_media_id"]
+                ).first()
+                if header_media is None:
+                    raise _invalid(
+                        "header_media_id", "File not found. Upload it with POST media/ first."
+                    )
             return sending.TemplateContent(
                 template,
                 body_params=tuple(data.get("body_params") or ()),
                 header_param=data.get("header_param"),
+                header_media=header_media,
                 button_params={int(key): value for key, value in data["button_params"].items()}
                 or None,
             )

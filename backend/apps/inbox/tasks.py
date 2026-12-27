@@ -117,6 +117,16 @@ def dispatch_message(self, message_id: str) -> str | None:
         except GraphAPIError as exc:  # nothing was sent yet, so network errors are retryable
             return _retry_or_fail(self, message, exc)
         body.setdefault(message.type, {})["id"] = media_id
+    elif message.type == Message.Type.TEMPLATE and sending.has_pending_header_media(body):
+        # The template's header file: uploaded once per sending number, then reused.
+        try:
+            media_id = _meta_media_id(message.media_asset, phone.phone_number_id, client)
+        except MediaUnavailable as exc:
+            _fail(message, MEDIA_UNAVAILABLE, f"The header file can't be sent: {exc}")
+            return Status.FAILED
+        except GraphAPIError as exc:
+            return _retry_or_fail(self, message, exc)
+        sending.fill_header_media_id(body, media_id)
 
     blocked, error, response = _send_unless_access_ended(message, client, phone, body)
     if blocked is not None:
@@ -129,6 +139,12 @@ def dispatch_message(self, message_id: str) -> str | None:
         )
         return Status.FAILED
     if error is not None:
+        if message.media_asset_id and error.code in MEDIA_ID_ERROR_CODES:
+            # Meta no longer knows the cached media id (expired or deleted): upload it again.
+            _forget_media_id(message.media_asset_id)
+            if self.request.retries < self.max_retries:
+                _release(message)
+                raise self.retry(exc=error, countdown=SEND_RETRY_COUNTDOWNS[0])
         return _retry_or_fail(self, message, error)
 
     wamid = _wamid(response)
@@ -179,38 +195,66 @@ class MediaUnavailable(Exception):
     pass
 
 
-def _meta_media_id(asset: MediaAsset | None, phone_number_id: str, client) -> str:
-    """Meta media id for ``asset`` on ``phone_number_id``, uploading when there is no fresh one."""
-    if asset is None:
-        raise MediaUnavailable("The media file was deleted.")
-    now = timezone.now()
-    if (
+# Meta's media errors for a media id it can't use (131053 media upload error, 131052 media
+# download error): the cached id is dropped and the file uploaded again on the retry.
+MEDIA_ID_ERROR_CODES = frozenset({131052, 131053})
+
+
+def _is_fresh(asset: MediaAsset, phone_number_id: str, now) -> bool:
+    return bool(
         asset.meta_media_id
         and asset.meta_phone_number_id == phone_number_id
         and asset.meta_uploaded_at
         and now - asset.meta_uploaded_at < MEDIA_REUSE_MAX_AGE
-    ):
+    )
+
+
+def _forget_media_id(asset_id) -> None:
+    MediaAsset.objects.filter(pk=asset_id).update(
+        meta_media_id="", meta_phone_number_id="", meta_uploaded_at=None, updated_at=timezone.now()
+    )
+
+
+def _meta_media_id(asset: MediaAsset | None, phone_number_id: str, client) -> str:
+    """Meta media id for ``asset`` on ``phone_number_id``, uploading when there is no fresh one.
+
+    The upload happens under a lock on the asset's row, so a campaign whose messages dispatch at
+    the same time uploads the file once per number: the others wait and reuse that media id."""
+    if asset is None:
+        raise MediaUnavailable("The media file was deleted.")
+    now = timezone.now()
+    if _is_fresh(asset, phone_number_id, now):
         return asset.meta_media_id
-    if not asset.file:
-        raise MediaUnavailable("The media file is missing.")
-    try:
-        with asset.file.open("rb") as handle:
-            content = handle.read()
-    except OSError as exc:
-        raise MediaUnavailable("The media file could not be read.") from exc
-    response = client.upload_media(
-        phone_number_id, content=content, mime_type=asset.mime_type, filename=asset.file_name
-    )
-    media_id = str(response.get("id") or "")
-    if not media_id:
-        raise MediaUnavailable("Meta returned no media id for the upload.")
-    MediaAsset.objects.filter(pk=asset.pk).update(
-        meta_media_id=media_id,
-        meta_phone_number_id=phone_number_id,
-        meta_uploaded_at=now,
-        updated_at=now,
-    )
-    return media_id
+    with transaction.atomic():
+        locked = MediaAsset.objects.select_for_update().filter(pk=asset.pk).first()
+        if locked is None:
+            raise MediaUnavailable("The media file was deleted.")
+        now = timezone.now()
+        if _is_fresh(locked, phone_number_id, now):
+            return locked.meta_media_id
+        if not locked.file:
+            raise MediaUnavailable("The media file is missing.")
+        try:
+            with locked.file.open("rb") as handle:
+                content = handle.read()
+        except OSError as exc:
+            raise MediaUnavailable("The media file could not be read.") from exc
+        response = client.upload_media(
+            phone_number_id,
+            content=content,
+            mime_type=locked.mime_type,
+            filename=locked.file_name,
+        )
+        media_id = str(response.get("id") or "")
+        if not media_id:
+            raise MediaUnavailable("Meta returned no media id for the upload.")
+        MediaAsset.objects.filter(pk=locked.pk).update(
+            meta_media_id=media_id,
+            meta_phone_number_id=phone_number_id,
+            meta_uploaded_at=now,
+            updated_at=now,
+        )
+        return media_id
 
 
 @shared_task(bind=True, name="inbox.download_media", max_retries=MAX_MEDIA_RETRIES)

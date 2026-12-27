@@ -488,7 +488,14 @@ class SendMessageSerializer(serializers.Serializer):
     body_params = serializers.ListField(
         child=serializers.CharField(allow_blank=True), required=False, default=list
     )
-    header_param = serializers.CharField(required=False)
+    header_param = serializers.CharField(
+        required=False, help_text="The value of a text header's variable."
+    )
+    header_media_id = serializers.UUIDField(
+        required=False,
+        help_text="For a template with a picture, video or document header: the file's id from "
+        "POST media/.",
+    )
     button_params = serializers.DictField(
         child=serializers.CharField(),
         required=False,
