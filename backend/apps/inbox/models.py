@@ -64,8 +64,8 @@ class Conversation(TenantScopedModel):
 class MediaAsset(TenantScopedModel):
     """A file uploaded by a member to send as a media message.
 
-    ``meta_media_id`` caches the id from Meta's media upload for reuse. Meta media ids belong to
-    the phone number they were uploaded to and expire, so reuse checks both.
+    ``meta_uploads`` caches the id from Meta's media upload per sending number for reuse. Meta
+    media ids belong to the phone number they were uploaded to and expire, so reuse checks both.
     """
 
     file = models.FileField(upload_to="inbox/assets/%Y/%m/")
@@ -79,9 +79,13 @@ class MediaAsset(TenantScopedModel):
         blank=True,
         related_name="+",
     )
+    # The first upload's media id. Still read for rows written before ``meta_uploads``.
     meta_media_id = models.CharField(max_length=64, blank=True)
     meta_phone_number_id = models.CharField(max_length=64, blank=True)
     meta_uploaded_at = models.DateTimeField(null=True, blank=True)
+    # Meta media id per sending number: ``{phone_number_id: {"id": str, "at": ISO time}}``, so one
+    # file sent from several numbers keeps an id for each. Nullable for a rolling deploy.
+    meta_uploads = models.JSONField(null=True, blank=True)
 
     class Meta(TenantScopedModel.Meta):
         pass

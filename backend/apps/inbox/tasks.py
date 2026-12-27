@@ -9,6 +9,7 @@ from celery import shared_task
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from apps.message_templates import services as template_services
 from apps.whatsapp.client.errors import GraphAPIError, NetworkError
@@ -141,7 +142,7 @@ def dispatch_message(self, message_id: str) -> str | None:
     if error is not None:
         if message.media_asset_id and error.code in MEDIA_ID_ERROR_CODES:
             # Meta no longer knows the cached media id (expired or deleted): upload it again.
-            _forget_media_id(message.media_asset_id)
+            forget_media_id(message.media_asset_id, phone.phone_number_id)
             if self.request.retries < self.max_retries:
                 _release(message)
                 raise self.retry(exc=error, countdown=SEND_RETRY_COUNTDOWNS[0])
@@ -200,38 +201,55 @@ class MediaUnavailable(Exception):
 MEDIA_ID_ERROR_CODES = frozenset({131052, 131053})
 
 
-def _is_fresh(asset: MediaAsset, phone_number_id: str, now) -> bool:
-    return bool(
+def _cached_media_id(asset: MediaAsset, phone_number_id: str, now) -> str | None:
+    """A fresh Meta media id of ``asset`` on ``phone_number_id``, or None."""
+    entry = (asset.meta_uploads or {}).get(phone_number_id)
+    if isinstance(entry, dict) and entry.get("id"):
+        uploaded_at = parse_datetime(str(entry.get("at") or ""))
+        if uploaded_at and now - uploaded_at < MEDIA_REUSE_MAX_AGE:
+            return str(entry["id"])
+    # Rows written before ``meta_uploads`` keep one id in the old columns.
+    if (
         asset.meta_media_id
         and asset.meta_phone_number_id == phone_number_id
         and asset.meta_uploaded_at
         and now - asset.meta_uploaded_at < MEDIA_REUSE_MAX_AGE
-    )
+    ):
+        return asset.meta_media_id
+    return None
 
 
-def _forget_media_id(asset_id) -> None:
-    MediaAsset.objects.filter(pk=asset_id).update(
-        meta_media_id="", meta_phone_number_id="", meta_uploaded_at=None, updated_at=timezone.now()
-    )
+def forget_media_id(asset_id, phone_number_id: str) -> None:
+    """Drop the cached Meta media id of one file on one number (Meta no longer accepts it)."""
+    with transaction.atomic():
+        asset = MediaAsset.objects.select_for_update().filter(pk=asset_id).first()
+        if asset is None:
+            return
+        uploads = dict(asset.meta_uploads or {})
+        uploads.pop(phone_number_id, None)
+        fields = {"meta_uploads": uploads or None, "updated_at": timezone.now()}
+        if asset.meta_phone_number_id == phone_number_id:
+            fields.update(meta_media_id="", meta_phone_number_id="", meta_uploaded_at=None)
+        MediaAsset.objects.filter(pk=asset.pk).update(**fields)
 
 
 def _meta_media_id(asset: MediaAsset | None, phone_number_id: str, client) -> str:
     """Meta media id for ``asset`` on ``phone_number_id``, uploading when there is no fresh one.
 
-    The upload happens under a lock on the asset's row, so a campaign whose messages dispatch at
-    the same time uploads the file once per number: the others wait and reuse that media id."""
+    Ids are cached per number. The upload happens under a lock on the asset's row, so a campaign
+    whose messages dispatch at the same time uploads the file once per number: the others wait
+    and reuse that media id."""
     if asset is None:
         raise MediaUnavailable("The media file was deleted.")
-    now = timezone.now()
-    if _is_fresh(asset, phone_number_id, now):
-        return asset.meta_media_id
+    if cached := _cached_media_id(asset, phone_number_id, timezone.now()):
+        return cached
     with transaction.atomic():
         locked = MediaAsset.objects.select_for_update().filter(pk=asset.pk).first()
         if locked is None:
             raise MediaUnavailable("The media file was deleted.")
         now = timezone.now()
-        if _is_fresh(locked, phone_number_id, now):
-            return locked.meta_media_id
+        if cached := _cached_media_id(locked, phone_number_id, now):
+            return cached
         if not locked.file:
             raise MediaUnavailable("The media file is missing.")
         try:
@@ -248,12 +266,15 @@ def _meta_media_id(asset: MediaAsset | None, phone_number_id: str, client) -> st
         media_id = str(response.get("id") or "")
         if not media_id:
             raise MediaUnavailable("Meta returned no media id for the upload.")
-        MediaAsset.objects.filter(pk=locked.pk).update(
-            meta_media_id=media_id,
-            meta_phone_number_id=phone_number_id,
-            meta_uploaded_at=now,
-            updated_at=now,
-        )
+        uploads = dict(locked.meta_uploads or {})
+        uploads[phone_number_id] = {"id": media_id, "at": now.isoformat()}
+        fields = {"meta_uploads": uploads, "updated_at": now}
+        if not locked.meta_media_id or locked.meta_phone_number_id == phone_number_id:
+            # Old code still reads these columns during a rolling deploy.
+            fields.update(
+                meta_media_id=media_id, meta_phone_number_id=phone_number_id, meta_uploaded_at=now
+            )
+        MediaAsset.objects.filter(pk=locked.pk).update(**fields)
         return media_id
 
 

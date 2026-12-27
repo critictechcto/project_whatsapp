@@ -335,3 +335,56 @@ def test_concurrent_dispatch_uploads_once(workspace, number, fake_graph):
 
     assert len(set(ids)) == 1
     assert len(fake_graph.calls_to("upload_media")) == 1
+
+
+def test_alternating_numbers_upload_once_each(workspace, contact, number, fake_graph, commit):
+    template = media_template(number)
+    asset = MediaAssetFactory(workspace=workspace)
+    second = PhoneNumberFactory(workspace=workspace, waba=number.waba)
+
+    with commit():
+        for phone in (number, second, number, second, number):
+            send(
+                workspace,
+                contact,
+                sending.TemplateContent(template, ["A"], header_media=asset),
+                phone_number=phone,
+            )
+
+    uploads = [call.kwargs["phone_number_id"] for call in fake_graph.calls_to("upload_media")]
+    assert uploads == [number.phone_number_id, second.phone_number_id]
+    asset.refresh_from_db()
+    assert set(asset.meta_uploads) == {number.phone_number_id, second.phone_number_id}
+
+
+def test_forgetting_one_number_keeps_the_others(workspace, number):
+    second = PhoneNumberFactory(workspace=workspace, waba=number.waba)
+    now = timezone.now().isoformat()
+    asset = MediaAssetFactory(
+        workspace=workspace,
+        meta_uploads={
+            number.phone_number_id: {"id": "m-1", "at": now},
+            second.phone_number_id: {"id": "m-2", "at": now},
+        },
+    )
+
+    tasks.forget_media_id(asset.pk, number.phone_number_id)
+
+    asset.refresh_from_db()
+    assert asset.meta_uploads == {second.phone_number_id: {"id": "m-2", "at": now}}
+
+
+def test_ids_written_by_old_code_are_still_used(workspace, contact, number, fake_graph, commit):
+    template = media_template(number)
+    asset = MediaAssetFactory(
+        workspace=workspace,
+        meta_media_id="legacy-id",
+        meta_phone_number_id=number.phone_number_id,
+        meta_uploaded_at=timezone.now(),
+    )
+
+    with commit():
+        send(workspace, contact, sending.TemplateContent(template, ["A"], header_media=asset))
+
+    assert fake_graph.calls_to("upload_media") == []
+    assert header_of(fake_graph.sent_messages[0])["parameters"][0]["image"]["id"] == "legacy-id"
