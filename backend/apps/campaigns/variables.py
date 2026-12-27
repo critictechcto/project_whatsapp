@@ -2,7 +2,13 @@
 ``VariableMapping`` fills them, and resolving a mapping for one contact into send parameters.
 
 A mapping is ``{"body": [source], "header": source | None, "buttons": {"<index>": source}}`` where a
-source is ``{"source": "contact_field" | "attribute" | "static", "value": str, "fallback": str}``.
+source is ``{"source": "contact_field" | "attribute" | "static" | "media", "value": str,
+"fallback": str}``.
+
+A picture, video or document header takes ``{"source": "media", "value": "<MediaAsset id>"}``: one
+uploaded file for every recipient, sent by Meta media id (uploaded once per sending number, see
+``apps.inbox.sending.TemplateContent``). Campaigns saved before that map a ``static`` public link,
+which still sends as ``{"link"}``.
 """
 
 from collections.abc import Mapping
@@ -17,7 +23,8 @@ CONTACT_FIELDS = ("name", "phone_e164", "email")
 MEDIA_HEADER_FORMATS = ("IMAGE", "VIDEO", "DOCUMENT")
 
 HEADER_TEXT = "text"
-HEADER_MEDIA = "media"  # the mapped value is a public media URL
+HEADER_MEDIA = "media"  # an uploaded file (source "media") or, in older campaigns, a public link
+MEDIA_SOURCE = "media"
 HEADER_UNSUPPORTED = "unsupported"  # LOCATION headers need coordinates, not a single value
 
 
@@ -88,7 +95,13 @@ def mapping_errors(template: MessageTemplate, mapping: Mapping[str, Any]) -> dic
     elif slots.header == HEADER_TEXT and header is None:
         errors["header"] = ["Map a value for the header variable."]
     elif slots.header == HEADER_MEDIA and header is None:
-        errors["header"] = ["Map a public link to the header image, video or document."]
+        errors["header"] = ["Add the picture, video or document for the header."]
+    elif (
+        isinstance(header, Mapping)
+        and header.get("source") == MEDIA_SOURCE
+        and (slots.header != HEADER_MEDIA)
+    ):
+        errors["header"] = ["Only picture, video or document headers take a file."]
 
     buttons = mapping.get("buttons") or {}
     button_errors = []
@@ -115,8 +128,13 @@ def blank_value_errors(mapping: Mapping[str, Any]) -> dict[str, list[str]]:
         )
 
     errors: dict[str, list[str]] = {}
-    if blank(mapping.get("header")):
-        errors["header"] = ["Fill in the header value."]
+    header = mapping.get("header")
+    if blank(header):
+        errors["header"] = [
+            "Add the picture, video or document for the header."
+            if header.get("source") == MEDIA_SOURCE
+            else "Fill in the header value."
+        ]
     body = [
         f"Fill in variable {{{{{position}}}}}."
         for position, source in enumerate(mapping.get("body") or [], start=1)
@@ -162,8 +180,11 @@ def resolve_params(mapping: Mapping[str, Any], contact) -> dict[str, Any] | None
             return None
         body.append(value)
     header = None
-    if mapping.get("header"):
-        header = resolve_value(mapping["header"], contact)
+    header_source = mapping.get("header")
+    if header_source and header_source.get("source") == MEDIA_SOURCE:
+        pass  # the same file for everyone, passed to template_content
+    elif header_source:
+        header = resolve_value(header_source, contact)
         if not header:
             return None
     buttons = {}
@@ -175,14 +196,26 @@ def resolve_params(mapping: Mapping[str, Any], contact) -> dict[str, Any] | None
     return {"body": body, "header": header, "buttons": buttons}
 
 
-def template_content(template: MessageTemplate, params: Mapping[str, Any]) -> TemplateContent:
+def header_media_id(mapping: Mapping[str, Any] | None) -> str | None:
+    """The MediaAsset id of a mapping's uploaded header file, if it uses one."""
+    header = (mapping or {}).get("header")
+    if isinstance(header, Mapping) and header.get("source") == MEDIA_SOURCE:
+        return str(header.get("value") or "").strip() or None
+    return None
+
+
+def template_content(
+    template: MessageTemplate, params: Mapping[str, Any], *, header_media=None
+) -> TemplateContent:
+    """``header_media`` is the campaign's uploaded header file (a MediaAsset), if any."""
     header: str | dict | None = params.get("header")
     if header is not None and template_slots(template).header == HEADER_MEDIA:
-        header = {"link": header}
+        header = {"link": header}  # a public link mapped before files could be uploaded
     buttons = {int(key): value for key, value in (params.get("buttons") or {}).items()}
     return TemplateContent(
         template=template,
         body_params=tuple(params.get("body") or ()),
         header_param=header,
         button_params=buttons or None,
+        header_media=header_media,
     )

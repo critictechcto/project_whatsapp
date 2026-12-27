@@ -171,6 +171,10 @@ def _send_batch(campaign_id: str) -> tuple[int | None, bool]:
     return len(changed), has_pending
 
 
+# The campaign's uploaded header file was deleted after launch.
+HEADER_FILE_MISSING = "header_file_missing"
+
+
 def _skip(recipient: CampaignRecipient, reason: str) -> None:
     recipient.status = RecipientStatus.SKIPPED
     recipient.skip_reason = reason
@@ -190,11 +194,22 @@ def _send_one(campaign: Campaign, recipient: CampaignRecipient) -> Message | Non
     if reason := services.consent_skip_reason(contact, template.category):
         _skip(recipient, reason)
         return None
+    header_media = None
+    if variables.header_media_id(campaign.variable_mapping):
+        # Loaded once per batch (cached on the campaign object), not per recipient.
+        if not hasattr(campaign, "_header_media"):
+            campaign._header_media = services.header_media(campaign)
+        header_media = campaign._header_media
+        if header_media is None:
+            _fail(recipient, HEADER_FILE_MISSING)
+            return None
     try:
         message = sending.send_message(
             workspace=campaign.workspace,
             contact=contact,
-            content=variables.template_content(template, recipient.params or {}),
+            content=variables.template_content(
+                template, recipient.params or {}, header_media=header_media
+            ),
             phone_number=campaign.phone_number,
             source=Message.Source.CAMPAIGN,
             source_ref=str(campaign.pk),

@@ -130,3 +130,69 @@ def test_resolve_params_is_none_when_a_value_is_empty():
     }
     mapping["buttons"] = {"0": source("code", "attribute")}
     assert variables.resolve_params(mapping, contact) is None
+
+
+# --- Uploaded header files ------------------------------------------------------------------
+
+IMAGE_TEMPLATE = [
+    {"type": "HEADER", "format": "IMAGE"},
+    {"type": "BODY", "text": "Hi {{1}}, new arrivals."},
+]
+ASSET_ID = "7d6f1c2a-3b4e-4f5a-8b6c-9d0e1f2a3b4c"
+
+
+def test_media_source_maps_a_file_to_a_media_header():
+    mapping = {"body": [source()], "header": source(ASSET_ID, "media"), "buttons": {}}
+
+    assert variables.mapping_errors(template(IMAGE_TEMPLATE), mapping) == {}
+    assert variables.header_media_id(mapping) == ASSET_ID
+
+
+def test_media_header_without_a_file_is_explained():
+    mapping = {"body": [source()], "header": None, "buttons": {}}
+
+    assert variables.mapping_errors(template(IMAGE_TEMPLATE), mapping) == {
+        "header": ["Add the picture, video or document for the header."]
+    }
+
+
+def test_only_media_headers_take_a_file():
+    mapping = {
+        "body": [source(), source()],
+        "header": source(ASSET_ID, "media"),
+        "buttons": {"0": source(), "3": source()},
+    }
+
+    assert variables.mapping_errors(template(BUTTON_TEMPLATE), mapping)["header"] == [
+        "Only picture, video or document headers take a file."
+    ]
+
+
+def test_blank_media_source_asks_for_the_file():
+    mapping = {"header": source("", "media"), "body": [], "buttons": {}}
+
+    assert variables.blank_value_errors(mapping) == {
+        "header": ["Add the picture, video or document for the header."]
+    }
+
+
+def test_resolve_params_leaves_the_file_out_of_each_recipient():
+    contact = Contact(name="Asha", attributes={})
+    mapping = {"body": [source("name", "contact_field")], "header": source(ASSET_ID, "media")}
+
+    assert variables.resolve_params(mapping, contact) == {
+        "body": ["Asha"],
+        "header": None,
+        "buttons": {},
+    }
+
+
+def test_template_content_passes_the_file():
+    asset = object()
+
+    content = variables.template_content(
+        template(IMAGE_TEMPLATE), {"body": ["Asha"], "header": None}, header_media=asset
+    )
+
+    assert content.header_media is asset
+    assert content.header_param is None

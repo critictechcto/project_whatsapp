@@ -10,7 +10,7 @@ CAMPAIGN_STATUSES = (
     "failed",
 )
 RECIPIENT_STATUSES = ("pending", "skipped", "queued", "sent", "delivered", "read", "failed")
-VARIABLE_SOURCE_TYPES = ("contact_field", "attribute", "static")
+VARIABLE_SOURCE_TYPES = ("contact_field", "attribute", "static", "media")
 AUDIENCE_MATCHES = ("any", "all")
 
 ENUM_NAME_OVERRIDES = {

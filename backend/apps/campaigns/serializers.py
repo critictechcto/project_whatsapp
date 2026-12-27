@@ -28,8 +28,9 @@ class VariableSourceSerializer(serializers.Serializer):
         max_length=1024,
         allow_blank=True,
         help_text=(
-            "Contact field (name, phone_e164, email), attribute key, or static text. A draft may "
-            "leave it blank; launch requires it."
+            "Contact field (name, phone_e164, email), attribute key, static text, or for the "
+            "header of a picture, video or document template (source media) the id of a file "
+            "from POST /api/v1/inbox/media/. A draft may leave it blank; launch requires it."
         ),
     )
     fallback = serializers.CharField(

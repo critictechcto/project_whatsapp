@@ -26,6 +26,7 @@ from rest_framework.exceptions import ValidationError
 from apps.billing import entitlements
 from apps.contacts.models import Contact, Tag
 from apps.inbox import sending
+from apps.inbox.models import MediaAsset
 from apps.message_templates.models import MessageTemplate
 from apps.whatsapp.models import PhoneNumber
 from common import realtime
@@ -466,6 +467,13 @@ def _clean(workspace, data: Mapping[str, Any], *, changed: set[str]) -> dict[str
         if template is not None and "template_id" not in errors
         else None
     )
+    if (
+        not mapping_problems
+        and template is not None
+        and "template_id" not in errors
+        and (header_problem := _header_file_problem(workspace, template, mapping))
+    ):
+        mapping_problems = {"header": [header_problem]}
     if mapping_problems:
         errors["variable_mapping"] = mapping_problems
 
@@ -484,6 +492,37 @@ def _clean(workspace, data: Mapping[str, Any], *, changed: set[str]) -> dict[str
         "variable_mapping": mapping,
         "scheduled_at": scheduled_at,
     }
+
+
+def header_media(campaign: Campaign) -> MediaAsset | None:
+    """The campaign's uploaded header file, or None (no file mapped, or it was deleted)."""
+    asset_id = variables.header_media_id(campaign.variable_mapping)
+    if asset_id is None:
+        return None
+    try:
+        uuid.UUID(asset_id)
+    except ValueError:
+        return None
+    return MediaAsset.objects.filter(workspace_id=campaign.workspace_id, pk=asset_id).first()
+
+
+def _header_file_problem(workspace, template: MessageTemplate, mapping) -> str | None:
+    """Why the mapped header file can't be used (another workspace, deleted, wrong kind)."""
+    asset_id = variables.header_media_id(mapping)
+    if asset_id is None:
+        return None
+    try:
+        uuid.UUID(asset_id)
+    except ValueError:
+        return "Upload the header file again."
+    asset = MediaAsset.objects.filter(workspace=workspace, pk=asset_id).first()
+    if asset is None:
+        return "The header file wasn't found. Upload it again."
+    try:
+        sending.check_header_media(workspace, template, asset)
+    except ValidationError as exc:
+        return str(exc.detail["header_media_id"][0])
+    return None
 
 
 def create_campaign(workspace, data: Mapping[str, Any], *, actor) -> Campaign:
@@ -519,6 +558,8 @@ def _check_sendable(campaign: Campaign) -> MessageTemplate:
         mapping
     ):
         raise ValidationError({"variable_mapping": problems})
+    if header_problem := _header_file_problem(campaign.workspace, template, mapping):
+        raise ValidationError({"variable_mapping": {"header": [header_problem]}})
     return template
 
 
