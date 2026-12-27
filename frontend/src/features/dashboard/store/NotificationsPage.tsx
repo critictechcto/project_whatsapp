@@ -2,10 +2,13 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import { useState, type Dispatch, type SetStateAction } from 'react'
 import { api, unwrap } from '../../../api/client'
-import { errorMessage } from '../../../api/errors'
+import { errorMessage, isApiError } from '../../../api/errors'
 import type { Schemas } from '../../../api/types'
 import { Button, PageSpinner, TemplatePicker, templateKeys, useToast } from '../../../components/app'
 import { useWorkspace } from '../../../lib/workspace'
+import { useTemplate } from '../campaigns/wizard/queries'
+import { HeaderFileField } from '../inbox/components/HeaderFileField'
+import { headerFileFormat } from '../inbox/headerFile'
 import { Notice } from '../settings/ui/Notice'
 import { SectionCard } from '../settings/ui/SectionCard'
 import {
@@ -50,6 +53,17 @@ function toMap(settings: StoreSettings): TemplateMap {
   }
 }
 
+/** The API's key for a row: order keys as they are, booking fields without `_template_id`. */
+function apiKey(key: RowKey): string {
+  return key.replace(/_template_id$/, '')
+}
+
+/** Uploaded header files (inbox media ids) for rows whose template has a picture, video or document header. */
+function toFiles(settings: StoreSettings): TemplateMap {
+  const files = settings.notification_header_media ?? {}
+  return Object.fromEntries(allRows.map(({ key }) => [key, files[apiKey(key)] ?? null])) as TemplateMap
+}
+
 export function NotificationsPage() {
   const { workspaceId } = useWorkspace()
   const settings = useStoreSettings(workspaceId)
@@ -78,6 +92,8 @@ function TemplatesEditor({ settings }: { settings: StoreSettings }) {
   const { workspaceId } = useWorkspace()
   const queryClient = useQueryClient()
   const [templates, setTemplates] = useState<TemplateMap>(() => toMap(settings))
+  const [files, setFiles] = useState<TemplateMap>(() => toFiles(settings))
+  const savedFiles = toFiles(settings)
   const [starterResult, setStarterResult] = useState<Schemas['StarterTemplatesResult'] | null>(null)
   const saved = toMap(settings)
 
@@ -159,6 +175,9 @@ function TemplatesEditor({ settings }: { settings: StoreSettings }) {
         templates={templates}
         saved={saved}
         setTemplates={setTemplates}
+        files={files}
+        savedFiles={savedFiles}
+        setFiles={setFiles}
         toPatch={(map) => ({
           notification_templates: Object.fromEntries(orderRows.map(({ key }) => [key, map[key]])) as Record<NotificationKey, string | null>,
         })}
@@ -174,6 +193,9 @@ function TemplatesEditor({ settings }: { settings: StoreSettings }) {
         templates={templates}
         saved={saved}
         setTemplates={setTemplates}
+        files={files}
+        savedFiles={savedFiles}
+        setFiles={setFiles}
         toPatch={(map) => Object.fromEntries(bookingRows.map(({ key }) => [key, map[key]])) as StoreSettingsPatch}
       />
     </div>
@@ -190,28 +212,56 @@ type TemplateRowsCardProps = {
   templates: TemplateMap
   saved: TemplateMap
   setTemplates: Dispatch<SetStateAction<TemplateMap>>
+  files: TemplateMap
+  savedFiles: TemplateMap
+  setFiles: Dispatch<SetStateAction<TemplateMap>>
   toPatch: (map: TemplateMap) => StoreSettingsPatch
 }
 
 /** One card of template pickers with its own save, so saving orders never sends unsaved booking picks. */
-function TemplateRowsCard({ id, title, description, saveLabel, successMessage, rows, templates, saved, setTemplates, toPatch }: TemplateRowsCardProps) {
+function TemplateRowsCard({
+  id,
+  title,
+  description,
+  saveLabel,
+  successMessage,
+  rows,
+  templates,
+  saved,
+  setTemplates,
+  files,
+  savedFiles,
+  setFiles,
+  toPatch,
+}: TemplateRowsCardProps) {
   const { workspaceId } = useWorkspace()
   const queryClient = useQueryClient()
   const { toast } = useToast()
-  const dirty = rows.some(({ key }) => templates[key] !== saved[key])
+  const [uploading, setUploading] = useState(0)
+  const dirty = rows.some(({ key }) => templates[key] !== saved[key] || files[key] !== savedFiles[key])
 
   const save = useMutation({
-    mutationFn: () => patchStoreSettings(toPatch(templates)),
+    mutationFn: () =>
+      patchStoreSettings({
+        ...toPatch(templates),
+        notification_header_media: Object.fromEntries(rows.map(({ key }) => [apiKey(key), files[key]])),
+      }),
     onSuccess: (next) => {
       queryClient.setQueryData(storeQueryKeys.settings(workspaceId), next)
       void queryClient.invalidateQueries({ queryKey: storeQueryKeys.checklist(workspaceId) })
       const mapped = toMap(next)
       setTemplates((current) => ({ ...current, ...Object.fromEntries(rows.map(({ key }) => [key, mapped[key]])) }))
+      const mappedFiles = toFiles(next)
+      setFiles((current) => ({ ...current, ...Object.fromEntries(rows.map(({ key }) => [key, mappedFiles[key]])) }))
       toast({ title: successMessage, tone: 'success' })
     },
   })
 
-  const discard = () => setTemplates((current) => ({ ...current, ...Object.fromEntries(rows.map(({ key }) => [key, saved[key]])) }))
+  const discard = () => {
+    setTemplates((current) => ({ ...current, ...Object.fromEntries(rows.map(({ key }) => [key, saved[key]])) }))
+    setFiles((current) => ({ ...current, ...Object.fromEntries(rows.map(({ key }) => [key, savedFiles[key]])) }))
+  }
+  const fileErrors = isApiError(save.error, 'invalid') ? save.error.fieldErrors : {}
 
   return (
     <SectionCard
@@ -228,7 +278,7 @@ function TemplateRowsCard({ id, title, description, saveLabel, successMessage, r
           <Button variant="secondary" disabled={!dirty || save.isPending} onClick={discard}>
             Discard
           </Button>
-          <Button disabled={!dirty} loading={save.isPending} onClick={() => save.mutate()}>
+          <Button disabled={!dirty || uploading > 0} loading={save.isPending} onClick={() => save.mutate()}>
             {saveLabel}
           </Button>
         </>
@@ -248,7 +298,18 @@ function TemplateRowsCard({ id, title, description, saveLabel, successMessage, r
                   category="UTILITY"
                   showPreview={false}
                   value={templates[key]}
-                  onChange={(template) => setTemplates((current) => ({ ...current, [key]: template?.id ?? null }))}
+                  onChange={(template) => {
+                    setTemplates((current) => ({ ...current, [key]: template?.id ?? null }))
+                    setFiles((current) => ({ ...current, [key]: null }))
+                  }}
+                />
+                <RowHeaderFile
+                  templateId={templates[key]}
+                  label={label}
+                  value={files[key]}
+                  onChange={(fileId) => setFiles((current) => ({ ...current, [key]: fileId }))}
+                  error={fileErrors[`notification_header_media.${apiKey(key)}`]}
+                  onBusyChange={(busy) => setUploading((count) => Math.max(0, count + (busy ? 1 : -1)))}
                 />
               </div>
               {templates[key] && (
@@ -258,7 +319,10 @@ function TemplateRowsCard({ id, title, description, saveLabel, successMessage, r
                   className="mt-1"
                   aria-label={`Clear template for ${label}`}
                   icon={<X className="size-4" aria-hidden="true" />}
-                  onClick={() => setTemplates((current) => ({ ...current, [key]: null }))}
+                  onClick={() => {
+                    setTemplates((current) => ({ ...current, [key]: null }))
+                    setFiles((current) => ({ ...current, [key]: null }))
+                  }}
                 />
               )}
             </div>
@@ -266,5 +330,27 @@ function TemplateRowsCard({ id, title, description, saveLabel, successMessage, r
         ))}
       </ul>
     </SectionCard>
+  )
+}
+
+type RowHeaderFileProps = {
+  templateId: string | null
+  label: string
+  value: string | null
+  onChange: (id: string | null) => void
+  error?: string
+  onBusyChange: (busy: boolean) => void
+}
+
+/** For a template with a picture, video or document header: the file sent with every update. */
+function RowHeaderFile({ templateId, label, value, onChange, error, onBusyChange }: RowHeaderFileProps) {
+  const { workspaceId } = useWorkspace()
+  const template = useTemplate(workspaceId, templateId ?? undefined)
+  const format = headerFileFormat(template.data)
+  if (!templateId || !format) return null
+  return (
+    <div className="mt-3" aria-label={`Header file for ${label}`} role="group">
+      <HeaderFileField format={format} value={value} onChange={onChange} error={error} onBusyChange={onBusyChange} />
+    </div>
   )
 }

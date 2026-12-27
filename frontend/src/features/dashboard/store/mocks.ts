@@ -49,6 +49,7 @@ function settingsResponse(store: WorkspaceStore): Schemas['StoreSettings'] {
     menu_keywords: [...(settings.menu_keywords ?? [])],
     serviceable_pincodes: [...(settings.serviceable_pincodes ?? [])],
     notification_templates: { ...settings.notification_templates },
+    notification_header_media: { ...(settings.notification_header_media ?? {}) },
     booking_days: [...settings.booking_days],
     booking_windows: settings.booking_windows.map((window) => ({ ...window })),
   }
@@ -232,12 +233,20 @@ export const handlers: AreaMockHandlers = [
       }
     }
 
-    const { notification_templates: templates, booking_days: days, booking_windows: windows, ...fields } = body
+    const { notification_templates: templates, notification_header_media: files, booking_days: days, booking_windows: windows, ...fields } = body
     Object.assign(store.settings, fields)
     if (days) store.settings.booking_days = [...new Set(days)].sort((a, b) => a - b)
     if (windows) store.settings.booking_windows = windows.map(({ label, start, end }) => ({ label: label.trim(), start, end }))
     if (typeof fields.store_name === 'string') store.settings.store_name = fields.store_name.trim()
     if (templates) store.settings.notification_templates = { ...store.settings.notification_templates, ...templates }
+    if (files) {
+      const merged: Record<string, string | null> = { ...(store.settings.notification_header_media ?? {}) }
+      for (const [key, id] of Object.entries(files)) {
+        if (id) merged[key] = id
+        else delete merged[key]
+      }
+      store.settings.notification_header_media = merged
+    }
     store.settings.updated_at = nowIso()
     return response(200).json(settingsResponse(store))
   }),
