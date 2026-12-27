@@ -14,6 +14,7 @@ from apps.message_templates import samples, validators
 from apps.message_templates.factories import MessageTemplateFactory
 from apps.message_templates.views import MediaSampleUserThrottle, MediaSampleWorkspaceThrottle
 from apps.whatsapp.client.errors import (
+    GraphAPIError,
     InvalidParameterError,
     NetworkError,
     TokenInvalidError,
@@ -289,7 +290,9 @@ def test_expired_token_asks_to_reconnect(auth_client, waba, fake_graph, caplog):
 
 @pytest.mark.django_db
 def test_meta_refusal_is_sample_upload_failed(auth_client, waba, fake_graph, caplog):
-    fake_graph.fail("upload_template_sample", InvalidParameterError("File type not supported"))
+    fake_graph.fail(
+        "upload_template_sample", InvalidParameterError("File type not supported", code=100)
+    )
 
     with caplog.at_level(logging.INFO):
         response = auth_client().post(URL, form(waba), format="multipart")
@@ -300,6 +303,27 @@ def test_meta_refusal_is_sample_upload_failed(auth_client, waba, fake_graph, cap
     assert error["message"] == "Meta did not accept this file: File type not supported"
     assert waba.access_token not in caplog.text
     assert waba.access_token not in response.content.decode()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "message",
+    [
+        "META_APP_ID is not configured; template samples need it.",
+        "Graph API returned no upload session.",
+        "Graph API returned no file handle for the upload.",
+    ],
+)
+def test_our_own_failures_are_a_generic_503(auth_client, waba, fake_graph, message):
+    fake_graph.fail("upload_template_sample", GraphAPIError(message))
+
+    response = auth_client().post(URL, form(waba), format="multipart")
+
+    assert response.status_code == 503
+    error = response.json()["error"]
+    assert error["code"] == "upstream_unavailable"
+    assert "META_APP_ID" not in error["message"]
+    assert "Meta did not accept" not in error["message"]
 
 
 @pytest.mark.django_db

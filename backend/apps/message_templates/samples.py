@@ -153,6 +153,11 @@ def upload_sample(waba: WhatsAppBusinessAccount, upload, *, header_format: str) 
             ) from exc
         if exc.retryable or isinstance(exc, NetworkError):
             raise UpstreamUnavailable() from exc
+        if exc.code is None:
+            # Not an error Meta sent (no META_APP_ID, no upload session or no handle in the
+            # answer): logged above, and the seller gets a generic message, not our internals.
+            logger.warning("Template sample upload could not complete for WABA %s", waba.pk)
+            raise UpstreamUnavailable() from exc
         detail = SampleUploadFailed.default_detail
         if exc.message:
             detail = f"Meta did not accept this file: {exc.message}"
