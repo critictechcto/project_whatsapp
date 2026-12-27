@@ -25,8 +25,20 @@ export const variableSourceSchema = z
     }
   })
 
+/** The header: a text variable, or the uploaded file of a picture, video or document header. */
+export const headerSourceSchema = z
+  .object({ source: z.enum(['contact_field', 'attribute', 'static', 'media']), value: z.string(), fallback: z.string() })
+  .superRefine((source, ctx) => {
+    if (source.source === 'media') {
+      if (!source.value) ctx.addIssue({ code: 'custom', path: ['value'], message: 'Add the picture, video or document for the header.' })
+      return
+    }
+    const result = variableSourceSchema.safeParse(source)
+    if (!result.success) for (const issue of result.error.issues) ctx.addIssue({ code: 'custom', path: issue.path, message: issue.message })
+  })
+
 const mappingSchema = z.object({
-  header: variableSourceSchema.nullable(),
+  header: headerSourceSchema.nullable(),
   body: z.array(variableSourceSchema),
   buttons: z.array(z.object({ index: z.string(), source: variableSourceSchema })),
 })

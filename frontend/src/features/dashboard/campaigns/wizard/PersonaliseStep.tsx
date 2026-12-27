@@ -5,6 +5,9 @@ import { errorMessage } from '../../../../api/errors'
 import { useWorkspace } from '../../../../lib/workspace'
 import { Notice } from '../components/Notice'
 import { VariableSourceFields } from '../components/VariableSourceFields'
+import { HeaderFileField } from '../../inbox/components/HeaderFileField'
+import { headerFileFormat, withHeaderFile } from '../../inbox/headerFile'
+import type { VariableSource } from '../api'
 import { previewValues, type SampleContact } from '../variables'
 import type { WizardValues } from '../wizardSchema'
 import { useContactOptions, useTemplate } from './queries'
@@ -25,6 +28,9 @@ export function PersonaliseStep() {
   if (!template.data) return <Skeleton className="h-48 w-full" />
 
   const spec = templateVariables(template.data)
+  const fileFormat = headerFileFormat(template.data)
+  const headerFileId = mapping.header?.source === 'media' ? mapping.header.value : ''
+  const legacyLink = fileFormat && mapping.header?.source === 'static' ? mapping.header.value : ''
   const found = contacts.data?.find((contact) => contact.id === sampleId) ?? contacts.data?.[0]
   const sample: SampleContact | null = found
     ? {
@@ -35,7 +41,7 @@ export function PersonaliseStep() {
       }
     : null
   const mappingErrors = errors.variable_mapping
-  const hasVariables = spec.header.names.length > 0 || spec.body.names.length > 0 || spec.buttons.length > 0
+  const hasVariables = Boolean(fileFormat) || spec.header.names.length > 0 || spec.body.names.length > 0 || spec.buttons.length > 0
   const toMessages = (error: { value?: { message?: string }; fallback?: { message?: string } } | undefined) => ({
     value: error?.value?.message,
     fallback: error?.fallback?.message,
@@ -53,14 +59,36 @@ export function PersonaliseStep() {
           </p>
         )}
 
-        {spec.header.names.length > 0 && (
+        {fileFormat && (
+          <Controller
+            control={control}
+            name="variable_mapping.header"
+            render={({ field }) => (
+              <div className="flex flex-col gap-2">
+                {legacyLink && (
+                  <Notice title="Sent from a link">
+                    This campaign sends the header from {legacyLink}. Upload a file to send that instead.
+                  </Notice>
+                )}
+                <HeaderFileField
+                  format={fileFormat}
+                  value={headerFileId}
+                  onChange={(id) => field.onChange({ source: 'media', value: id ?? '', fallback: '' })}
+                  error={mappingErrors?.header?.value?.message}
+                />
+              </div>
+            )}
+          />
+        )}
+
+        {!fileFormat && spec.header.names.length > 0 && (
           <Controller
             control={control}
             name="variable_mapping.header"
             render={({ field }) => (
               <VariableSourceFields
                 label={`Header {{${spec.header.names[0]}}}`}
-                value={field.value}
+                value={field.value && field.value.source !== 'media' ? (field.value as VariableSource) : null}
                 onChange={field.onChange}
                 example={spec.header.examples[0]}
                 errors={toMessages(mappingErrors?.header ?? undefined)}
@@ -116,7 +144,7 @@ export function PersonaliseStep() {
             placeholder={contacts.data?.length ? undefined : 'No contacts yet'}
           />
         </Field>
-        <WhatsAppMessagePreview message={templatePreview(template.data, previewValues(mapping, sample))} framed />
+        <WhatsAppMessagePreview message={withHeaderFile(templatePreview(template.data, previewValues(mapping, sample)), headerFileId)} framed />
       </aside>
     </div>
   )

@@ -1,6 +1,7 @@
 import type { MessageTemplate, Schemas } from '../../../api/types'
 import { templateVariables, type TemplateVariableValues } from '../../../components/app/whatsapp/template'
-import type { VariableSource, VariableSourceType } from './api'
+import { headerFileFormat } from '../inbox/headerFile'
+import type { HeaderSource, VariableSource, VariableSourceType } from './api'
 
 export const sourceTypeOptions: { value: VariableSourceType; label: string }[] = [
   { value: 'contact_field', label: 'Contact field' },
@@ -18,7 +19,8 @@ export const contactFieldValues: readonly string[] = contactFieldOptions.map((op
 
 /** Mapping as the wizard form holds it: buttons as a list so every entry has a stable form path. */
 export type MappingForm = {
-  header: VariableSource | null
+  /** A text header's variable, or for a picture, video or document header `{ source: 'media', value: <file id> }`. */
+  header: HeaderSource | null
   body: VariableSource[]
   buttons: { index: string; source: VariableSource }[]
 }
@@ -31,6 +33,7 @@ export type SampleContact = {
 }
 
 const staticSource = (): VariableSource => ({ source: 'static', value: '', fallback: '' })
+const mediaSource = (): HeaderSource => ({ source: 'media', value: '', fallback: '' })
 
 /** The first body variable is usually a greeting, so it defaults to the contact's name. */
 export function defaultBodySource(position: number): VariableSource {
@@ -41,7 +44,15 @@ export function defaultBodySource(position: number): VariableSource {
 export function normaliseMapping(template: Pick<MessageTemplate, 'components'>, current?: MappingForm): MappingForm {
   const spec = templateVariables(template)
   return {
-    header: spec.header.names.length ? (current?.header ?? staticSource()) : null,
+    header: headerFileFormat(template)
+      ? current?.header?.source === 'media' || (current?.header?.source === 'static' && current.header.value)
+        ? current.header // a file, or a public link saved before files could be uploaded
+        : mediaSource()
+      : spec.header.names.length
+        ? current?.header && current.header.source !== 'media'
+          ? current.header
+          : staticSource()
+        : null,
     body: spec.body.names.map((_, i) => current?.body[i] ?? defaultBodySource(i)),
     buttons: spec.buttons.map((button) => {
       const index = String(button.index)
@@ -67,7 +78,8 @@ export function mappingToApi(mapping: MappingForm): Schemas['VariableMappingRequ
 }
 
 /** The value a source produces for a contact, falling back when it's blank. */
-export function resolveSource(source: VariableSource, contact: SampleContact | null): string {
+export function resolveSource(source: VariableSource | HeaderSource, contact: SampleContact | null): string {
+  if (source.source === 'media') return ''
   let value = ''
   if (source.source === 'static') {
     value = source.value
@@ -85,14 +97,15 @@ export function resolveSource(source: VariableSource, contact: SampleContact | n
 
 export function previewValues(mapping: MappingForm, contact: SampleContact | null): TemplateVariableValues {
   return {
-    header: mapping.header ? [resolveSource(mapping.header, contact)] : [],
+    header: mapping.header && mapping.header.source !== 'media' ? [resolveSource(mapping.header, contact)] : [],
     body: mapping.body.map((source) => resolveSource(source, contact)),
     buttons: Object.fromEntries(mapping.buttons.map((entry) => [entry.index, resolveSource(entry.source, contact)])),
   }
 }
 
 /** "Contact name (fallback “there”)" for summaries. */
-export function describeSource(source: VariableSource): string {
+export function describeSource(source: VariableSource | HeaderSource): string {
+  if (source.source === 'media') return source.value ? 'Uploaded file' : 'No file yet'
   if (source.source === 'static') return source.value ? `“${source.value}”` : 'Fixed text (empty)'
   const what =
     source.source === 'contact_field'

@@ -25,6 +25,12 @@ function statValue(label: string) {
 
 describe('campaign wizard', () => {
   it('creates a campaign step by step and requires the consent attestation to launch', async () => {
+    // jsdom's XHR form bodies can't be parsed by MSW, so the upload is answered without reading it.
+    server.use(
+      http.post('/api/v1/inbox/media/', ({ response }) =>
+        response(201).json({ id: '0b6f4c1e-1d2a-4f3b-9c8d-7e6f5a4b3c2d', mime_type: 'image/jpeg', file_name: 'diwali-box.jpg', size: 4, created_at: new Date().toISOString() }),
+      ),
+    )
     signIn()
     const { user, router } = renderDashboard(`${base}/new`)
 
@@ -45,6 +51,13 @@ describe('campaign wizard', () => {
     await user.click(screen.getByRole('button', { name: 'Save and continue' }))
     const second = await screen.findByRole('group', { name: 'Body {{2}}' })
     expect(within(second).getByText('Enter the text to send.')).toBeInTheDocument()
+    // The template has a picture header: the campaign needs the file sent with every message.
+    expect(screen.getByText('Add the picture, video or document for the header.')).toBeInTheDocument()
+    await user.upload(
+      screen.getByLabelText('Header picture: choose a file'),
+      new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], 'diwali-box.jpg', { type: 'image/jpeg' }),
+    )
+    expect(await screen.findByText('diwali-box.jpg')).toBeInTheDocument()
     await user.type(within(second).getByLabelText(/^Text/), '20 Oct')
     await user.click(screen.getByRole('button', { name: 'Save and continue' }))
 

@@ -12,6 +12,7 @@ export type CampaignRecipient = Schemas['CampaignRecipient']
 export type RecipientStatus = Schemas['RecipientStatusEnum']
 export type AudiencePreview = Schemas['AudiencePreview']
 export type VariableSource = Schemas['VariableSourceRequest']
+export type HeaderSource = Schemas['HeaderSourceRequest']
 export type VariableSourceType = Schemas['VariableSourceTypeEnum']
 
 export const campaignKeys = workspaceKeys('campaigns')

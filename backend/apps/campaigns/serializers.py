@@ -12,6 +12,7 @@ from apps.message_templates.models import MessageTemplate
 from .schema_enums import (
     AUDIENCE_MATCHES,
     CAMPAIGN_STATUSES,
+    HEADER_SOURCE_TYPES,
     RECIPIENT_STATUSES,
     VARIABLE_SOURCE_TYPES,
 )
@@ -28,9 +29,8 @@ class VariableSourceSerializer(serializers.Serializer):
         max_length=1024,
         allow_blank=True,
         help_text=(
-            "Contact field (name, phone_e164, email), attribute key, static text, or for the "
-            "header of a picture, video or document template (source media) the id of a file "
-            "from POST /api/v1/inbox/media/. A draft may leave it blank; launch requires it."
+            "Contact field (name, phone_e164, email), attribute key, or static text. A draft may "
+            "leave it blank; launch requires it."
         ),
     )
     fallback = serializers.CharField(
@@ -45,9 +45,16 @@ class VariableSourceSerializer(serializers.Serializer):
         return attrs
 
 
+class HeaderSourceSerializer(VariableSourceSerializer):
+    """A header value; picture, video and document headers take ``{"source": "media", "value":
+    <file id from POST /api/v1/inbox/media/>}`` (older campaigns may map a static public link)."""
+
+    source = serializers.ChoiceField(choices=HEADER_SOURCE_TYPES)
+
+
 class VariableMappingSerializer(serializers.Serializer):
     body = VariableSourceSerializer(many=True, required=False, default=list)
-    header = VariableSourceSerializer(required=False, allow_null=True, default=None)
+    header = HeaderSourceSerializer(required=False, allow_null=True, default=None)
     buttons = serializers.DictField(
         child=VariableSourceSerializer(),
         required=False,

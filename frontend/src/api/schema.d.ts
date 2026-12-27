@@ -3826,6 +3826,42 @@ export interface components {
          * @enum {string}
          */
         HeaderFormatEnum: "IMAGE" | "VIDEO" | "DOCUMENT";
+        /**
+         * @description A header value; picture, video and document headers take ``{"source": "media", "value":
+         *     <file id from POST /api/v1/inbox/media/>}`` (older campaigns may map a static public link).
+         */
+        HeaderSource: {
+            source: components["schemas"]["HeaderSourceTypeEnum"];
+            /** @description Contact field (name, phone_e164, email), attribute key, or static text. A draft may leave it blank; launch requires it. */
+            value: string;
+            /**
+             * @description Used when the value is empty.
+             * @default
+             */
+            fallback: string;
+        };
+        /**
+         * @description A header value; picture, video and document headers take ``{"source": "media", "value":
+         *     <file id from POST /api/v1/inbox/media/>}`` (older campaigns may map a static public link).
+         */
+        HeaderSourceRequest: {
+            source: components["schemas"]["HeaderSourceTypeEnum"];
+            /** @description Contact field (name, phone_e164, email), attribute key, or static text. A draft may leave it blank; launch requires it. */
+            value: string;
+            /**
+             * @description Used when the value is empty.
+             * @default
+             */
+            fallback: string;
+        };
+        /**
+         * @description * `contact_field` - contact_field
+         *     * `attribute` - attribute
+         *     * `static` - static
+         *     * `media` - media
+         * @enum {string}
+         */
+        HeaderSourceTypeEnum: "contact_field" | "attribute" | "static" | "media";
         ImportRowError: {
             /** @description 1-based CSV line; null if global. */
             row: number | null;
@@ -5411,6 +5447,10 @@ export interface components {
              */
             phone_number_id?: string | null;
             notification_templates?: components["schemas"]["OrderNotificationTemplatesRequest"];
+            /** @description For updates whose template has a picture, video or document header: the file's id from POST /api/v1/inbox/media/, keyed like notification_templates (plus booking_confirmed, booking_cancelled, booking_reminder). Null removes it. */
+            notification_header_media?: {
+                [key: string]: string | null;
+            };
             /** @description Bookings may be paid at the shop after the service. */
             pay_at_shop_enabled?: boolean;
             /** @description Days buyers can book; Monday is 0. */
@@ -5866,7 +5906,13 @@ export interface components {
             /** Format: uuid */
             template_id?: string;
             body_params?: string[];
+            /** @description The value of a text header's variable. */
             header_param?: string;
+            /**
+             * Format: uuid
+             * @description For a template with a picture, video or document header: the file's id from POST media/.
+             */
+            header_media_id?: string;
             /** @description Button parameters keyed by button index ('0', '1', ...). */
             button_params?: {
                 [key: string]: string;
@@ -5946,6 +5992,10 @@ export interface components {
             /** Format: uri */
             readonly store_link: string | null;
             notification_templates?: components["schemas"]["OrderNotificationTemplates"];
+            /** @description For updates whose template has a picture, video or document header: the file's id from POST /api/v1/inbox/media/, keyed like notification_templates (plus booking_confirmed, booking_cancelled, booking_reminder). Null removes it. */
+            notification_header_media?: {
+                [key: string]: string | null;
+            };
             /** @description Bookings may be paid at the shop after the service. */
             pay_at_shop_enabled?: boolean;
             /** @description Days buyers can book; Monday is 0. */
@@ -6124,7 +6174,7 @@ export interface components {
         };
         VariableMapping: {
             body?: components["schemas"]["VariableSource"][];
-            header?: components["schemas"]["VariableSource"] | null;
+            header?: components["schemas"]["HeaderSource"] | null;
             /** @description Button variables keyed by button index ('0', '1', ...). */
             buttons?: {
                 [key: string]: components["schemas"]["VariableSource"];
@@ -6132,7 +6182,7 @@ export interface components {
         };
         VariableMappingRequest: {
             body?: components["schemas"]["VariableSourceRequest"][];
-            header?: components["schemas"]["VariableSourceRequest"] | null;
+            header?: components["schemas"]["HeaderSourceRequest"] | null;
             /** @description Button variables keyed by button index ('0', '1', ...). */
             buttons?: {
                 [key: string]: components["schemas"]["VariableSourceRequest"];

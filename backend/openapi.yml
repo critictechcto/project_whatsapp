@@ -9891,6 +9891,60 @@ components:
         * `IMAGE` - IMAGE
         * `VIDEO` - VIDEO
         * `DOCUMENT` - DOCUMENT
+    HeaderSource:
+      type: object
+      description: |-
+        A header value; picture, video and document headers take ``{"source": "media", "value":
+        <file id from POST /api/v1/inbox/media/>}`` (older campaigns may map a static public link).
+      properties:
+        source:
+          $ref: '#/components/schemas/HeaderSourceTypeEnum'
+        value:
+          type: string
+          description: Contact field (name, phone_e164, email), attribute key, or
+            static text. A draft may leave it blank; launch requires it.
+          maxLength: 1024
+        fallback:
+          type: string
+          default: ''
+          description: Used when the value is empty.
+          maxLength: 1024
+      required:
+      - source
+      - value
+    HeaderSourceRequest:
+      type: object
+      description: |-
+        A header value; picture, video and document headers take ``{"source": "media", "value":
+        <file id from POST /api/v1/inbox/media/>}`` (older campaigns may map a static public link).
+      properties:
+        source:
+          $ref: '#/components/schemas/HeaderSourceTypeEnum'
+        value:
+          type: string
+          description: Contact field (name, phone_e164, email), attribute key, or
+            static text. A draft may leave it blank; launch requires it.
+          maxLength: 1024
+        fallback:
+          type: string
+          default: ''
+          description: Used when the value is empty.
+          maxLength: 1024
+      required:
+      - source
+      - value
+    HeaderSourceTypeEnum:
+      enum:
+      - contact_field
+      - attribute
+      - static
+      - media
+      type: string
+      description: |-
+        * `contact_field` - contact_field
+        * `attribute` - attribute
+        * `static` - static
+        * `media` - media
     ImportRowError:
       type: object
       properties:
@@ -13287,6 +13341,16 @@ components:
           description: Null uses the workspace default number.
         notification_templates:
           $ref: '#/components/schemas/OrderNotificationTemplatesRequest'
+        notification_header_media:
+          type: object
+          additionalProperties:
+            type: string
+            format: uuid
+            nullable: true
+          description: 'For updates whose template has a picture, video or document
+            header: the file''s id from POST /api/v1/inbox/media/, keyed like notification_templates
+            (plus booking_confirmed, booking_cancelled, booking_reminder). Null removes
+            it.'
         pay_at_shop_enabled:
           type: boolean
           description: Bookings may be paid at the shop after the service.
@@ -14369,6 +14433,12 @@ components:
         header_param:
           type: string
           minLength: 1
+          description: The value of a text header's variable.
+        header_media_id:
+          type: string
+          format: uuid
+          description: 'For a template with a picture, video or document header: the
+            file''s id from POST media/.'
         button_params:
           type: object
           additionalProperties:
@@ -14548,6 +14618,16 @@ components:
           nullable: true
         notification_templates:
           $ref: '#/components/schemas/OrderNotificationTemplates'
+        notification_header_media:
+          type: object
+          additionalProperties:
+            type: string
+            format: uuid
+            nullable: true
+          description: 'For updates whose template has a picture, video or document
+            header: the file''s id from POST /api/v1/inbox/media/, keyed like notification_templates
+            (plus booking_confirmed, booking_cancelled, booking_reminder). Null removes
+            it.'
         pay_at_shop_enabled:
           type: boolean
           description: Bookings may be paid at the shop after the service.
@@ -15012,7 +15092,7 @@ components:
             $ref: '#/components/schemas/VariableSource'
         header:
           allOf:
-          - $ref: '#/components/schemas/VariableSource'
+          - $ref: '#/components/schemas/HeaderSource'
           nullable: true
         buttons:
           type: object
@@ -15028,7 +15108,7 @@ components:
             $ref: '#/components/schemas/VariableSourceRequest'
         header:
           allOf:
-          - $ref: '#/components/schemas/VariableSourceRequest'
+          - $ref: '#/components/schemas/HeaderSourceRequest'
           nullable: true
         buttons:
           type: object
