@@ -31,7 +31,7 @@ from common.events import (
 )
 from common.phone import InvalidPhoneNumber
 
-from . import services
+from . import services, tasks
 from .models import Conversation, Message
 
 logger = logging.getLogger(__name__)
@@ -189,6 +189,13 @@ def on_message_status(sender, event: MessageStatus, **kwargs) -> None:
             return
         if apply_status(message, new_status, event):
             services.emit_delivery_updated(message, occurred_at=event.timestamp)
+        if (
+            new_status == Status.FAILED
+            and message.media_asset_id
+            and event.error_codes & tasks.MEDIA_ID_ERROR_CODES
+        ):
+            # Meta couldn't use the cached media id: the next send uploads the file again.
+            tasks.forget_media_id(message.media_asset_id, event.phone_number_id)
 
 
 def _locked_message(event: MessageStatus) -> Message | None:

@@ -575,3 +575,33 @@ def test_statuses_are_tenant_isolated(outbound, other_workspace):
     outbound.refresh_from_db()
     assert outbound.status == Message.Status.SENT
     assert outbound.read_at is None
+
+
+# --- Media ids Meta can no longer use ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("code", "forgotten"), [(131053, True), (131052, True), (131026, False)])
+def test_media_failure_forgets_the_cached_id_for_that_number(workspace, code, forgotten):
+    from apps.inbox.factories import MediaAssetFactory
+
+    now = timezone.now().isoformat()
+    asset = MediaAssetFactory(
+        workspace=workspace,
+        meta_uploads={"phone": {"id": "m-1", "at": now}, "other": {"id": "m-2", "at": now}},
+    )
+    message = MessageFactory(
+        conversation=ConversationFactory(workspace=workspace),
+        wamid="wamid.MEDIA1",
+        media_asset=asset,
+    )
+
+    deliver(
+        message_status_updated,
+        status(message, "failed", errors=(MetaError(code=code, title="Media upload error"),)),
+    )
+
+    asset.refresh_from_db()
+    expected = {"other": {"id": "m-2", "at": now}}
+    if not forgotten:
+        expected["phone"] = {"id": "m-1", "at": now}
+    assert asset.meta_uploads == expected
