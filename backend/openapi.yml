@@ -5726,6 +5726,35 @@ paths:
               schema:
                 $ref: '#/components/schemas/MessageTemplate'
           description: ''
+  /api/v1/templates/media-samples/:
+    post:
+      operationId: templates_media_samples_create
+      description: Upload a sample for a media header's review.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      tags:
+      - templates
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MediaSampleUploadRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaSample'
+          description: ''
   /api/v1/templates/sync/:
     post:
       operationId: templates_sync_create
@@ -9852,6 +9881,16 @@ components:
       - id
       - number
       - published_at
+    HeaderFormatEnum:
+      enum:
+      - IMAGE
+      - VIDEO
+      - DOCUMENT
+      type: string
+      description: |-
+        * `IMAGE` - IMAGE
+        * `VIDEO` - VIDEO
+        * `DOCUMENT` - DOCUMENT
     ImportRowError:
       type: object
       properties:
@@ -10110,6 +10149,46 @@ components:
       - id
       - mime_type
       - size
+    MediaSample:
+      type: object
+      properties:
+        header_handle:
+          type: string
+          description: Put this in the header's example.header_handle list. It is
+            only for Meta's review; it can't be used to send a message.
+        header_format:
+          type: string
+        mime_type:
+          type: string
+        size:
+          type: integer
+          description: Bytes.
+      required:
+      - header_format
+      - header_handle
+      - mime_type
+      - size
+    MediaSampleUploadRequest:
+      type: object
+      description: A sample file for the review of a template's IMAGE, VIDEO or DOCUMENT
+        header.
+      properties:
+        file:
+          type: string
+          format: binary
+          description: JPG or PNG up to 5 MB, MP4 up to 16 MB, or PDF up to 16 MB.
+            The type is read from the file's content.
+        header_format:
+          $ref: '#/components/schemas/HeaderFormatEnum'
+        waba:
+          type: string
+          format: uuid
+          description: The WhatsApp Business Account the template is for, in this
+            workspace.
+      required:
+      - file
+      - header_format
+      - waba
     MediaUploadRequest:
       type: object
       properties:

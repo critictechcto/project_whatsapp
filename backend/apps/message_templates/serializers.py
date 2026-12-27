@@ -102,3 +102,34 @@ class SyncRequestSerializer(serializers.Serializer):
 
 class SyncQueuedSerializer(serializers.Serializer):
     queued = serializers.ListField(child=serializers.UUIDField())
+
+
+class MediaSampleUploadSerializer(serializers.Serializer):
+    """A sample file for the review of a template's IMAGE, VIDEO or DOCUMENT header."""
+
+    file = serializers.FileField(
+        help_text="JPG or PNG up to 5 MB, MP4 up to 16 MB, or PDF up to 16 MB. The type is read "
+        "from the file's content."
+    )
+    header_format = serializers.ChoiceField(choices=("IMAGE", "VIDEO", "DOCUMENT"))
+    waba = serializers.PrimaryKeyRelatedField(
+        queryset=WhatsAppBusinessAccount.objects.none(),
+        help_text="The WhatsApp Business Account the template is for, in this workspace.",
+    )
+
+    def get_fields(self):
+        fields = super().get_fields()
+        workspace = self.context.get("workspace")
+        if workspace is not None:
+            fields["waba"].queryset = WhatsAppBusinessAccount.objects.filter(workspace=workspace)
+        return fields
+
+
+class MediaSampleSerializer(serializers.Serializer):
+    header_handle = serializers.CharField(
+        help_text="Put this in the header's example.header_handle list. It is only for Meta's "
+        "review; it can't be used to send a message."
+    )
+    header_format = serializers.CharField()
+    mime_type = serializers.CharField()
+    size = serializers.IntegerField(help_text="Bytes.")

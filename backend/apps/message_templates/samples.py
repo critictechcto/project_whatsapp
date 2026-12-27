@@ -1,0 +1,159 @@
+"""Sample files for template review: the picture, video or PDF Meta looks at when it reviews a
+template with a media header.
+
+Meta's template docs say media for a media header "must" be uploaded with the Resumable Upload API
+before the template is created; the returned handle goes into ``example.header_handle``
+(https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components).
+The Resumable Upload API accepts PDF, JPEG, PNG and MP4
+(https://developers.facebook.com/docs/graph-api/guides/upload). The sample is only for review:
+the media sent to customers is chosen when sending, and the handle is not a media id.
+
+Nothing is stored: the file is checked, passed to Meta and dropped; only Meta's handle is kept, in
+the template's components.
+
+The type is read from the file's first bytes, never from its name or the browser's type. The size
+caps follow Meta's media limits (image 5 MB, video 16 MB); PDFs are capped at 16 MB by UpChatz,
+well under Meta's 100 MB document limit, because a review sample doesn't need more. The type
+signatures are a small copy of ``apps.inbox.media`` (which other apps may not import) limited to
+the four types this upload accepts.
+"""
+
+import logging
+
+from django.core.files.uploadhandler import FileUploadHandler, StopUpload
+from rest_framework.exceptions import APIException
+
+from apps.whatsapp.client.errors import GraphAPIError, NetworkError, TokenInvalidError
+from apps.whatsapp.models import WhatsAppBusinessAccount
+from common.exceptions import UpstreamUnavailable
+
+from . import services, validators
+
+logger = logging.getLogger(__name__)
+
+MB = 1024 * 1024
+
+SAMPLE_FORMATS = validators.SAMPLE_HEADER_FORMATS
+# Header format -> MIME types Meta's resumable upload accepts for it.
+ALLOWED_TYPES: dict[str, tuple[str, ...]] = {
+    "IMAGE": ("image/jpeg", "image/png"),
+    "VIDEO": ("video/mp4",),
+    "DOCUMENT": ("application/pdf",),
+}
+MAX_BYTES: dict[str, int] = {"IMAGE": 5 * MB, "VIDEO": 16 * MB, "DOCUMENT": 16 * MB}
+LARGEST = max(MAX_BYTES.values())
+# Room for the multipart boundaries and the other form fields.
+REQUEST_OVERHEAD = 64 * 1024
+EXTENSIONS = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "video/mp4": ".mp4",
+    "application/pdf": ".pdf",
+}
+KIND_WORDS = validators.SAMPLE_KIND_WORDS
+TYPE_HINTS = {"IMAGE": "a JPG or PNG picture", "VIDEO": "an MP4 video", "DOCUMENT": "a PDF"}
+HEAD_BYTES = 16
+
+
+class SampleFileTooLarge(APIException):
+    status_code = 413
+    default_code = "file_too_large"
+    default_detail = "This file is too big for a sample."
+
+
+class UnsupportedSampleType(APIException):
+    status_code = 400
+    default_code = "unsupported_file_type"
+    default_detail = "This type of file can't be used as a sample."
+
+
+class SampleUploadFailed(APIException):
+    status_code = 400
+    default_code = "sample_upload_failed"
+    default_detail = "Meta did not accept this file. Try another one."
+
+
+def max_bytes_message(header_format: str) -> str:
+    return (
+        f"This file is too big. A sample {KIND_WORDS[header_format]} can be up to "
+        f"{MAX_BYTES[header_format] // MB} MB."
+    )
+
+
+class SampleSizeLimitHandler(FileUploadHandler):
+    """Stops reading the request as soon as an uploaded file passes ``max_bytes``, so an
+    oversized body (for example one sent without a Content-Length) is never read in full."""
+
+    def __init__(self, request=None, *, max_bytes: int = LARGEST) -> None:
+        super().__init__(request)
+        self.max_bytes = max_bytes
+        self.exceeded = False
+
+    def receive_data_chunk(self, raw_data, start):
+        if start + len(raw_data) > self.max_bytes:
+            self.exceeded = True
+            raise StopUpload(connection_reset=True)
+        return raw_data
+
+    def file_complete(self, file_size):
+        return None
+
+
+def sniff_type(head: bytes) -> str | None:
+    """The MIME type of a JPEG, PNG, MP4 or PDF from its first bytes; None for anything else."""
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head.startswith(b"%PDF-"):
+        return "application/pdf"
+    # ISO media: "ftyp" then the major brand; 3GPP ("3gp4", "3g2a") is not accepted here.
+    if head[4:8] == b"ftyp" and not head[8:10].startswith(b"3g"):
+        return "video/mp4"
+    return None
+
+
+def check_file(upload, header_format: str) -> str:
+    """The file's MIME type, after checking its content matches ``header_format`` and its size."""
+    upload.seek(0)
+    head = upload.read(HEAD_BYTES) or b""
+    upload.seek(0)
+    mime_type = sniff_type(head)
+    if mime_type not in ALLOWED_TYPES[header_format]:
+        raise UnsupportedSampleType(
+            f"This file can't be used for a {KIND_WORDS[header_format]} header. "
+            f"Choose {TYPE_HINTS[header_format]}."
+        )
+    if upload.size > MAX_BYTES[header_format]:
+        raise SampleFileTooLarge(max_bytes_message(header_format))
+    return mime_type
+
+
+def upload_sample(waba: WhatsAppBusinessAccount, upload, *, header_format: str) -> dict:
+    """Check ``upload`` and send it to Meta as a review sample; returns the handle and facts."""
+    mime_type = check_file(upload, header_format)
+    client = services.client_for(waba)  # WabaNotConnected before reading the file
+    content = upload.read()
+    try:
+        response = client.upload_template_sample(
+            content=content, mime_type=mime_type, filename=f"sample{EXTENSIONS[mime_type]}"
+        )
+    except GraphAPIError as exc:
+        # The error text carries Meta's message and codes, never the token.
+        logger.info("Template sample upload failed for WABA %s: %s", waba.pk, exc)
+        if isinstance(exc, TokenInvalidError):
+            raise services.WabaNotConnected(
+                "WhatsApp needs to be reconnected before you can add a sample."
+            ) from exc
+        if exc.retryable or isinstance(exc, NetworkError):
+            raise UpstreamUnavailable() from exc
+        detail = SampleUploadFailed.default_detail
+        if exc.message:
+            detail = f"Meta did not accept this file: {exc.message}"
+        raise SampleUploadFailed(detail) from exc
+    return {
+        "header_handle": response["h"],
+        "header_format": header_format,
+        "mime_type": mime_type,
+        "size": len(content),
+    }

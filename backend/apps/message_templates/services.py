@@ -198,6 +198,7 @@ def submit(template: MessageTemplate) -> MessageTemplate:
             category=template.category,
             components=template.components,
         )
+        validators.check_media_samples(template.components)
         payload = {
             "name": template.name,
             "language": template.language,

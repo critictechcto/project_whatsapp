@@ -7,8 +7,10 @@ Scope and simplifications:
   (``{{first_name}}``) are rejected for now.
 - Standard templates (MARKETING, UTILITY): exactly one BODY, optional HEADER, FOOTER and BUTTONS,
   with Meta's length and count limits and matching ``example`` values for every variable.
-  Media header samples (``example.header_handle``) are not required here because uploading
-  them needs Meta's resumable upload API; Meta rejects the submission if one is missing.
+  Media header samples (``example.header_handle``) may be missing in a draft; submitting needs
+  one for IMAGE, VIDEO and DOCUMENT headers (:func:`check_media_samples`). Sellers upload the
+  sample file through ``POST /api/v1/templates/media-samples/`` (:mod:`.samples`), which passes it
+  to Meta's Resumable Upload API and returns the handle.
 - AUTHENTICATION templates use Meta's preset text, so only the structure is checked: no HEADER,
   a BODY (optionally ``add_security_recommendation``), an optional FOOTER with
   ``code_expiration_minutes`` and exactly one OTP button.
@@ -21,7 +23,7 @@ from collections.abc import Mapping
 from itertools import pairwise
 from typing import Any
 
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import APIException, ValidationError
 
 NAME_MAX_LENGTH = 512
 NAME_RE = re.compile(r"^[a-z0-9_]+$")
@@ -388,3 +390,40 @@ def _check_authentication(by_type: Mapping[str, Mapping[str, Any]], errors: list
     text = button.get("text")
     if text is not None and (not isinstance(text, str) or len(text) > BUTTON_TEXT_MAX_LENGTH):
         errors.append(f"BUTTONS[0]: text must be at most {BUTTON_TEXT_MAX_LENGTH} characters.")
+
+
+# --- Review samples for media headers -----------------------------------------------------------
+
+SAMPLE_HEADER_FORMATS = ("IMAGE", "VIDEO", "DOCUMENT")
+SAMPLE_KIND_WORDS = {"IMAGE": "image", "VIDEO": "video", "DOCUMENT": "PDF"}
+
+
+class SampleRequired(APIException):
+    status_code = 400
+    default_code = "header_sample_required"
+    default_detail = "Add a sample for the header before submitting."
+
+
+def check_media_samples(components: Any) -> None:
+    """Before submitting: an IMAGE, VIDEO or DOCUMENT header needs a review sample
+    (``example.header_handle``), because Meta's docs say the media "must" be uploaded with the
+    Resumable Upload API before the template is created. LOCATION headers need none (the location
+    is given when sending), and drafts may be saved without one."""
+    for component in components if isinstance(components, list) else ():
+        if not isinstance(component, Mapping) or str(component.get("type", "")).upper() != "HEADER":
+            continue
+        header_format = str(component.get("format", "")).upper()
+        if header_format not in SAMPLE_HEADER_FORMATS:
+            return
+        handles = _example_values(component, "header_handle")
+        if not (
+            isinstance(handles, list)
+            and len(handles) == 1
+            and isinstance(handles[0], str)
+            and handles[0].strip()
+        ):
+            raise SampleRequired(
+                f"Add a sample {SAMPLE_KIND_WORDS[header_format]} for the header before "
+                "submitting. Meta looks at it when it reviews the template."
+            )
+        return

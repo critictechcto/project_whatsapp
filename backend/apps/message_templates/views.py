@@ -3,16 +3,20 @@ import uuid
 from drf_spectacular.utils import extend_schema
 from rest_framework import exceptions, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
+from rest_framework.throttling import SimpleRateThrottle
 
 from apps.whatsapp.models import WhatsAppBusinessAccount
 from common.roles import Role
 from common.routers import UUID_LOOKUP_REGEX
-from common.tenancy import WorkspaceScopedMixin
+from common.tenancy import WorkspaceScopedGenericViewSet, WorkspaceScopedMixin
 
-from . import services, tasks
+from . import samples, services, tasks
 from .models import MessageTemplate
 from .serializers import (
+    MediaSampleSerializer,
+    MediaSampleUploadSerializer,
     MessageTemplateSerializer,
     PreviewRequestSerializer,
     PreviewSerializer,
@@ -105,3 +109,76 @@ class MessageTemplateViewSet(WorkspaceScopedMixin, viewsets.ModelViewSet):
         return Response(
             SyncQueuedSerializer({"queued": queued}).data, status=status.HTTP_202_ACCEPTED
         )
+
+
+class MediaSampleThrottle(SimpleRateThrottle):
+    """Sample uploads each reach Meta: limited per member and per workspace."""
+
+    rate = "30/hour"
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
+
+
+class MediaSampleUserThrottle(MediaSampleThrottle):
+    scope = "template_samples_user"
+
+    def get_ident(self, request):
+        return f"user:{request.user.pk}"
+
+
+class MediaSampleWorkspaceThrottle(MediaSampleThrottle):
+    scope = "template_samples_workspace"
+    rate = "60/hour"
+
+    def get_ident(self, request):
+        return f"workspace:{request.workspace.pk}"
+
+
+class MediaSampleViewSet(WorkspaceScopedGenericViewSet):
+    """Sample files for Meta's review of templates with an IMAGE, VIDEO or DOCUMENT header.
+
+    The file is checked (type from its content, size per format), passed to Meta's Resumable
+    Upload API and not stored. The returned ``header_handle`` goes into the header's
+    ``example.header_handle``; the media customers receive is chosen when sending.
+    """
+
+    serializer_class = MediaSampleUploadSerializer
+    parser_classes = (MultiPartParser, FormParser)
+    filter_backends: list = []
+    # Same role as creating a template.
+    write_role = Role.ADMIN
+    throttle_classes = (MediaSampleUserThrottle, MediaSampleWorkspaceThrottle)
+
+    @extend_schema(
+        operation_id="templates_media_samples_create",
+        request={"multipart/form-data": MediaSampleUploadSerializer},
+        responses={201: MediaSampleSerializer},
+    )
+    def create(self, request):
+        """Upload a sample for a media header's review."""
+        try:
+            length = int(request.META.get("CONTENT_LENGTH") or 0)
+        except ValueError:
+            length = 0
+        if length > samples.LARGEST + samples.REQUEST_OVERHEAD:
+            raise samples.SampleFileTooLarge(
+                f"This file is too big. A sample can be up to {samples.LARGEST // samples.MB} MB."
+            )
+        # Stop reading as soon as a file passes the largest cap (bodies without a length).
+        limiter = samples.SampleSizeLimitHandler(request._request, max_bytes=samples.LARGEST)
+        request._request.upload_handlers.insert(0, limiter)
+
+        serializer = MediaSampleUploadSerializer(
+            data=request.data, context=self.get_serializer_context()
+        )
+        if limiter.exceeded:
+            raise samples.SampleFileTooLarge(
+                f"This file is too big. A sample can be up to {samples.LARGEST // samples.MB} MB."
+            )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        result = samples.upload_sample(
+            data["waba"], data["file"], header_format=data["header_format"]
+        )
+        return Response(MediaSampleSerializer(result).data, status=status.HTTP_201_CREATED)
