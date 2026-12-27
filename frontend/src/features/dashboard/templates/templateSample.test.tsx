@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { server } from '../../../mocks/node'
-import { ids } from '../../../mocks/seed'
+import { ids, seedTemplates } from '../../../mocks/seed'
 import { errorResponse, http } from '../../../mocks/utils'
 import { renderDashboard, signIn } from '../../../test/render'
 
@@ -216,6 +216,15 @@ describe('template header sample upload', () => {
     expect(within(group).getByLabelText('Replace Sample image')).toBeInTheDocument()
     expect(document.body.textContent).not.toContain('ARbDiwaliHamper2026')
     expect(document.body.textContent).not.toMatch(/handle/i)
+  })
+
+  it('treats a media link from Meta as no sample, so the upload control is empty', async () => {
+    // diwali_early_access (mocks/seed.ts) was synced with a link in header_handle.
+    await openBuilder(`${base}/new?from=${seedTemplates[1].id}`)
+
+    const group = await screen.findByRole('group', { name: /^Sample image/ })
+    expect(within(group).getByText(/Choose a file/)).toBeInTheDocument()
+    expect(within(group).queryByText('Sample already added')).not.toBeInTheDocument()
   })
 
   it('keeps touch targets at 44 px and wraps on a 360 px phone', async () => {

@@ -404,6 +404,16 @@ class SampleRequired(APIException):
     default_detail = "Add a sample for the header before submitting."
 
 
+def is_sample_handle(value: Any) -> bool:
+    """A Resumable Upload handle. Templates synced from Meta may hold a media link there
+    instead (``https://…``), which can't be resubmitted as a sample."""
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and not value.strip().lower().startswith("http")
+    )
+
+
 def check_media_samples(components: Any) -> None:
     """Before submitting: an IMAGE, VIDEO or DOCUMENT header needs a review sample
     (``example.header_handle``), because Meta's docs say the media "must" be uploaded with the
@@ -416,12 +426,7 @@ def check_media_samples(components: Any) -> None:
         if header_format not in SAMPLE_HEADER_FORMATS:
             return
         handles = _example_values(component, "header_handle")
-        if not (
-            isinstance(handles, list)
-            and len(handles) == 1
-            and isinstance(handles[0], str)
-            and handles[0].strip()
-        ):
+        if not (isinstance(handles, list) and len(handles) == 1 and is_sample_handle(handles[0])):
             raise SampleRequired(
                 f"Add a sample {SAMPLE_KIND_WORDS[header_format]} for the header before "
                 "submitting. Meta looks at it when it reviews the template."

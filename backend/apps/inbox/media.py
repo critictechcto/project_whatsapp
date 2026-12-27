@@ -70,6 +70,16 @@ def _is_ftyp(head: bytes) -> bool:
     return head[4:8] == b"ftyp"
 
 
+# ISO media major brands of MP4 video; audio/mp4 (M4A) and 3GPP keep the plain "ftyp" check.
+MP4_VIDEO_BRANDS = frozenset(
+    {b"isom", b"iso2", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"M4V ", b"dash"}
+)
+
+
+def _is_mp4_video(head: bytes) -> bool:
+    return _is_ftyp(head) and head[8:12] in MP4_VIDEO_BRANDS
+
+
 def _signature_matches(mime_type: str, head: bytes) -> bool:
     """False only when the type has a known signature and the file doesn't carry it."""
     checks = {
@@ -77,7 +87,7 @@ def _signature_matches(mime_type: str, head: bytes) -> bool:
         "image/png": lambda: head.startswith(b"\x89PNG\r\n\x1a\n"),
         "image/webp": lambda: head[:4] == b"RIFF" and head[8:12] == b"WEBP",
         "application/pdf": lambda: head.startswith(b"%PDF"),
-        "video/mp4": lambda: _is_ftyp(head),
+        "video/mp4": lambda: _is_mp4_video(head),
         "video/3gpp": lambda: _is_ftyp(head),
         "audio/mp4": lambda: _is_ftyp(head),
         "audio/ogg": lambda: head.startswith(b"OggS"),

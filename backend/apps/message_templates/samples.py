@@ -54,6 +54,10 @@ EXTENSIONS = {
 KIND_WORDS = validators.SAMPLE_KIND_WORDS
 TYPE_HINTS = {"IMAGE": "a JPG or PNG picture", "VIDEO": "an MP4 video", "DOCUMENT": "a PDF"}
 HEAD_BYTES = 16
+# ISO media major brands of MP4 video (the same list as apps.inbox.media.MP4_VIDEO_BRANDS).
+MP4_BRANDS = frozenset(
+    {b"isom", b"iso2", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"M4V ", b"dash"}
+)
 
 
 class SampleFileTooLarge(APIException):
@@ -109,8 +113,8 @@ def sniff_type(head: bytes) -> str | None:
         return "image/png"
     if head.startswith(b"%PDF-"):
         return "application/pdf"
-    # ISO media: "ftyp" then the major brand; 3GPP ("3gp4", "3g2a") is not accepted here.
-    if head[4:8] == b"ftyp" and not head[8:10].startswith(b"3g"):
+    # ISO media: "ftyp" then a known MP4 major brand (3GPP, QuickTime and others are refused).
+    if head[4:8] == b"ftyp" and head[8:12] in MP4_BRANDS:
         return "video/mp4"
     return None
 

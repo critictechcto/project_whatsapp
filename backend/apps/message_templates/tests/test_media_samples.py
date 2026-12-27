@@ -57,6 +57,9 @@ def _clear_throttles():
         (PDF, "application/pdf"),
         (MP4, "video/mp4"),
         (GP3, None),
+        (b"\x00\x00\x00\x18ftypisom" + b"\x00" * 8, "video/mp4"),
+        (b"\x00\x00\x00\x18ftypqt  " + b"\x00" * 8, None),
+        (b"\x00\x00\x00\x18ftypM4A " + b"\x00" * 8, None),
         (b"GIF89a" + b"\x00" * 16, None),
         (b"<svg xmlns='http://www.w3.org/2000/svg'/>", None),
         (b"", None),
@@ -123,6 +126,15 @@ def test_size_limit_handler_stops_reading_past_the_cap():
         ({"type": "HEADER", "format": "VIDEO", "example": {"header_handle": []}}, True),
         ({"type": "HEADER", "format": "DOCUMENT", "example": {"header_handle": [" "]}}, True),
         ({"type": "HEADER", "format": "IMAGE", "example": {"header_handle": ["4::aW"]}}, False),
+        # Synced from Meta with a media link instead of a handle: not a sample.
+        (
+            {
+                "type": "HEADER",
+                "format": "IMAGE",
+                "example": {"header_handle": ["https://scontent.whatsapp.net/v/t61/abc.jpg"]},
+            },
+            True,
+        ),
         ({"type": "HEADER", "format": "LOCATION"}, False),
         ({"type": "HEADER", "format": "TEXT", "text": "Hello"}, False),
     ],

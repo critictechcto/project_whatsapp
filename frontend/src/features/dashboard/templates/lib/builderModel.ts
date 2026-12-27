@@ -221,7 +221,9 @@ export function fromTemplate(template: Pick<MessageTemplate, 'waba' | 'name' | '
       values.headerExample = Array.isArray(example.header_text) ? str(example.header_text[0]) : ''
     } else if (['IMAGE', 'VIDEO', 'DOCUMENT', 'LOCATION'].includes(format)) {
       values.headerType = format as HeaderType
-      values.headerHandle = Array.isArray(example.header_handle) ? str(example.header_handle[0]) : ''
+      const handle = Array.isArray(example.header_handle) ? str(example.header_handle[0]) : ''
+      // Templates synced from Meta may hold a media link there, which isn't a reusable sample.
+      values.headerHandle = /^https?:/i.test(handle.trim()) ? '' : handle
     }
   }
   if (body) {

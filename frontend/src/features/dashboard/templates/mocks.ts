@@ -26,6 +26,8 @@ const sampleLimits: Record<SampleFormat, { types: string[]; maxBytes: number }> 
   DOCUMENT: { types: ['application/pdf'], maxBytes: 16 * MB },
 }
 
+const MP4_BRANDS = ['isom', 'iso2', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ', 'dash']
+
 /** The type from the file's first bytes, as the backend reads it. */
 async function sniffSample(file: Blob): Promise<string | null> {
   const head = new Uint8Array(await file.slice(0, 16).arrayBuffer())
@@ -34,7 +36,8 @@ async function sniffSample(file: Blob): Promise<string | null> {
   if (starts(0x89, 0x50, 0x4e, 0x47)) return 'image/png'
   if (starts(0x25, 0x50, 0x44, 0x46)) return 'application/pdf'
   const ftyp = String.fromCharCode(...head.slice(4, 8))
-  if (ftyp === 'ftyp' && String.fromCharCode(...head.slice(8, 10)) !== '3g') return 'video/mp4'
+  const brand = String.fromCharCode(...head.slice(8, 12))
+  if (ftyp === 'ftyp' && MP4_BRANDS.includes(brand)) return 'video/mp4'
   return null
 }
 
