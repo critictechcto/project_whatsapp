@@ -88,6 +88,19 @@ class GraphClient(Protocol):
         """``POST /{phone_number_id}/media`` (multipart) → ``{"id": media_id}``"""
         ...
 
+    def upload_template_sample(self, *, content: bytes, mime_type: str, filename: str) -> JSON:
+        """A sample file for template review, through Meta's Resumable Upload API
+        (https://developers.facebook.com/docs/graph-api/guides/upload):
+
+        1. ``POST /{META_APP_ID}/uploads?file_name&file_length&file_type`` → ``{"id": "upload:…"}``
+           (UpChatz's own app id; the customer's token authorises the call).
+        2. ``POST /upload:{session}`` with ``Authorization: OAuth {token}``, ``file_offset: 0``
+           and the file as the raw body → ``{"h": handle}``.
+
+        Returns ``{"h": handle}``: the value for ``example.header_handle`` of an IMAGE, VIDEO or
+        DOCUMENT header. It is not a media id and cannot be used to send a message."""
+        ...
+
     def get_media(self, media_id: str) -> JSON:
         """``GET /{media_id}`` → ``{"id", "url", "mime_type", "sha256", "file_size"}``.
         The URL expires after a few minutes."""

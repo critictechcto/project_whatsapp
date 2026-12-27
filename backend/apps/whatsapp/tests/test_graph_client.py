@@ -551,3 +551,76 @@ def test_default_http_client_uses_configured_timeout(settings):
     client = HttpGraphClient(access_token=TOKEN)
 
     assert client._http.timeout.read == 7.5
+
+
+# --- Template review samples (Resumable Upload API) --------------------------------------------
+
+SESSION = "upload:MTphdHRhY2htZW50OjQ1?sig=ARZx"
+
+
+def test_upload_template_sample_uses_app_id_and_oauth_upload(graph, client):
+    start = graph.post(f"{BASE}/1234567890/uploads").mock(return_value=ok({"id": SESSION}))
+    upload = graph.post(url__startswith=f"{BASE}/upload:").mock(return_value=ok({"h": "4::aW1h"}))
+
+    result = client.upload_template_sample(
+        content=b"\x89PNG\r\n\x1a\nDATA", mime_type="image/png", filename="hamper.png"
+    )
+
+    assert result == {"h": "4::aW1h"}
+    first = start.calls.last.request
+    assert_customer_auth(first)
+    assert first.url.params["file_name"] == "hamper.png"
+    assert first.url.params["file_length"] == "12"
+    assert first.url.params["file_type"] == "image/png"
+    assert "access_token" not in first.url.params  # the token stays out of the URL
+
+    second = upload.calls.last.request
+    assert second.url.path.endswith("/upload:MTphdHRhY2htZW50OjQ1")
+    assert second.url.params["sig"] == "ARZx"
+    assert second.headers["Authorization"] == f"OAuth {TOKEN}"
+    assert second.headers["file_offset"] == "0"
+    assert second.content == b"\x89PNG\r\n\x1a\nDATA"
+    assert "access_token" not in second.url.params
+
+
+@pytest.mark.parametrize("session", [{}, {"id": "nope"}, {"id": "upload:a/../b"}])
+def test_upload_template_sample_rejects_bad_sessions(graph, client, session):
+    graph.post(f"{BASE}/1234567890/uploads").mock(return_value=ok(session))
+
+    with pytest.raises(errors.GraphAPIError) as caught:
+        client.upload_template_sample(content=b"%PDF", mime_type="application/pdf", filename="a")
+    assert TOKEN not in str(caught.value)
+
+
+def test_upload_template_sample_without_handle_fails(graph, client):
+    graph.post(f"{BASE}/1234567890/uploads").mock(return_value=ok({"id": SESSION}))
+    graph.post(url__startswith=f"{BASE}/upload:").mock(return_value=ok({"id": SESSION}))
+
+    with pytest.raises(errors.GraphAPIError, match="no file handle"):
+        client.upload_template_sample(content=b"%PDF", mime_type="application/pdf", filename="a")
+
+
+def test_upload_template_sample_maps_meta_errors_without_the_token(graph, client):
+    graph.post(f"{BASE}/1234567890/uploads").mock(
+        return_value=httpx.Response(
+            400,
+            json={
+                "error": {
+                    "message": "Invalid OAuth access token.",
+                    "type": "OAuthException",
+                    "code": 190,
+                }
+            },
+        )
+    )
+
+    with pytest.raises(errors.TokenInvalidError) as caught:
+        client.upload_template_sample(content=b"%PDF", mime_type="application/pdf", filename="a")
+    assert TOKEN not in str(caught.value)
+
+
+def test_upload_template_sample_needs_the_app_id(graph, client, settings):
+    settings.META_APP_ID = ""
+
+    with pytest.raises(errors.GraphAPIError, match="META_APP_ID"):
+        client.upload_template_sample(content=b"%PDF", mime_type="application/pdf", filename="a")

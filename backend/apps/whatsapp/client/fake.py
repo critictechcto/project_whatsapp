@@ -34,6 +34,7 @@ class FakeGraphClient:
         self.registered_pins: dict[str, str] = {}
         self.sent_messages: list[JSON] = []
         self.media: dict[str, JSON] = {}
+        self.template_samples: dict[str, JSON] = {}
         self._codes: dict[str, str] = {}
         self._token_debug: dict[str, JSON] = {}
         self._phone_waba: dict[str, str] = {}
@@ -294,6 +295,14 @@ class FakeGraphClient:
             "content": content,
         }
         return {"id": media_id}
+
+    def upload_template_sample(self, *, content: bytes, mime_type: str, filename: str) -> JSON:
+        self._record(
+            "upload_template_sample", mime_type=mime_type, filename=filename, size=len(content)
+        )
+        handle = f"4::{mime_type}:fake-sample-{next(self._ids)}"
+        self.template_samples[handle] = {"mime_type": mime_type, "content": content}
+        return {"h": handle}
 
     def get_media(self, media_id: str) -> JSON:
         self._record("get_media", media_id=media_id)

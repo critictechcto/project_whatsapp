@@ -6,6 +6,7 @@ app secrets and ``appsecret_proof`` values never appear in logs, exception messa
 
 import hashlib
 import hmac
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -34,6 +35,10 @@ CATALOG_PRODUCT_FIELDS = "id,retailer_id,name,availability,review_status,review_
 MEDIA_HOST_SUFFIXES = (".fbsbx.com", ".facebook.com", ".fbcdn.net", ".whatsapp.net")
 
 MAX_PAGES = 50
+
+# An upload session id from ``POST /{app_id}/uploads``, e.g. ``upload:MTphdHRh...?sig=ARa...``.
+# It becomes the request path, so no slashes, spaces or fragments.
+UPLOAD_SESSION_RE = re.compile(r"upload:[A-Za-z0-9_\-=:.%+?&]+")
 
 
 def appsecret_proof(access_token: str, app_secret: str) -> str:
@@ -224,6 +229,43 @@ class HttpGraphClient:
             data={"messaging_product": "whatsapp", "type": mime_type},
             files={"file": (filename, content, mime_type)},
         )
+
+    def upload_template_sample(self, *, content: bytes, mime_type: str, filename: str) -> JSON:
+        app_id = str(settings.META_APP_ID or "").strip()
+        if not app_id:
+            raise GraphAPIError("META_APP_ID is not configured; template samples need it.")
+        headers, auth_params = self._customer_auth()
+        session = self._json(
+            self._send(
+                "POST",
+                self._url(f"{app_id}/uploads"),
+                params={
+                    **auth_params,
+                    "file_name": filename,
+                    "file_length": len(content),
+                    "file_type": mime_type,
+                },
+                headers=headers,
+            )
+        )
+        session_id = str(session.get("id") or "")
+        if not UPLOAD_SESSION_RE.fullmatch(session_id):
+            raise GraphAPIError("Graph API returned no upload session.")
+        # Meta's upload step takes the token with the OAuth scheme, not Bearer.
+        upload_headers = {"Authorization": f"OAuth {self.access_token}", "file_offset": "0"}
+        body = self._json(
+            self._send(
+                "POST",
+                # The session id may carry its own query (``?sig=``): keep it, add the proof.
+                str(httpx.URL(self._url(session_id)).copy_merge_params(auth_params)),
+                headers=upload_headers,
+                content=content,
+            )
+        )
+        handle = str(body.get("h") or "")
+        if not handle:
+            raise GraphAPIError("Graph API returned no file handle for the upload.")
+        return {"h": handle}
 
     def get_media(self, media_id: str) -> JSON:
         return self._call("GET", media_id)
