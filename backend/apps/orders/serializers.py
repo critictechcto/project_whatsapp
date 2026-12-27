@@ -13,6 +13,7 @@ from apps.inbox.serializers import (
 from apps.payments.schema_enums import PAYMENT_LINK_STATUSES
 
 from . import services
+from .models import StoreSettings
 from .schema_enums import (
     ORDER_EVENT_ACTORS,
     ORDER_EVENT_TYPES,
@@ -322,6 +323,15 @@ class StoreSettingsSerializer(serializers.Serializer):
     )
     store_link = serializers.SerializerMethodField()
     notification_templates = OrderNotificationTemplatesSerializer(required=False)
+    notification_header_media = serializers.DictField(
+        child=serializers.UUIDField(allow_null=True),
+        required=False,
+        help_text=(
+            "For updates whose template has a picture, video or document header: the file's id "
+            "from POST /api/v1/inbox/media/, keyed like notification_templates (plus "
+            "booking_confirmed, booking_cancelled, booking_reminder). Null removes it."
+        ),
+    )
     pay_at_shop_enabled = serializers.BooleanField(
         required=False, help_text="Bookings may be paid at the shop after the service."
     )
@@ -356,6 +366,12 @@ class StoreSettingsSerializer(serializers.Serializer):
     @extend_schema_field(serializers.URLField(allow_null=True, read_only=True))
     def get_store_link(self, store_settings) -> str | None:
         return services.store_link(store_settings)
+
+    def validate_notification_header_media(self, value: dict) -> dict:
+        unknown = sorted(set(value) - set(StoreSettings.HEADER_MEDIA_NOTIFICATIONS))
+        if unknown:
+            raise serializers.ValidationError(f"Unknown updates: {', '.join(unknown)}.")
+        return value
 
     def validate_booking_days(self, value: list[int]) -> list[int]:
         return sorted(set(value))

@@ -21,7 +21,7 @@ with per-send payloads outside it.
 
 from apps.billing import entitlements
 from apps.inbox import interactive, sending
-from apps.inbox.models import Message
+from apps.inbox.models import MediaAsset, Message
 from apps.message_templates.models import MessageTemplate
 from common.commerce import build_reply_id
 
@@ -311,6 +311,23 @@ def notify_buyer(
         return _failed(
             order, notification, actor, user, f"The template {template.name} is not approved."
         )
+    header_media = None
+    if sending.template_header_format(template) in sending.HEADER_MEDIA_KINDS:
+        media_id = store_settings.header_media_id(field) if field else None
+        header_media = (
+            MediaAsset.objects.filter(workspace_id=order.workspace_id, pk=media_id).first()
+            if media_id
+            else None
+        )
+        if header_media is None:
+            return _failed(
+                order,
+                notification,
+                actor,
+                user,
+                f"The template {template.name} needs a header picture, video or document. "
+                "Add it in Store settings.",
+            )
     button_params = quick_reply_payloads(template, order) if notification in REMINDERS else None
     payment_url = payment_link.short_url if payment_link is not None else ""
     content = sending.TemplateContent(
@@ -319,6 +336,7 @@ def notify_buyer(
             order, notification, payment_url=payment_url, include_reason=include_reason
         ),
         button_params=button_params or None,
+        header_media=header_media,
     )
     message = buyer.send_to_buyer(
         order, content, idempotency_key=idempotency_key, order_update=True

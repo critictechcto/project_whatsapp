@@ -11,6 +11,8 @@ from rest_framework.exceptions import ValidationError
 from apps.billing import entitlements
 from apps.catalog.models import Product
 from apps.catalog.services import connected_catalog
+from apps.inbox import sending
+from apps.inbox.models import MediaAsset
 from apps.message_templates import services as template_services
 from apps.message_templates.models import MessageTemplate
 from apps.payments import services as payment_services
@@ -197,6 +199,12 @@ def update_store_settings(workspace, data: dict) -> StoreSettings:
         }
         if booking_templates:
             changed |= _apply_templates(workspace, store_settings, booking_templates, flat=True)
+        touched = set(data.get("notification_header_media") or {})
+        touched |= set(data.get("notification_templates") or {}) | set(booking_templates)
+        if touched:
+            changed |= _apply_header_media(
+                workspace, store_settings, data.get("notification_header_media") or {}, touched
+            )
         if "enabled" in data:
             store_settings.enabled = data["enabled"]
             changed.add("enabled")
@@ -237,6 +245,50 @@ def body_variable_count(template: MessageTemplate) -> int:
         if isinstance(component, dict) and str(component.get("type", "")).upper() == "BODY":
             return len(set(_VARIABLE_RE.findall(str(component.get("text", "")))))
     return 0
+
+
+def _apply_header_media(
+    workspace, store_settings: StoreSettings, files: dict, touched: set[str]
+) -> set[str]:
+    """Map uploaded header files to updates whose template has a picture, video or document
+    header. Every touched update with such a template needs a file of the header's kind; a file
+    left for a template without one is dropped."""
+    current = dict(store_settings.template_header_media or {})
+    errors = {}
+    for notification in sorted(touched):
+        if notification not in StoreSettings.HEADER_MEDIA_NOTIFICATIONS:
+            continue
+        field = template_field(notification)
+        template = getattr(store_settings, field)
+        needs_file = (
+            template is not None
+            and sending.template_header_format(template) in sending.HEADER_MEDIA_KINDS
+        )
+        asset_id = files.get(notification, current.get(field))
+        if not needs_file:
+            current.pop(field, None)
+            continue
+        if not asset_id:
+            errors[notification] = [
+                "Add the picture, video or document for this template's header."
+            ]
+            continue
+        asset = MediaAsset.objects.filter(workspace=workspace, pk=asset_id).first()
+        if asset is None:
+            errors[notification] = ["The header file wasn't found. Upload it again."]
+            continue
+        try:
+            sending.check_header_media(workspace, template, asset)
+        except ValidationError as exc:
+            errors[notification] = [str(message) for message in exc.detail["header_media_id"]]
+            continue
+        current[field] = str(asset.pk)
+    if errors:
+        raise ValidationError({"notification_header_media": errors})
+    if current == (store_settings.template_header_media or {}):
+        return set()
+    store_settings.template_header_media = current or None
+    return {"template_header_media"}
 
 
 def _apply_templates(

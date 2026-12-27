@@ -165,6 +165,10 @@ class StoreSettings(UUIDTimeStampedModel):
         blank=True,
         related_name="+",
     )
+    # Template FK field name (``confirmed_template``...) -> id of the uploaded file
+    # (inbox MediaAsset) sent as the header of a picture, video or document template.
+    # Nullable so the column can be added while older code is still running.
+    template_header_media = models.JSONField(null=True, blank=True)
 
     class Meta(UUIDTimeStampedModel.Meta):
         verbose_name = "store settings"
@@ -178,6 +182,28 @@ class StoreSettings(UUIDTimeStampedModel):
         return {
             key: getattr(self, f"{field}_id")
             for key, field in self.NOTIFICATION_TEMPLATE_FIELDS.items()
+        }
+
+    # The notification keys sellers map templates for (the API's keys).
+    HEADER_MEDIA_NOTIFICATIONS = (
+        *NOTIFICATION_TEMPLATE_FIELDS,
+        "booking_confirmed",
+        "booking_cancelled",
+        "booking_reminder",
+    )
+
+    def header_media_id(self, field: str) -> str | None:
+        """The uploaded header file mapped for a template FK field, if any."""
+        value = (self.template_header_media or {}).get(field)
+        return str(value) if value else None
+
+    @property
+    def notification_header_media(self) -> dict:
+        fields = {**self.NOTIFICATION_TEMPLATE_FIELDS, **self.BOOKING_TEMPLATE_FIELDS}
+        return {
+            key: media_id
+            for key in self.HEADER_MEDIA_NOTIFICATIONS
+            if (media_id := self.header_media_id(fields[key]))
         }
 
 
