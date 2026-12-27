@@ -55,7 +55,7 @@ from apps.contacts import services as contact_services
 from apps.contacts.models import Contact, Tag
 from apps.inbox import sending
 from apps.inbox import services as inbox_services
-from apps.inbox.models import Conversation, Message
+from apps.inbox.models import Conversation, MediaAsset, Message
 from apps.message_templates.models import MessageTemplate
 from apps.tenants.models import Membership
 
@@ -471,10 +471,19 @@ def _send_template(*, rule, message, conversation, config, index) -> dict[str, A
                 f"Body variable {{{{{position}}}}} has no value for this contact and no fallback.",
             )
         params.append(value)
+    header_media = None
+    if config.get("header_media_id"):
+        header_media = MediaAsset.objects.filter(
+            workspace_id=message.workspace_id, pk=_uuid(config.get("header_media_id"))
+        ).first()
+        if header_media is None:
+            raise ActionFailed(
+                "header_file_missing", "The header file was deleted. Add it again in the rule."
+            )
     sent = sending.send_message(
         workspace=message.workspace,
         contact=conversation.contact,
-        content=sending.TemplateContent(template, body_params=params),
+        content=sending.TemplateContent(template, body_params=params, header_media=header_media),
         conversation=conversation,
         source=Message.Source.AUTOMATION,
         source_ref=str(rule.pk),

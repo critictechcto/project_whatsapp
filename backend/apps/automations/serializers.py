@@ -3,9 +3,11 @@
 Action configs are validated against the request's workspace and stored normalised:
 
 - ``send_text {text}``: non-blank, at most 4096 characters.
-- ``send_template {template_id, body_params}``: a template of this workspace (on the rule's
-  number's WABA when the rule has a number) whose body placeholders match ``body_params``, and
-  which needs no header or button parameters. ``body_params`` are VariableSources.
+- ``send_template {template_id, body_params, header_media_id?}``: a template of this workspace (on
+  the rule's number's WABA when the rule has a number) whose body placeholders match
+  ``body_params``, and which needs no text-header or button parameters. ``body_params`` are
+  VariableSources. A picture, video or document header needs ``header_media_id``: a file of this
+  workspace from ``POST /api/v1/inbox/media/`` of the header's kind.
 - ``add_tags {tag_ids}``: 1-50 tags of this workspace.
 - ``assign {user_id}``: a member of this workspace.
 - ``close_conversation {}``.
@@ -28,6 +30,8 @@ from typing import Any
 from rest_framework import serializers
 
 from apps.contacts.models import Tag
+from apps.inbox import sending
+from apps.inbox.models import MediaAsset
 from apps.message_templates import services as template_services
 from apps.message_templates import validators as template_validators
 from apps.message_templates.models import MessageTemplate
@@ -201,11 +205,16 @@ def _clean_send_template(workspace, config: Mapping[str, Any]) -> dict[str, Any]
                 ]
             }
         )
+    header_media = _clean_header_media(workspace, template, config.get("header_media_id"))
     # Probe with placeholder values: header and button variables can't be filled by automations.
     probe = copy.copy(template)
     probe.status = MessageTemplate.Status.APPROVED
     try:
-        template_services.build_send_components(probe, body_params=["x"] * expected)
+        template_services.build_send_components(
+            probe,
+            body_params=["x"] * expected,
+            header_param={"id": "x"} if header_media is not None else None,
+        )
     except serializers.ValidationError as exc:
         extra = {key for key in exc.detail if key != "body_params"}
         if extra:
@@ -218,7 +227,34 @@ def _clean_send_template(workspace, config: Mapping[str, Any]) -> dict[str, Any]
                 }
             ) from exc
         raise
-    return {"template_id": str(template.pk), "body_params": params}
+    cleaned = {"template_id": str(template.pk), "body_params": params}
+    if header_media is not None:
+        cleaned["header_media_id"] = str(header_media.pk)
+    return cleaned
+
+
+def _clean_header_media(workspace, template: MessageTemplate, raw: Any) -> MediaAsset | None:
+    """The uploaded header file for a picture, video or document header (required there)."""
+    needs_file = sending.template_header_format(template) in sending.HEADER_MEDIA_KINDS
+    if raw in (None, ""):
+        if needs_file:
+            raise ConfigError(
+                {"header_media_id": ["Add the picture, video or document for the header."]}
+            )
+        return None
+    asset_id = _as_uuid(raw)
+    asset = (
+        MediaAsset.objects.filter(workspace=workspace, pk=asset_id).first() if asset_id else None
+    )
+    if asset is None:
+        raise ConfigError({"header_media_id": ["The header file wasn't found. Upload it again."]})
+    try:
+        sending.check_header_media(workspace, template, asset)
+    except serializers.ValidationError as exc:
+        raise ConfigError(
+            {"header_media_id": [str(message) for message in exc.detail["header_media_id"]]}
+        ) from exc
+    return asset
 
 
 def _clean_add_tags(workspace, config: Mapping[str, Any]) -> dict[str, Any]:

@@ -685,7 +685,17 @@ def _send_template(turn: Turn, node_id: str, config: Mapping[str, Any]) -> Messa
                 f"Body variable {{{{{position}}}}} has no value for this contact and no fallback.",
             )
         params.append(value)
-    return send(turn, node_id, sending.TemplateContent(template, body_params=params))
+    header_media = None
+    if config.get("header_media_id"):
+        header_media = MediaAsset.objects.filter(
+            workspace_id=turn.workspace.pk, pk=_uuid(config.get("header_media_id"))
+        ).first()
+        if header_media is None:
+            raise NodeFailed(
+                "header_file_missing", "The header file was deleted. Add it again in the flow."
+            )
+    content = sending.TemplateContent(template, body_params=params, header_media=header_media)
+    return send(turn, node_id, content)
 
 
 def enter_send_store(turn: Turn, node: Mapping[str, Any]) -> Outcome:
