@@ -13,6 +13,8 @@ import {
 import { TemplatePicker } from '../../../../components/app/whatsapp/TemplatePicker'
 import { TemplateVariableForm } from '../../../../components/app/whatsapp/TemplateVariableForm'
 import type { Conversation, SendMessageRequest } from '../api'
+import { headerFileFormat, headerFileNouns, uploadedHeaderFile } from '../headerFile'
+import { HeaderFileField } from './HeaderFileField'
 import type { OutboxDisplay } from '../hooks/thread'
 import { contactName } from '../utils'
 
@@ -28,10 +30,14 @@ export function TemplateDialog({ open, onOpenChange, conversation, onSend }: Tem
   const [template, setTemplate] = useState<MessageTemplate | null>(null)
   const [values, setValues] = useState<TemplateVariableValues>(emptyVariableValues)
   const [error, setError] = useState<string | null>(null)
+  const [headerFile, setHeaderFile] = useState<string | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const fileFormat = headerFileFormat(template)
 
   const close = () => {
     setTemplate(null)
     setValues(emptyVariableValues)
+    setHeaderFile(null)
     setError(null)
     onOpenChange(false)
   }
@@ -43,12 +49,16 @@ export function TemplateDialog({ open, onOpenChange, conversation, onSend }: Tem
       setError('Choose a template to send.')
       return
     }
+    if (fileFormat && !headerFile) {
+      setError(`Add the header ${headerFileNouns[fileFormat]} before sending.`)
+      return
+    }
     if (!variablesComplete(template, values)) {
       setError('Fill in every variable before sending.')
       return
     }
     onSend(
-      { type: 'template', template_id: template.id, preview_url: false, ...toSendParams(values) },
+      { type: 'template', template_id: template.id, preview_url: false, ...toSendParams(values), ...(headerFile ? { header_media_id: headerFile } : {}) },
       { type: 'template', text: templatePreview(template, values).body, templateName: template.name },
     )
     close()
@@ -66,7 +76,9 @@ export function TemplateDialog({ open, onOpenChange, conversation, onSend }: Tem
           <Button variant="secondary" onClick={close}>
             Cancel
           </Button>
-          <Button onClick={submit}>Send template</Button>
+          <Button onClick={submit} disabled={uploading}>
+            Send template
+          </Button>
         </>
       }
     >
@@ -78,11 +90,38 @@ export function TemplateDialog({ open, onOpenChange, conversation, onSend }: Tem
             onChange={(next) => {
               setTemplate(next)
               setValues(emptyVariableValues)
+              setHeaderFile(null)
               setError(null)
             }}
           />
         </Field>
-        {template && <TemplateVariableForm template={template} value={values} onChange={setValues} />}
+        {template && (
+          <TemplateVariableForm
+            key={template.id}
+            template={template}
+            value={values}
+            onChange={setValues}
+            headerField={
+              fileFormat && (
+                <HeaderFileField
+                  format={fileFormat}
+                  value={headerFile}
+                  onChange={(id) => {
+                    setHeaderFile(id)
+                    setError(null)
+                  }}
+                  onBusyChange={setUploading}
+                />
+              )
+            }
+            headerPreview={
+              uploadedHeaderFile(headerFile) && {
+                mediaUrl: uploadedHeaderFile(headerFile)?.url,
+                fileName: uploadedHeaderFile(headerFile)?.name,
+              }
+            }
+          />
+        )}
         {needsOptIn && (
           <p role="note" className="rounded-md bg-amber-soft px-3 py-2 text-[13px] text-amber">
             This is a marketing template and {contactName(conversation.contact)} has no recorded marketing opt-in, so it will likely be

@@ -187,6 +187,47 @@ describe('thread and composer', () => {
     expect(await screen.findAllByText('Template · order_shipped')).not.toHaveLength(0)
   })
 
+  it('sends a picture-header template only with an uploaded header picture', async () => {
+    let sent: Record<string, unknown> | null = null
+    server.use(
+      // jsdom's XHR form bodies can't be parsed by MSW, so the upload is answered without reading it.
+      mswHttp.post(apiUrl('/api/v1/inbox/media/'), () =>
+        Response.json(
+          { id: '0b6f4c1e-1d2a-4f3b-9c8d-7e6f5a4b3c2d', mime_type: 'image/jpeg', file_name: 'diwali-box.jpg', size: 4, created_at: new Date().toISOString() },
+          { status: 201 },
+        ),
+      ),
+      mswHttp.post(apiUrl('/api/v1/inbox/conversations/:id/messages/'), async ({ request }) => {
+        sent = (await request.clone().json()) as Record<string, unknown>
+        return undefined
+      }),
+    )
+    signIn()
+    const { user } = renderDashboard(`${base}/${inboxMockIds.meera}`)
+    await messagesRegion()
+
+    await user.click(screen.getByRole('button', { name: 'Send template' }))
+    const dialog = await findDialog({ name: 'Send a template' })
+    await user.click(within(dialog).getByRole('combobox', { name: 'Template' }))
+    await user.click(await screen.findByRole('option', { name: /diwali_early_access/ }))
+    for (const [index, value] of ['Meera', '20 Oct'].entries()) {
+      await user.type(within(dialog).getAllByLabelText(/^Body/)[index], value)
+    }
+
+    await user.click(within(dialog).getByRole('button', { name: 'Send template' }))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Add the header picture before sending.')
+
+    await user.upload(
+      within(dialog).getByLabelText('Header picture: choose a file'),
+      new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], 'diwali-box.jpg', { type: 'image/jpeg' }),
+    )
+    expect(await within(dialog).findByText('diwali-box.jpg')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Send template' }))
+
+    await waitFor(() => expect(sent).not.toBeNull())
+    expect(sent).toMatchObject({ type: 'template', header_media_id: '0b6f4c1e-1d2a-4f3b-9c8d-7e6f5a4b3c2d', body_params: ['Meera', '20 Oct'] })
+  })
+
   it('explains a 409 from the API inline', async () => {
     signIn()
     const { user } = renderDashboard(`${base}/${inboxMockIds.aditya}`)
