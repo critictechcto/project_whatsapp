@@ -98,10 +98,16 @@ export function WhatsAppMessagePreview({
           outgoing ? 'rounded-tr-sm bg-bubble' : 'rounded-tl-sm bg-white',
         )}
       >
-        {header && header.format !== 'TEXT' && (
-          <div className="m-1 mb-0 grid aspect-[16/9] place-items-center rounded-md bg-ink/10 text-ink/50">
-            {mediaIcons[header.format] ?? mediaIcons.DOCUMENT}
-          </div>
+        {header && header.format === 'IMAGE' && header.mediaUrl ? (
+          <img src={header.mediaUrl} alt="Header image" className="m-1 mb-0 block aspect-[16/9] w-[calc(100%-0.5rem)] rounded-md object-cover" />
+        ) : (
+          header &&
+          header.format !== 'TEXT' && (
+            <div className="m-1 mb-0 grid aspect-[16/9] place-items-center gap-1 rounded-md bg-ink/10 p-2 text-ink/50">
+              {mediaIcons[header.format] ?? mediaIcons.DOCUMENT}
+              {header.fileName && <span className="max-w-full truncate text-[11px] text-ink/70">{header.fileName}</span>}
+            </div>
+          )
         )}
         {header?.format === 'TEXT' && header.text && (
           <p className="px-2.5 pt-2 font-semibold text-ink">{withPlaceholders(header.text, 'h')}</p>

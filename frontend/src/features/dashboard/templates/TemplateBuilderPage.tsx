@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { FileText, Smartphone } from 'lucide-react'
-import { useId, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { FormProvider, useForm, useWatch } from 'react-hook-form'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { errorMessage, isApiError } from '../../../api/errors'
@@ -12,10 +12,12 @@ import {
   EmptyState,
   Field,
   Input,
+  MediaUploadField,
   PageHeader,
   PageSpinner,
   Select,
   Textarea,
+  useObjectUrl,
   useToast,
   WhatsAppMessagePreview,
 } from '../../../components/app'
@@ -40,6 +42,7 @@ import {
 import { categoryOptions, EDITABLE_STATUSES, languageOptions } from './lib/constants'
 import { applyTemplateApiError } from './lib/errorPaths'
 import { errorAt, orderedIssues } from './lib/formErrors'
+import { checkSampleFile, isSampleFormat, sampleAccept, sampleErrorMessage, sampleRules, uploadTemplateSample } from './lib/sample'
 import { BODY_MAX_LENGTH, FOOTER_MAX_LENGTH, HEADER_TEXT_MAX_LENGTH, textLength, variableNumbers } from './lib/validate'
 
 type Account = { id: string; name: string; waba_id: string }
@@ -161,6 +164,10 @@ function BuilderForm({ initial, accounts, editing }: BuilderFormProps) {
   const otpId = useId()
   const bodyRef = useRef<HTMLTextAreaElement | null>(null)
   const headerRef = useRef<HTMLInputElement | null>(null)
+  const sampleInputId = useId()
+  const [sampleFile, setSampleFile] = useState<File | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const samplePreviewUrl = useObjectUrl(sampleFile)
 
   const form = useForm<BuilderValues>({ resolver: zodResolver(builderSchema), defaultValues: initial })
   const {
@@ -181,6 +188,22 @@ function BuilderForm({ initial, accounts, editing }: BuilderFormProps) {
   const bodyVariables = distinctVariables(values.bodyText)
   const headerHasVariable = variableNumbers(values.headerText).length > 0
   const templatesPath = `/app/w/${workspaceId}/templates`
+
+  // A review sample belongs to one header type and one WhatsApp account: changing either clears it.
+  const sampleScope = `${values.headerType}|${values.waba}`
+  const sampleScopeRef = useRef(sampleScope)
+  useEffect(() => {
+    if (sampleScopeRef.current === sampleScope) return
+    sampleScopeRef.current = sampleScope
+    setSampleFile(null)
+    if (getValues('headerHandle')) setValue('headerHandle', '', { shouldDirty: true })
+  }, [sampleScope, getValues, setValue])
+
+  const sampleFormat = isSampleFormat(values.headerType) ? values.headerType : null
+  const preview = previewFromValues(values)
+  if (preview.header && sampleFormat && values.headerHandle) {
+    preview.header = { ...preview.header, mediaUrl: samplePreviewUrl, fileName: sampleFile?.name ?? null }
+  }
 
   const nameField = register('name')
   const bodyField = register('bodyText')
@@ -416,18 +439,44 @@ function BuilderForm({ initial, accounts, editing }: BuilderFormProps) {
                     </>
                   )}
 
-                  {values.headerType !== 'NONE' && values.headerType !== 'TEXT' && (
-                    <Field
-                      label="Sample media handle"
+                  {values.headerType === 'LOCATION' && (
+                    <p className="text-[13px] text-muted">Location headers need no sample. You choose the location each time you send.</p>
+                  )}
+
+                  {sampleFormat && (
+                    <MediaUploadField
+                      key={sampleScope}
+                      label={`Sample ${sampleRules[sampleFormat].noun}`}
+                      required
+                      inputId={sampleInputId}
+                      kind={sampleRules[sampleFormat].kind}
+                      accept={sampleAccept(sampleFormat)}
                       hint={
-                        values.headerType === 'LOCATION'
-                          ? 'Location headers need no sample. You send the location with each message.'
-                          : "Meta asks for a sample file when reviewing media headers and may reject the template without one. Uploading samples from UpChatz isn't available yet; paste a handle from Meta's resumable upload API if you have one. You attach the real media when sending."
+                        <>
+                          Meta looks at this sample when it reviews the template. Customers don&apos;t get it: you choose the real{' '}
+                          {sampleRules[sampleFormat].noun} each time you send. {sampleRules[sampleFormat].types}.
+                        </>
                       }
+                      current={
+                        values.headerHandle
+                          ? { name: sampleFile?.name ?? `Sample ${sampleRules[sampleFormat].noun}`, size: sampleFile?.size, previewUrl: samplePreviewUrl }
+                          : null
+                      }
+                      currentNote={sampleFile ? 'Added for Meta’s review' : 'Sample already added'}
                       error={errorAt(errors, 'headerHandle')}
-                    >
-                      <Input className="font-mono" placeholder="4::aW1hZ2UvanBlZw==:ARb..." disabled={values.headerType === 'LOCATION'} {...register('headerHandle')} />
-                    </Field>
+                      check={(file) => checkSampleFile(sampleFormat, file)}
+                      upload={(file, options) => uploadTemplateSample(file, { format: sampleFormat, waba: values.waba }, options)}
+                      onUploaded={(result, file) => {
+                        setSampleFile(file)
+                        setValue('headerHandle', result.header_handle, { shouldDirty: true, shouldValidate: isSubmitted })
+                      }}
+                      onRemove={() => {
+                        setSampleFile(null)
+                        setValue('headerHandle', '', { shouldDirty: true, shouldValidate: isSubmitted })
+                      }}
+                      describeError={sampleErrorMessage}
+                      onBusyChange={setUploading}
+                    />
                   )}
                 </Section>
 
@@ -497,26 +546,30 @@ function BuilderForm({ initial, accounts, editing }: BuilderFormProps) {
             )}
 
             <div className="flex flex-col gap-3">
-              <ErrorSummary issues={issues} onSelect={(path) => setFocus(path as keyof BuilderValues)} />
+              <ErrorSummary
+                issues={issues}
+                onSelect={(path) => (path === 'headerHandle' ? document.getElementById(sampleInputId)?.focus() : setFocus(path as keyof BuilderValues))}
+              />
               <FormAlert message={errors.root?.server?.message} />
               <p className="text-[13px] text-muted">
                 Submitting sends the template to Meta for review. Reviews often finish within minutes but can take up to 24 hours, and Meta may reject or
                 recategorise it.
               </p>
               <div className="flex flex-wrap gap-2">
-                <Button type="submit" loading={isSubmitting}>
+                <Button type="submit" loading={isSubmitting} disabled={uploading}>
                   {editing ? 'Save and submit for review' : 'Submit for review'}
                 </Button>
                 <Link to={editing ? `${templatesPath}/${editing.id}` : templatesPath} className={buttonClasses('ghost')}>
                   Cancel
                 </Link>
               </div>
+              {uploading && <p className="text-[13px] text-muted">Wait for the sample to finish uploading before you submit.</p>}
             </div>
           </div>
 
           <aside aria-label="Preview" className="flex flex-col gap-2 lg:sticky lg:top-6">
             <h2 className="font-display text-base font-semibold tracking-[-0.01em] text-ink">Preview</h2>
-            <WhatsAppMessagePreview message={previewFromValues(values)} time="10:24 AM" />
+            <WhatsAppMessagePreview message={preview} time="10:24 AM" />
             <p className="text-[12.5px] text-muted">
               {isAuth ? 'Shown with a sample code. Meta sets the exact wording.' : 'Shown with your example values. Customers see the values you send.'}
             </p>

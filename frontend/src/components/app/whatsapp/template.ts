@@ -110,7 +110,8 @@ export function toSendParams(values: TemplateVariableValues): {
 }
 
 export type PreviewMessage = {
-  header?: { format: string; text?: string | null }
+  /** `mediaUrl` shows a picture for IMAGE headers; `fileName` labels VIDEO and DOCUMENT ones. */
+  header?: { format: string; text?: string | null; mediaUrl?: string | null; fileName?: string | null }
   body: string
   footer?: string | null
   buttons?: { type: string; text: string }[]

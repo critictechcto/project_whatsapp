@@ -2141,6 +2141,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/templates/media-samples/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Upload a sample for a media header's review. */
+        post: operations["templates_media_samples_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/templates/sync/": {
         parameters: {
             query?: never;
@@ -3802,6 +3819,13 @@ export interface components {
             /** Format: date-time */
             readonly published_at: string;
         };
+        /**
+         * @description * `IMAGE` - IMAGE
+         *     * `VIDEO` - VIDEO
+         *     * `DOCUMENT` - DOCUMENT
+         * @enum {string}
+         */
+        HeaderFormatEnum: "IMAGE" | "VIDEO" | "DOCUMENT";
         ImportRowError: {
             /** @description 1-based CSV line; null if global. */
             row: number | null;
@@ -3911,6 +3935,28 @@ export interface components {
             readonly size: number;
             /** Format: date-time */
             readonly created_at: string;
+        };
+        MediaSample: {
+            /** @description Put this in the header's example.header_handle list. It is only for Meta's review; it can't be used to send a message. */
+            header_handle: string;
+            header_format: string;
+            mime_type: string;
+            /** @description Bytes. */
+            size: number;
+        };
+        /** @description A sample file for the review of a template's IMAGE, VIDEO or DOCUMENT header. */
+        MediaSampleUploadRequest: {
+            /**
+             * Format: binary
+             * @description JPG or PNG up to 5 MB, MP4 up to 16 MB, or PDF up to 16 MB. The type is read from the file's content.
+             */
+            file: string;
+            header_format: components["schemas"]["HeaderFormatEnum"];
+            /**
+             * Format: uuid
+             * @description The WhatsApp Business Account the template is for, in this workspace.
+             */
+            waba: string;
         };
         MediaUploadRequest: {
             /**
@@ -10793,6 +10839,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MessageTemplate"];
+                };
+            };
+        };
+    };
+    templates_media_samples_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["MediaSampleUploadRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaSample"];
                 };
             };
         };

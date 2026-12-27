@@ -35,6 +35,9 @@ export function builderIssues(values: BuilderValues): BuilderIssue[] {
       if (!values.signatureHash.trim()) add('signatureHash', "Enter your app's signature hash.")
     }
   } else {
+    if (values.headerType === 'IMAGE' || values.headerType === 'VIDEO' || values.headerType === 'DOCUMENT') {
+      if (!values.headerHandle.trim()) add('headerHandle', `Add a sample ${values.headerType === 'DOCUMENT' ? 'PDF' : values.headerType.toLowerCase()}. Meta looks at it when it reviews the template.`)
+    }
     if (values.headerType === 'TEXT') {
       if (!values.headerText.trim()) add('headerText', 'Enter the header text.')
       else if (textLength(values.headerText) <= HEADER_TEXT_MAX_LENGTH && variableNumbers(values.headerText).length === 1 && !values.headerExample.trim()) {

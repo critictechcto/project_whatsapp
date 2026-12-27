@@ -1,0 +1,239 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+import { server } from '../../../mocks/node'
+import { ids } from '../../../mocks/seed'
+import { errorResponse, http } from '../../../mocks/utils'
+import { renderDashboard, signIn } from '../../../test/render'
+
+const base = `/app/w/${ids.sharmaSweets}/templates`
+// diwali_offer_2026 in templates/mocks.ts: an approved template with an IMAGE header sample.
+const diwaliId = 'a4e1c3b5-7d9f-4b2a-8c6e-0f1a2b3c4d56'
+
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0])
+const png = (name = 'hamper.png') => new File([PNG_BYTES], name, { type: 'image/png' })
+
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
+async function openBuilder(path = `${base}/new`) {
+  signIn()
+  const view = renderDashboard(path)
+  await screen.findByRole('heading', { level: 1, name: /template|diwali/i }, { timeout: 10_000 })
+  return view
+}
+
+async function chooseHeader(user: ReturnType<typeof userEvent.setup>, label: string) {
+  await user.selectOptions(screen.getByRole('combobox', { name: /^Header type/ }), label)
+}
+
+/** jsdom's XHR form bodies can't be parsed by MSW, so tests answer uploads without reading them. */
+function acceptUploads() {
+  server.use(
+    http.post('/api/v1/templates/media-samples/', ({ response }) =>
+      response(201).json({ header_handle: '4::mock-sample', header_format: 'IMAGE', mime_type: 'image/png', size: 16 }),
+    ),
+  )
+}
+
+function fileInput() {
+  return screen.getByLabelText(/choose a file$/) as HTMLInputElement
+}
+
+describe('template header sample upload', () => {
+  it('replaces the old text box with an upload control and never says "handle"', async () => {
+    const { user } = await openBuilder()
+    await chooseHeader(user, 'Image')
+
+    const group = screen.getByRole('group', { name: /^Sample image/ })
+    expect(within(group).getByText(/Choose a file/)).toBeInTheDocument()
+    expect(fileInput()).toHaveAttribute('type', 'file')
+    expect(fileInput().accept).toContain('image/png')
+    expect(within(group).getByText(/Meta looks at this sample when it reviews the template/)).toBeInTheDocument()
+    expect(within(group).getByText(/you choose the real image each time you send/)).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/handle/i)
+    expect(screen.queryByRole('textbox', { name: /media/i })).not.toBeInTheDocument()
+  })
+
+  it('shows progress, disables Submit while uploading, then shows the file with Replace and Remove', async () => {
+    const gate = deferred()
+    server.use(
+      http.post('/api/v1/templates/media-samples/', async ({ response }) => {
+        await gate.promise
+        return response(201).json({ header_handle: '4::secret-handle', header_format: 'IMAGE', mime_type: 'image/png', size: 16 })
+      }),
+    )
+    const { user } = await openBuilder()
+    await chooseHeader(user, 'Image')
+    await user.upload(fileInput(), png())
+
+    expect(await screen.findByRole('progressbar', { name: 'Uploading hamper.png' })).toBeInTheDocument()
+    expect(screen.getByText('Uploading hamper.png…')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Submit for review' })).toBeDisabled()
+    expect(screen.getByText('Wait for the sample to finish uploading before you submit.')).toBeInTheDocument()
+
+    gate.resolve()
+    expect(await screen.findByText('hamper.png')).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Replace hamper.png')).toHaveAttribute('type', 'file')
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Submit for review' })).toBeEnabled()
+    expect(screen.getByText('hamper.png added.')).toBeInTheDocument() // the live status
+    expect(document.body.textContent).not.toContain('secret-handle')
+
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(screen.queryByText('hamper.png')).not.toBeInTheDocument()
+    expect(screen.getByText(/Choose a file/)).toBeInTheDocument()
+  })
+
+  it('explains in plain words when Meta refuses the file', async () => {
+    server.use(
+      http.post('/api/v1/templates/media-samples/', ({ response }) =>
+        response.untyped(errorResponse(400, 'sample_upload_failed', 'Meta did not accept this file: The file could not be processed.')),
+      ),
+    )
+    const { user } = await openBuilder()
+    await chooseHeader(user, 'Image')
+    await user.upload(fileInput(), png())
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Meta did not accept this file: The file could not be processed.')
+    expect(screen.getByRole('button', { name: 'Submit for review' })).toBeEnabled()
+  })
+
+  it('asks to reconnect when the number is not connected', async () => {
+    server.use(
+      http.post('/api/v1/templates/media-samples/', ({ response }) =>
+        response.untyped(errorResponse(409, 'whatsapp_not_connected', 'WhatsApp needs to be reconnected before you can add a sample.')),
+      ),
+    )
+    const { user } = await openBuilder()
+    await chooseHeader(user, 'Image')
+    await user.upload(fileInput(), png())
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("Your WhatsApp number isn't connected right now. Reconnect it on the WhatsApp page")
+  })
+
+  it('refuses a wrong type or a too-big file before uploading', async () => {
+    let calls = 0
+    server.use(
+      http.post('/api/v1/templates/media-samples/', ({ response }) => {
+        calls += 1
+        return response.untyped(errorResponse(500, 'error', 'unexpected'))
+      }),
+    )
+    const user = userEvent.setup({ applyAccept: false })
+    signIn()
+    renderDashboard(`${base}/new`)
+    await screen.findByRole('heading', { level: 1, name: 'New template' }, { timeout: 10_000 })
+    await chooseHeader(user, 'Image')
+
+    await user.upload(fileInput(), new File(['GIF89a'], 'party.gif', { type: 'image/gif' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent("party.gif can't be used here. Choose a JPG or PNG file.")
+
+    const big = new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'huge.png', { type: 'image/png' })
+    await user.upload(fileInput(), big)
+    expect(await screen.findByRole('alert')).toHaveTextContent('huge.png is too big. A sample image can be up to 5 MB.')
+    expect(calls).toBe(0)
+  })
+
+  it('clears the sample when the header type changes', async () => {
+    acceptUploads()
+    const { user } = await openBuilder()
+    await chooseHeader(user, 'Image')
+    await user.upload(fileInput(), png())
+    expect(await screen.findByText('hamper.png')).toBeInTheDocument()
+
+    await chooseHeader(user, 'Video')
+    expect(screen.getByRole('group', { name: /^Sample video/ })).toBeInTheDocument()
+    expect(screen.queryByText('hamper.png')).not.toBeInTheDocument()
+
+    await chooseHeader(user, 'Image')
+    expect(screen.queryByText('hamper.png')).not.toBeInTheDocument()
+    expect(screen.getByText(/Choose a file/)).toBeInTheDocument()
+  })
+
+  it('clears the sample when the WhatsApp account changes', async () => {
+    server.use(
+      http.get('/api/v1/whatsapp/accounts/', ({ response }) =>
+        response(200).json({
+          next: null,
+          previous: null,
+          results: [
+            { id: ids.waba, name: 'Sharma Sweets', waba_id: '1111' },
+            { id: '0f0f0f0f-0000-4000-8000-000000000002', name: 'Sharma Wholesale', waba_id: '2222' },
+          ],
+        } as never),
+      ),
+    )
+    acceptUploads()
+    const { user } = await openBuilder()
+    await chooseHeader(user, 'Image')
+    await user.upload(fileInput(), png())
+    expect(await screen.findByText('hamper.png')).toBeInTheDocument()
+
+    await user.selectOptions(screen.getByRole('combobox', { name: /^WhatsApp Business Account/ }), 'Sharma Wholesale (2222)')
+    await waitFor(() => expect(screen.queryByText('hamper.png')).not.toBeInTheDocument())
+    expect(screen.getByText(/Choose a file/)).toBeInTheDocument()
+  })
+
+  it('blocks submitting a media header without a sample', async () => {
+    let created = 0
+    server.use(
+      http.post('/api/v1/templates/', ({ response }) => {
+        created += 1
+        return response.untyped(errorResponse(500, 'error', 'unexpected'))
+      }),
+    )
+    const { user } = await openBuilder()
+    await user.type(screen.getByRole('textbox', { name: /^Name/ }), 'diwali_hampers')
+    await user.click(screen.getByRole('textbox', { name: /^Message text/ }))
+    await user.paste('Our Diwali hampers are here.')
+    await chooseHeader(user, 'Image')
+    await user.click(screen.getByRole('button', { name: 'Submit for review' }))
+
+    expect((await screen.findAllByText('Add a sample image. Meta looks at it when it reviews the template.')).length).toBeGreaterThan(0)
+    expect(created).toBe(0)
+  })
+
+  it('needs no sample for a location header', async () => {
+    const { user } = await openBuilder()
+    await chooseHeader(user, 'Location')
+
+    expect(screen.queryByRole('group', { name: /^Sample/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Location headers need no sample. You choose the location each time you send.')).toBeInTheDocument()
+  })
+
+  it('shows "Sample already added" for a template that has one, never the stored value', async () => {
+    await openBuilder(`${base}/new?from=${diwaliId}`)
+
+    const group = await screen.findByRole('group', { name: /^Sample image/ })
+    expect(within(group).getByText('Sample already added')).toBeInTheDocument()
+    expect(within(group).getByLabelText('Replace Sample image')).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('ARbDiwaliHamper2026')
+    expect(document.body.textContent).not.toMatch(/handle/i)
+  })
+
+  it('keeps touch targets at 44 px and wraps on a 360 px phone', async () => {
+    window.innerWidth = 360
+    window.dispatchEvent(new Event('resize'))
+    acceptUploads()
+    const { user } = await openBuilder()
+    await chooseHeader(user, 'Image')
+    await user.upload(fileInput(), png())
+    await screen.findByText('hamper.png')
+
+    const remove = screen.getByRole('button', { name: 'Remove' })
+    const replace = screen.getByLabelText('Replace hamper.png').closest('label')!
+    expect(remove.className).toContain('min-h-11')
+    expect(replace.className).toContain('min-h-11')
+    // The row wraps, and the name may shrink, so nothing overflows a narrow screen.
+    const row = remove.closest('div.flex-wrap')
+    expect(row).not.toBeNull()
+    expect(within(row as HTMLElement).getByText('hamper.png').className).toContain('truncate')
+  })
+})

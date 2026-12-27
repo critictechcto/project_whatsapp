@@ -4,6 +4,7 @@ import { db, type Mutable } from '../../../mocks/db'
 import { daysAgo, ids, seedTemplates } from '../../../mocks/seed'
 import { authorize, errorResponse, http, mockDelay, notFound, nowIso, paginate, uuid, validationError } from '../../../mocks/utils'
 import type { AreaMockHandlers } from '../registry/types'
+import { isSampleFormat, type SampleFormat } from './lib/sample'
 import { validateTemplate } from './lib/validate'
 
 type MockTemplate = Mutable<Schemas['MessageTemplate']> & {
@@ -14,6 +15,31 @@ type MockTemplate = Mutable<Schemas['MessageTemplate']> & {
 /** Tunable from tests. Review is slow enough in tests that a submitted template stays pending. */
 export const templateMockConfig = {
   reviewDelayMs: import.meta.env.MODE === 'test' ? 60_000 : 8_000,
+  /** How long a sample upload takes in mock mode. */
+  sampleUploadDelayMs: 1_200,
+}
+
+const MB = 1024 * 1024
+const sampleLimits: Record<SampleFormat, { types: string[]; maxBytes: number }> = {
+  IMAGE: { types: ['image/jpeg', 'image/png'], maxBytes: 5 * MB },
+  VIDEO: { types: ['video/mp4'], maxBytes: 16 * MB },
+  DOCUMENT: { types: ['application/pdf'], maxBytes: 16 * MB },
+}
+
+/** The type from the file's first bytes, as the backend reads it. */
+async function sniffSample(file: Blob): Promise<string | null> {
+  const head = new Uint8Array(await file.slice(0, 16).arrayBuffer())
+  const starts = (...bytes: number[]) => bytes.every((byte, i) => head[i] === byte)
+  if (starts(0xff, 0xd8, 0xff)) return 'image/jpeg'
+  if (starts(0x89, 0x50, 0x4e, 0x47)) return 'image/png'
+  if (starts(0x25, 0x50, 0x44, 0x46)) return 'application/pdf'
+  const ftyp = String.fromCharCode(...head.slice(4, 8))
+  if (ftyp === 'ftyp' && String.fromCharCode(...head.slice(8, 10)) !== '3g') return 'video/mp4'
+  return null
+}
+
+function sampleWord(format: SampleFormat) {
+  return format === 'DOCUMENT' ? 'PDF' : format.toLowerCase()
 }
 
 type Seed = Pick<MessageTemplate, 'id' | 'name' | 'language' | 'category' | 'status' | 'components'> & {
@@ -361,6 +387,16 @@ export const handlers: AreaMockHandlers = [
     }
     const errors = validateTemplate(template)
     if (Object.keys(errors).length) return response.untyped(validationError(errors))
+    const header = template.components.find((component) => String(component.type).toUpperCase() === 'HEADER') as
+      | { format?: string; example?: { header_handle?: unknown } }
+      | undefined
+    const headerFormat = String(header?.format ?? '').toUpperCase()
+    const handles = header?.example?.header_handle
+    if (isSampleFormat(headerFormat) && !(Array.isArray(handles) && typeof handles[0] === 'string' && handles[0].trim())) {
+      return response.untyped(
+        errorResponse(400, 'header_sample_required', `Add a sample ${sampleWord(headerFormat)} for the header before submitting. Meta looks at it when it reviews the template.`),
+      )
+    }
     const now = nowIso()
     Object.assign(template, {
       meta_template_id: template.meta_template_id || String(Date.now()),
@@ -371,6 +407,40 @@ export const handlers: AreaMockHandlers = [
       reviewAt: Date.now() + templateMockConfig.reviewDelayMs,
     })
     return response(200).json(serialize(template))
+  }),
+
+  // Mock-only: a file named with "slow" uploads for 30 s, "refuse" is refused by "Meta" and
+  // "disconnected" fails as if the number were not connected (for demos and screenshots).
+  http.post('/api/v1/templates/media-samples/', async ({ request, response }) => {
+    const ctx = authorize(request, 'admin')
+    if (ctx instanceof Response) return response.untyped(ctx)
+    const form = await request.formData()
+    const file = form.get('file')
+    const format = String(form.get('header_format') ?? '')
+    const waba = String(form.get('waba') ?? '')
+    if (!(file instanceof Blob)) return response.untyped(validationError({ file: ['No file was submitted.'] }))
+    if (!isSampleFormat(format)) return response.untyped(validationError({ header_format: ['Choose IMAGE, VIDEO or DOCUMENT.'] }))
+    if (!wabaIds(ctx.workspace.id).includes(waba)) return response.untyped(validationError({ waba: ['Invalid pk - object does not exist.'] }))
+    const name = file instanceof File ? file.name.toLowerCase() : ''
+    await mockDelay(name.includes('slow') ? 30_000 : templateMockConfig.sampleUploadDelayMs)
+    const limits = sampleLimits[format]
+    const type = await sniffSample(file)
+    if (!type || !limits.types.includes(type)) {
+      const hint = { IMAGE: 'a JPG or PNG picture', VIDEO: 'an MP4 video', DOCUMENT: 'a PDF' }[format]
+      return response.untyped(errorResponse(400, 'unsupported_file_type', `This file can't be used for a ${sampleWord(format)} header. Choose ${hint}.`))
+    }
+    if (file.size > limits.maxBytes) {
+      return response.untyped(
+        errorResponse(413, 'file_too_large', `This file is too big. A sample ${sampleWord(format)} can be up to ${limits.maxBytes / MB} MB.`),
+      )
+    }
+    if (name.includes('disconnected')) {
+      return response.untyped(errorResponse(409, 'whatsapp_not_connected', 'WhatsApp needs to be reconnected before you can add a sample.'))
+    }
+    if (name.includes('refuse')) {
+      return response.untyped(errorResponse(400, 'sample_upload_failed', 'Meta did not accept this file: The file could not be processed.'))
+    }
+    return response(201).json({ header_handle: `4::mock:${uuid()}`, header_format: format, mime_type: type, size: file.size })
   }),
 
   http.post('/api/v1/templates/sync/', async ({ request, response }) => {

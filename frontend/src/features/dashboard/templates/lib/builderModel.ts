@@ -26,7 +26,7 @@ export type BuilderValues = {
   headerType: HeaderType
   headerText: string
   headerExample: string
-  /** Meta media handle for the header sample (`example.header_handle`). */
+  /** Meta's reference to the header's review sample (`example.header_handle`); never shown. */
   headerHandle: string
   bodyText: string
   /** Example for `{{n}}` at index n-1. */
