@@ -125,6 +125,7 @@ function defaultSettings(workspaceId: string): MockStoreSettings {
     phone_number_id: null,
     store_link: hasNumber ? `https://wa.me/${seedPhoneNumber.phone_e164.slice(1)}?text=Hi` : null,
     notification_templates: { confirmed: null, packed: null, shipped: null, delivered: null, cancelled: null, payment_reminder: null },
+    notification_template_problems: {},
     pay_at_shop_enabled: true,
     booking_cancellation_policy: '',
     booking_days: [0, 1, 2, 3, 4, 5, 6],
