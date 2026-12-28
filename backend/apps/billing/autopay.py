@@ -26,6 +26,7 @@ from functools import partial
 from typing import Any
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -250,11 +251,18 @@ def start_autopay_checkout(*, workspace, plan: Plan, interval: str) -> dict:
             ]
         # Other open tabs that replace a plan retrying a charge (dropped below when that plan
         # is still retrying), locked before the subscription like every checkout row.
+        # A tab with a refund due or an amount mismatch (``problem``) stays for reconcile and
+        # the owner.
         older_tabs = []
         if draft.starts_at is None:
             older_tabs = list(
                 AutopayCheckout.objects.select_for_update(of=("self",))
-                .filter(workspace=workspace, status=CheckoutStatus.CREATED, starts_at__isnull=True)
+                .filter(
+                    workspace=workspace,
+                    status=CheckoutStatus.CREATED,
+                    starts_at__isnull=True,
+                    problem="",
+                )
                 .exclude(replaces_razorpay_subscription_id="")
                 .order_by("pk")
             )
@@ -493,6 +501,7 @@ def _apply(checkout_pk, entity: dict, payment, now: datetime) -> str:
                 continue
             older.status = CheckoutStatus.ABANDONED
             older.save(update_fields=["status", "updated_at"])
+            refund_kept_charge(older, "dropped_change")
             transaction.on_commit(partial(services._cancel_quietly, older.razorpay_subscription_id))
         logger.info(
             "Plan change %s of workspace %s approved; it starts %s",
@@ -726,14 +735,95 @@ def pending_change(workspace) -> AutopayCheckout | None:
     )
 
 
-def change_waiting(checkout_pk) -> bool:
-    """The plan change is approved and hasn't started (nor been dropped)."""
-    return AutopayCheckout.objects.filter(
-        pk=checkout_pk,
-        status=CheckoutStatus.AUTHENTICATED,
-        starts_at__isnull=False,
-        applied_at__isnull=True,
-    ).exists()
+def keep_early_charge(checkout_pk, payment: dict) -> str | None:
+    """A captured first charge of an approved plan change that came before its start (more
+    than the clock skew early): its payment id is kept on the change (``first_payment_id``), so
+    ``take_over`` invoices it at the start and a change dropped before then refunds it
+    (:func:`refund_kept_charge`). Returns ``logged``; ``refunding`` for a second, different
+    early charge (refunded); None when the change isn't waiting any more (the caller goes on,
+    so a dropped change's charge is refunded as a stray payment)."""
+    payment_id = str(payment.get("id") or "")[:64]
+    amount = payment.get("amount")
+    with transaction.atomic():
+        locked = AutopayCheckout.objects.select_for_update(of=("self",)).filter(pk=checkout_pk)
+        checkout = locked.first()
+        if (
+            checkout is None
+            or not checkout.is_scheduled
+            or checkout.status != CheckoutStatus.AUTHENTICATED
+            or checkout.applied_at is not None
+        ):
+            return None
+        if checkout.first_payment_id == payment_id:
+            return "logged"
+        if checkout.first_payment_id:
+            logger.error(
+                "Second early charge %s on plan change %s (first %s): refunding",
+                payment_id,
+                checkout.razorpay_subscription_id,
+                checkout.first_payment_id,
+            )
+            record_stray_payment(
+                payment_id,
+                razorpay_subscription_id=checkout.razorpay_subscription_id,
+                workspace_id=checkout.workspace_id,
+                reason="duplicate_change_charge",
+            )
+            return "refunding"
+        if isinstance(amount, bool) or amount != checkout.recurring_charge_paise:
+            logger.error(
+                "Early charge %s on plan change %s was %r paise, %s expected: left for the owner",
+                payment_id,
+                checkout.razorpay_subscription_id,
+                amount,
+                checkout.recurring_charge_paise,
+            )
+            return "logged"
+        checkout.first_payment_id = payment_id
+        checkout.save(update_fields=["first_payment_id", "updated_at"])
+    logger.info(
+        "First charge %s of plan change %s captured before its start %s; applied then",
+        payment_id,
+        checkout.razorpay_subscription_id,
+        checkout.starts_at.isoformat(),
+    )
+    return "logged"
+
+
+def refund_kept_charge(checkout: AutopayCheckout, reason: str) -> None:
+    """A plan change dropped before its start whose early first charge was kept: refunded in
+    full as a stray payment (once per payment id), unless it was invoiced. Call it with the
+    change's current row, in the transaction that drops it."""
+    from .models import Invoice
+
+    payment_id = checkout.first_payment_id
+    if not checkout.is_scheduled or not payment_id or checkout.applied_at is not None:
+        return
+    if Invoice.objects.filter(payment_id=payment_id).exists():
+        return
+    logger.error(
+        "Plan change %s of workspace %s dropped after its early charge %s: refunding",
+        checkout.razorpay_subscription_id,
+        checkout.workspace_id,
+        payment_id,
+    )
+    record_stray_payment(
+        payment_id,
+        razorpay_subscription_id=checkout.razorpay_subscription_id,
+        workspace_id=checkout.workspace_id,
+        reason=reason,
+    )
+
+
+def _kept_charge(checkout: AutopayCheckout):
+    """The early first charge kept on a plan change (:func:`keep_early_charge`) and not yet
+    invoiced, in :func:`change_first_charge`'s shape; else None."""
+    from .models import Invoice
+
+    payment_id = checkout.first_payment_id
+    if not payment_id or Invoice.objects.filter(payment_id=payment_id).exists():
+        return None
+    return (payment_id, checkout.recurring_charge_paise, "", None, None)
 
 
 def change_first_charge(checkout: AutopayCheckout):
@@ -810,6 +900,7 @@ def take_over(
             # the change is dropped and cancelled at Razorpay.
             checkout.status = CheckoutStatus.ABANDONED
             checkout.save(update_fields=["status", "updated_at"])
+            refund_kept_charge(checkout, "dropped_change")
             transaction.on_commit(partial(cancel_at_razorpay, checkout.razorpay_subscription_id))
             logger.warning(
                 "Plan change %s dropped: workspace %s is on %s, not %s",
@@ -819,6 +910,11 @@ def take_over(
                 checkout.replaces_razorpay_subscription_id or "(none)",
             )
             return False
+        kept = _kept_charge(checkout)
+        if first_charge is None and kept is not None:
+            # The early first charge kept from its webhook (Razorpay's invoices unread): it is
+            # the captured payment of exactly this change's amount, so the change is paid.
+            first_charge, paid = kept, True
         transitions.apply_change(
             subscription,
             razorpay_subscription_id=checkout.razorpay_subscription_id,
@@ -861,6 +957,24 @@ def take_over(
     return True
 
 
+def drop_change(checkout_pk) -> bool:
+    """Drop a plan change that hasn't started (abandoned); an early first charge kept on it is
+    refunded. The caller cancels it at Razorpay if needed. Returns True when dropped now."""
+    with transaction.atomic():
+        locked = AutopayCheckout.objects.select_for_update(of=("self",)).filter(pk=checkout_pk)
+        checkout = locked.first()
+        if (
+            checkout is None
+            or checkout.applied_at is not None
+            or checkout.status not in (CheckoutStatus.CREATED, CheckoutStatus.AUTHENTICATED)
+        ):
+            return False
+        checkout.status = CheckoutStatus.ABANDONED
+        checkout.save(update_fields=["status", "updated_at"])
+        refund_kept_charge(checkout, "dropped_change")
+    return True
+
+
 def cancel_pending_changes(workspace) -> int:
     """Drop the workspace's plan changes that haven't started (cancelled at Razorpay)."""
     ids = []
@@ -870,6 +984,7 @@ def cancel_pending_changes(workspace) -> int:
         ):
             checkout.status = CheckoutStatus.ABANDONED
             checkout.save(update_fields=["status", "updated_at"])
+            refund_kept_charge(checkout, "dropped_change")
             ids.append(checkout.razorpay_subscription_id)
     for razorpay_id in ids:
         services._cancel_quietly(razorpay_id)
@@ -1065,6 +1180,12 @@ def _reconcile_one(checkout: AutopayCheckout, now: datetime) -> str | None:
         outcome = confirm(checkout, entity, now=now)
         if outcome == "confirmed":
             return "confirmed"
+        if outcome == "ignored":
+            # Dropped while it was being confirmed (a newer tab): its payment is refunded.
+            payment = _captured_payment(checkout)
+            if payment is not None and refund_dropped_payment(checkout.pk, payment.payment_id):
+                return "refunded"
+            return None
         if outcome in ("superseded", "refunding"):
             checkout.refresh_from_db()
             if not checkout.first_payment_id:
@@ -1172,16 +1293,12 @@ def end_cancelled_autopay(*, now: datetime | None = None) -> dict[str, int]:
                 logger.warning("Could not check plan change %s: %s", checkout.pk, exc)
                 continue  # the old plan stays until the next run
         if remote_status == "unknown":
-            AutopayCheckout.objects.filter(pk=checkout.pk, applied_at__isnull=True).update(
-                status=CheckoutStatus.ABANDONED, updated_at=now
-            )
+            drop_change(checkout.pk)
             counts["dropped"] += 1
             continue
         if remote_status in ENDED_RAZORPAY_STATUSES or remote_status == "halted":
             # Its mandate failed or ended at Razorpay: dropped; the old plan then ends below.
-            AutopayCheckout.objects.filter(pk=checkout.pk, applied_at__isnull=True).update(
-                status=CheckoutStatus.ABANDONED, updated_at=now
-            )
+            drop_change(checkout.pk)
             cancel_at_razorpay(checkout.razorpay_subscription_id)
             counts["dropped"] += 1
             continue
@@ -1360,6 +1477,10 @@ def _check_overdue(subscription_pk, now: datetime) -> str:
         return "grace"
 
 
+# A row whose period end stays unknown raises one alert (an error log) a day, in seconds.
+NO_END_ALERT_EVERY = 24 * 60 * 60
+
+
 def _record_missing_period(subscription_pk, now: datetime) -> str:
     """An active auto-pay plan without a period end (see ``end_cancelled_autopay``): Razorpay's
     running period is recorded when Razorpay shows it paid (``active`` with a paid cycle,
@@ -1383,7 +1504,10 @@ def _record_missing_period(subscription_pk, now: datetime) -> str:
         and paid_count >= 1
     )
     if not paid or end is None or end <= now or (start is not None and start >= end):
-        logger.error(
+        # An error (alert) at most once a day per row; a warning on the other hourly runs.
+        first_today = cache.add(f"billing:no-period-end:{subscription_pk}", 1, NO_END_ALERT_EVERY)
+        logger.log(
+            logging.ERROR if first_today else logging.WARNING,
             "Active auto-pay %s of workspace %s has no period end, and Razorpay shows no paid "
             "period running (status %r, paid_count %r, current_end %r): left for the owner",
             razorpay_id,
@@ -1636,7 +1760,14 @@ def stray_event(checkout: AutopayCheckout, event_type: str, payload) -> str:
     )
     transaction.on_commit(partial(cancel_at_razorpay, checkout.razorpay_subscription_id))
     payment_id = _captured_payment_id(payload)
-    if payment_id and not (is_mismatched(checkout) and payment_id == checkout.first_payment_id):
+    # The checkout's own first payment is left for the owner (mismatched) or refunded by
+    # ``refund_checkout`` (a refund decided or done); any other payment is refunded here.
+    handled_elsewhere = payment_id == checkout.first_payment_id and (
+        is_mismatched(checkout)
+        or checkout.problem.startswith(REFUND_PREFIX)
+        or checkout.status == CheckoutStatus.REFUNDED
+    )
+    if payment_id and not handled_elsewhere:
         record_stray_payment(
             payment_id,
             razorpay_subscription_id=checkout.razorpay_subscription_id,
@@ -1645,6 +1776,40 @@ def stray_event(checkout: AutopayCheckout, event_type: str, payload) -> str:
         )
         return "refunding"
     return "ignored"
+
+
+def refund_dropped_payment(checkout_pk, payment_id: str) -> bool:
+    """A captured payment of this checkout's Razorpay subscription, found after the checkout
+    was dropped (abandoned by a newer tab or by reconcile, or refunded for another payment)
+    while it was being confirmed: never granted, so it is refunded as a stray payment, once.
+    A plan change's mandate check is left to Razorpay (it refunds it by itself); its later
+    charges reach ``stray_event``. Returns True when recorded. Raises ``RazorpayError``."""
+    from .models import Invoice
+
+    checkout = AutopayCheckout.objects.filter(pk=checkout_pk).first()
+    if checkout is None or checkout.is_scheduled or not payment_id:
+        return False
+    dropped = checkout.status == CheckoutStatus.ABANDONED or (
+        checkout.status == CheckoutStatus.REFUNDED and payment_id != checkout.first_payment_id
+    )
+    if not dropped or Invoice.objects.filter(payment_id=payment_id).exists():
+        return False
+    if razorpay.get_razorpay_client().fetch_payment(payment_id).get("status") != "captured":
+        return False
+    logger.error(
+        "Payment %s on dropped checkout %s of workspace %s: refunding",
+        payment_id,
+        checkout.razorpay_subscription_id,
+        checkout.workspace_id,
+    )
+    with transaction.atomic():
+        record_stray_payment(
+            payment_id,
+            razorpay_subscription_id=checkout.razorpay_subscription_id,
+            workspace_id=checkout.workspace_id,
+            reason="abandoned_checkout",
+        )
+    return True
 
 
 def _captured_payment_id(payload) -> str:

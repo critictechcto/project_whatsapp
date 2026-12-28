@@ -211,6 +211,9 @@ def setup_state(name, ctx):
         autopay.end_cancelled_autopay(now=ctx.starts_at + timedelta(minutes=1))
         ctx.sub_id = ctx.change_id
         assert ctx.row().status == "pending"
+    elif name == "halted_running":
+        # Halted while its period end is still ahead (that period was never paid).
+        _legacy(ctx, status="halted", paid=False)
     elif name in ("halted", "cancelled", "expired"):
         _legacy(ctx, status=name, ended=True)
     else:
@@ -246,6 +249,10 @@ def _webhook(ctx, event, *, status, paid_count, payment=None, current=True):
 def _payment(ctx, status="captured"):
     payment = charge_payment(f"pay_evt_{ctx.workspace.pk.hex[:8]}", 199_900, ctx.sub_id)
     payment["status"] = status
+    # Razorpay knows the payment (a refund of it can be made).
+    ctx.fake.payment_by_id.setdefault(
+        payment["id"], {"id": payment["id"], "amount": 199_900, "status": "captured"}
+    )
     return payment
 
 
@@ -525,7 +532,8 @@ TABLE = [
     ("active_with_change", "change_due_paid", "active", 0, "none"),
     ("active_with_change", "change_due_unpaid", "pending", 0, "set"),
     ("active_with_change", "change_due_ended", "cancelled", 0, "none"),
-    ("active_with_change", "charged", "active", 1, "none"),
+    # A charge on the old plan while a change waits would pay twice for the same time.
+    ("active_with_change", "charged", "active", 0, "none", 1),
     ("active_with_change", "pending", "active", 0, "none"),
     ("active_with_change", "halted", "active", 0, "none"),
     # The change's first charge taken long before its start, invoiced once at it (L2).
@@ -539,6 +547,8 @@ TABLE = [
     ("halted", "checkout_then_pending", "halted", 0, "none"),
     ("halted", "owner_cancel_now", "cancelled", 0, "none"),
     ("halted", "completed", "expired", 0, "none"),
+    ("halted_running", "cancelled", "cancelled", 0, "none"),
+    ("halted_running", "completed", "cancelled", 0, "none"),
     ("cancelled", "activated", "cancelled", 0, "none"),
     ("cancelled", "pending", "cancelled", 0, "none"),
     ("cancelled", "halted", "cancelled", 0, "none"),
@@ -637,6 +647,7 @@ def test_the_table_covers_every_state_and_event_of_the_contract():
         "active_with_change",
         "active_short_month",
         "active_no_end",
+        "halted_running",
         "halted",
         "cancelled",
         "expired",

@@ -1,6 +1,7 @@
 """Fifth review (L1, L2, L5, L6): each test failed before its fix, unless its docstring says it
 guards behaviour that already held."""
 
+import logging
 from datetime import timedelta
 
 import pytest
@@ -491,3 +492,231 @@ def test_a_missing_period_end_is_left_alone_when_razorpay_cant_be_reached(fake_r
     fake_razorpay.fail_with = None
     row = subscription_row(workspace)
     assert (row.status, row.current_period_end) == ("active", None)
+
+
+# --- Review of L1-L6, item 1: a tab dropped while its payment is confirmed is refunded ----
+
+
+def test_a_tab_dropped_while_its_charge_is_confirmed_is_refunded(
+    retrying, fake_razorpay, client, monkeypatch, django_capture_on_commit_callbacks
+):
+    workspace, _owner, old_id = retrying
+    first = start_plan(workspace, plan="seller")["subscription_id"]
+    fake_razorpay.authenticate_subscription(first, status="active", payment_id="pay_racing")
+    real_first_payment = autopay.first_payment
+
+    def racing(checkout, charged_payment=None):
+        payment = real_first_payment(checkout, charged_payment)
+        start_plan(workspace, plan="marketer")  # a newer tab opens meanwhile
+        return payment
+
+    monkeypatch.setattr(autopay, "first_payment", racing)
+    body = event_for(
+        fake_razorpay,
+        "subscription.charged",
+        first,
+        status="active",
+        paid_count=1,
+        payment=charge_payment("pay_racing", 149_900, first),
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        response = post_webhook(client, body, event_id="race")
+
+    # Before the fix: ``ignored``, and the payment stayed captured.
+    assert response.json() == {"status": "refunding"}
+    assert StrayPayment.objects.get(payment_id="pay_racing").refund_id
+    row = subscription_row(workspace)
+    assert (row.status, row.razorpay_subscription_id) == ("pending", old_id)
+
+
+def test_a_dropped_tab_paid_with_no_webhook_is_refunded_at_checkouts_return(
+    retrying, fake_razorpay, django_capture_on_commit_callbacks
+):
+    workspace, owner, old_id = retrying
+    first = start_plan(workspace, plan="seller")["subscription_id"]
+    start_plan(workspace, plan="marketer")
+    fake_razorpay.authenticate_subscription(first, status="active", payment_id="pay_verify_only")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        verify(api(owner, workspace), first, "pay_verify_only")
+
+    # Before the fix nothing recorded it: only a webhook could refund it.
+    assert StrayPayment.objects.get(payment_id="pay_verify_only").refund_id
+    assert subscription_row(workspace).razorpay_subscription_id == old_id
+
+
+def test_a_tab_dropped_while_reconcile_confirms_it_is_refunded(
+    retrying, fake_razorpay, monkeypatch
+):
+    workspace, _owner, old_id = retrying
+    first = start_plan(workspace, plan="seller")["subscription_id"]
+    AutopayCheckout.objects.filter(razorpay_subscription_id=first).update(
+        created_at=timezone.now() - timedelta(minutes=31)
+    )
+    fake_razorpay.authenticate_subscription(first, status="active", payment_id="pay_reconciled")
+    real_first_payment = autopay.first_payment
+
+    def racing(checkout, charged_payment=None):
+        payment = real_first_payment(checkout, charged_payment)
+        start_plan(workspace, plan="marketer")
+        return payment
+
+    monkeypatch.setattr(autopay, "first_payment", racing)
+    autopay.reconcile()
+
+    # Before the fix reconcile left it: the checkout is no longer ``created``.
+    assert StrayPayment.objects.get(payment_id="pay_reconciled").refund_id
+    assert subscription_row(workspace).razorpay_subscription_id == old_id
+
+
+# --- Item 2: an early charge kept for a change is refunded if the change is dropped -------
+
+
+def kept_early(change, fake, client):
+    workspace, _old_id, _new_id, checkout = change
+    response = post_webhook(client, charge_change_early(fake, checkout), event_id="early")
+    assert response.json() == {"status": "logged"}
+    checkout.refresh_from_db()
+    # Before the fix the payment id wasn't kept anywhere.
+    assert checkout.first_payment_id == "pay_early"
+    return workspace, checkout
+
+
+def test_cancelling_a_change_refunds_its_early_charge(
+    change, fake_razorpay, client, django_capture_on_commit_callbacks
+):
+    workspace, checkout = kept_early(change, fake_razorpay, client)
+    with django_capture_on_commit_callbacks(execute=True):
+        services.cancel_subscription(workspace=workspace, at_period_end=True)
+    checkout.refresh_from_db()
+    assert checkout.status == "abandoned"
+    assert StrayPayment.objects.get(payment_id="pay_early").refund_id
+
+
+def test_approving_another_change_refunds_the_first_changes_early_charge(
+    change, fake_razorpay, client, django_capture_on_commit_callbacks
+):
+    workspace, _checkout = kept_early(change, fake_razorpay, client)
+    other = start_plan(workspace, plan="seller")
+    fake_razorpay.authenticate_subscription(other["subscription_id"])
+    with django_capture_on_commit_callbacks(execute=True):
+        autopay.confirm(checkout_for(other), fake_razorpay.subscriptions[other["subscription_id"]])
+    # The customer would otherwise pay both changes for the same time.
+    assert StrayPayment.objects.get(payment_id="pay_early").refund_id
+    assert autopay.pending_change(workspace) == checkout_for(other)
+
+
+@pytest.mark.parametrize("how", ["hourly_halted", "webhook_cancelled"])
+def test_a_change_razorpay_ends_before_its_start_refunds_its_early_charge(
+    change, fake_razorpay, client, django_capture_on_commit_callbacks, how
+):
+    _workspace, checkout = kept_early(change, fake_razorpay, client)
+    new_id = checkout.razorpay_subscription_id
+    with django_capture_on_commit_callbacks(execute=True):
+        if how == "hourly_halted":
+            fake_razorpay.subscriptions[new_id]["status"] = "halted"
+            autopay.end_cancelled_autopay(now=checkout.starts_at + timedelta(minutes=1))
+        else:
+            post_webhook(
+                client,
+                event_for(fake_razorpay, "subscription.cancelled", new_id, status="cancelled"),
+                event_id="cancelled",
+            )
+    checkout.refresh_from_db()
+    assert checkout.status == "abandoned"
+    assert StrayPayment.objects.get(payment_id="pay_early").refund_id
+    assert not Invoice.objects.filter(payment_id="pay_early").exists()
+
+
+# --- Item 4: a kept early charge is invoiced even when Razorpay's invoices can't be read ---
+
+
+def test_a_kept_early_charge_is_invoiced_when_razorpays_invoices_are_unreadable(
+    change, fake_razorpay, client
+):
+    from apps.billing.razorpay import RazorpayError
+
+    workspace, checkout = kept_early(change, fake_razorpay, client)
+
+    def unreadable(subscription_id):
+        raise RazorpayError("down", status_code=503)
+
+    fake_razorpay.fetch_subscription_invoices = unreadable
+    starts_at = checkout.starts_at
+    assert autopay.end_cancelled_autopay(now=starts_at + timedelta(hours=1))["deferred"] == 1
+    assert autopay.end_cancelled_autopay(now=starts_at + timedelta(hours=25))["changed"] == 1
+
+    row = subscription_row(workspace)
+    assert row.status == "active"
+    assert row.razorpay_subscription_id == checkout.razorpay_subscription_id
+    # Before the fix it took over with no invoice, so the period never counted as paid.
+    invoice = Invoice.objects.get(payment_id="pay_early")
+    assert invoice.period_end == row.current_period_end
+    assert services.period_paid(row)
+
+
+# --- Item 3: a tab with a refund due isn't abandoned by a newer tab ------------------------
+
+
+def test_a_newer_tab_leaves_a_tab_whose_refund_is_due(retrying):
+    workspace, _owner, _old_id = retrying
+    first = start_plan(workspace, plan="seller")["subscription_id"]
+    AutopayCheckout.objects.filter(razorpay_subscription_id=first).update(
+        problem="Refund: superseded", first_payment_id="pay_due"
+    )
+    start_plan(workspace, plan="marketer")
+    # Before the fix it was abandoned, so reconcile no longer retried its refund.
+    assert AutopayCheckout.objects.get(razorpay_subscription_id=first).status == "created"
+
+
+# --- Item 5: a row with no period end alerts once a day, not every hour --------------------
+
+
+def test_a_missing_period_end_alerts_once_a_day(fake_razorpay, caplog):
+    workspace, _ = new_business()
+    active_without_end(fake_razorpay, workspace, status="halted")
+    caplog.set_level(logging.WARNING, logger="apps.billing.autopay")
+
+    autopay.end_cancelled_autopay()
+    autopay.end_cancelled_autopay()
+
+    levels = [r.levelno for r in caplog.records if "has no period end" in r.getMessage()]
+    # Before the fix: an error on every run.
+    assert levels == [logging.ERROR, logging.WARNING]
+
+
+# --- Item 6: a charge on the old plan while a change waits is refunded ---------------------
+
+
+def test_a_charge_on_the_old_plan_while_a_change_waits_is_refunded(
+    change, fake_razorpay, client, django_capture_on_commit_callbacks
+):
+    workspace, old_id, _new_id, checkout = change
+    before = subscription_row(workspace).current_period_end
+    fake_razorpay.payment_by_id["pay_overlap"] = {
+        "id": "pay_overlap",
+        "amount": COMPLETE_MONTHLY,
+        "status": "captured",
+        "amount_refunded": 0,
+    }
+    body = event_for(
+        fake_razorpay,
+        "subscription.charged",
+        old_id,
+        status="active",
+        paid_count=2,
+        current_start=ts(before),
+        current_end=ts(before + timedelta(days=30)),
+        payment=charge_payment("pay_overlap", COMPLETE_MONTHLY, old_id),
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        post_webhook(client, body, event_id="overlap")
+
+    row = subscription_row(workspace)
+    # Before the fix the old plan ran on past the change's start and was invoiced again.
+    assert row.current_period_end == before
+    assert (row.status, row.cancel_at_period_end) == ("active", True)
+    assert not Invoice.objects.filter(payment_id="pay_overlap").exists()
+    assert StrayPayment.objects.get(payment_id="pay_overlap").refund_id
+    assert fake_razorpay.subscriptions[old_id]["status"] == "cancelled"
+    assert autopay.pending_change(workspace) == checkout

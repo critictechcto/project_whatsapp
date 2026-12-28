@@ -406,7 +406,8 @@ Every change of `Subscription.status` goes through `apps/billing/transitions.py`
   all (older code, or a Razorpay entity without dates) is asked about at Razorpay each hour:
   when Razorpay shows a paid period running (`active`, `paid_count` ≥ 1, `current_end` in the
   future) that period is recorded, and the checks above apply from its end; otherwise the row
-  is left as it is and logged for the owner (ending such rows is a separate, approved step).
+  is left as it is and logged for the owner, as an error at most once a day per row and a
+  warning on the other runs (ending such rows is a separate, approved step).
   A plan cancelled at period end ends when its
   period is over and Razorpay shows it cancelled, completed, expired, halted, pending or paused.
 - **A checkout never grants anything.** `start_checkout` records the open Razorpay
@@ -416,7 +417,10 @@ Every change of `Subscription.status` goes through `apps/billing/transitions.py`
   retrying subscription stays the workspace's (its grace runs on) and is cancelled only when
   the new checkout is paid (`replaces_razorpay_subscription_id`). Only the newest such tab
   counts: an earlier one is abandoned and cancelled at Razorpay when the next opens, so a
-  payment that still lands on it is refunded as a stray payment, never granted.
+  payment that still lands on it is refunded as a stray payment, never granted, whether it
+  is seen by its webhook (also when the tab is dropped while that webhook confirms it),
+  Checkout's return or reconcile. A tab with a refund due or a mismatch (`problem`) isn't
+  dropped: reconcile still settles it.
 - **Ending clears what kept access.** `end_access` sets `halted`, `cancelled` or `expired` and
   clears `cancel_at_period_end` and the grace.
 - **A paying customer keeps what was paid.** A cancellation (by the owner, at Razorpay, by the
@@ -453,12 +457,20 @@ Every change of `Subscription.status` goes through `apps/billing/transitions.py`
   (otherwise it is dropped and cancelled); a new immediate checkout drops waiting changes. A
   change Razorpay doesn't know is dropped; one that can't be checked for a whole grace takes
   over unpaid, so its grace ends it. A change's first charge captured more than 10 minutes
-  before its start is kept for it (the webhook answers `logged`, nothing is refunded); when
-  the change takes over (the hourly task, or its activation webhook) its earliest paid
-  invoice at Razorpay of exactly the snapshot amount is invoiced once, keyed on the payment
-  id, for the change's first period. If Razorpay's invoices can't be read, the hourly task
-  waits up to 24 hours from the start (the old, paid plan stays meanwhile), then takes over
-  without the invoice.
+  before its start is kept for it: the webhook answers `logged` and stores the payment id on
+  the change (`first_payment_id`, only for a payment of exactly the snapshot amount; a second,
+  different early charge is refunded). When the change takes over (the hourly task, or its
+  activation webhook) its first charge is invoiced once, keyed on the payment id, for the
+  change's first period: Razorpay's earliest paid invoice of exactly the snapshot amount, else
+  the kept payment (which also counts the change as paid). If Razorpay's invoices can't be
+  read, the hourly task waits up to 24 hours from the start (the old, paid plan stays
+  meanwhile), then takes over with the kept payment, if any. A change dropped before its start
+  (the owner cancels, another change is approved, the admin ends access, Razorpay cancels or
+  halts it, or the workspace moved on) refunds its kept charge as a stray payment.
+  While an approved change waits, a new captured charge on the old subscription (cancelled at
+  its period end) is refunded and that subscription cancelled at Razorpay at once: the old
+  paid period runs on and the change starts at its end, so nothing is paid twice for the same
+  time.
 
 Entitled (plan features and limits): `trialing`, `pending`, `active`. Restricted: `halted`,
 `cancelled`, `expired`, and `awaiting_payment` (one WhatsApp number). Sending: `trialing`, `pending`,
@@ -477,7 +489,8 @@ due), `active_cancelling` (paid, cancelled at period end), `active_with_change` 
 at period end, with an approved plan change), `active_short_month` (a full-price plan confirmed
 on our 30-day estimate, then Razorpay's `charged` for that payment gave a 28-day cycle),
 `active_no_end` (an `active` auto-pay row with no period end, Razorpay showing a paid period
-running), `halted`, `cancelled`, `expired` (these three after their period ended).
+running), `halted`, `cancelled`, `expired` (these three after their period ended), `halted_running`
+(`halted` while its unpaid period end is still ahead).
 
 Events: Razorpay webhooks `authenticated`, `activated`, `charged` (captured / not captured),
 `pending`, `halted`, `cancelled`, `completed`; `checkout_started`; `abandoned` (reconcile, 24 h
@@ -556,12 +569,13 @@ hourly task at its start).
 | active_with_change | change_due_paid | active (new plan, its period) | no | none | no | yes |
 | active_with_change | change_due_unpaid | pending (new plan, grace from its start) | no | set | no | yes |
 | active_with_change | change_due_ended (new halted/ended) | cancelled (change dropped) | no | none | no | no (`plan_ended`) |
-| active_with_change | charged (captured, old subscription) | active (period moved on) | yes | none | no | yes |
+| active_with_change | charged (captured, old subscription) | active (period unchanged; old subscription cancelled at Razorpay) | no | none | yes (that charge) | yes |
 | active_with_change | pending, halted (old subscription, paid: ignored) | active | no | none | no | yes |
 | active_with_change | change_charged_early | active (new plan from its start) | yes (once) | none | no | yes |
 | halted | authenticated, activated, pending; checkout_started; then pending for that checkout | halted | no | none | no | no (`plan_ended`) |
 | halted | charged (captured) | active | yes | none | no | yes |
-| halted | cancelled, completed (at Razorpay) | expired | no | none | no | no (`plan_ended`) |
+| halted | cancelled, completed (at Razorpay) | expired (its period end passed) | no | none | no | no (`plan_ended`) |
+| halted_running | cancelled, completed (at Razorpay) | cancelled (its period end still ahead) | no | none | no | no (`plan_ended`) |
 | halted | owner_cancel_now | cancelled | no | none | no | no (`plan_ended`) |
 | cancelled / expired | activated, pending, halted; checkout_started; trial_expiry | unchanged | no | none | no | no (`plan_ended`) |
 | cancelled / expired | charged (captured, delayed) | active until Razorpay's period end, no renewal | yes | none | no | yes |
