@@ -20,7 +20,14 @@ from django.utils import timezone
 
 from . import entitlements, services, transitions
 from .invoices import INDIA_TZ
-from .models import AutopayCheckout, BillingOrder, BillingProvider, RazorpayEvent, Subscription
+from .models import (
+    AutopayCheckout,
+    BillingOrder,
+    BillingProvider,
+    Invoice,
+    RazorpayEvent,
+    Subscription,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -284,7 +291,13 @@ def _charged(subscription: Subscription, entity: dict, payload: Mapping[str, Any
             partial(autopay.cancel_at_razorpay, subscription.razorpay_subscription_id)
         )
         return
-    if not services.activate(subscription, entity, paid=True):
+    has_period = entity.get("current_start") and entity.get("current_end")
+    # The confirm step (or the safety net) may have recorded this payment with our estimate of
+    # its period, before Razorpay's dates were known: Razorpay's dates for the same payment
+    # replace it, even a shorter month, so the period stays covered by its invoice. A period
+    # that another payment bought is never shortened.
+    own_period = bool(has_period) and _period_bought_by(subscription, raw_id[:64])
+    if not services.activate(subscription, entity, paid=True, own_period=own_period):
         # Cancelled or expired before this delayed charge was processed: the customer paid for
         # Razorpay's period, so it runs to its end and doesn't renew.
         paid_until = services.timestamp_to_datetime(entity.get("current_end"))
@@ -329,7 +342,6 @@ def _charged(subscription: Subscription, entity: dict, payload: Mapping[str, Any
         if isinstance(amount, int) and not isinstance(amount, bool)
         else None,
     )
-    has_period = entity.get("current_start") and entity.get("current_end")
     # The confirm step may have invoiced this payment before Razorpay's period was known.
     if (
         not created
@@ -339,6 +351,18 @@ def _charged(subscription: Subscription, entity: dict, payload: Mapping[str, Any
     ):
         invoice.period_start, invoice.period_end = period_start, period_end
         invoice.save(update_fields=["period_start", "period_end", "updated_at"])
+
+
+def _period_bought_by(subscription: Subscription, payment_id: str) -> bool:
+    """The running period is exactly the one invoiced for ``payment_id``: that payment bought
+    it (an active plan only)."""
+    if subscription.status != Status.ACTIVE or subscription.current_period_end is None:
+        return False
+    invoice = Invoice.objects.filter(subscription=subscription, payment_id=payment_id).first()
+    return invoice is not None and (invoice.period_start, invoice.period_end) == (
+        subscription.current_period_start,
+        subscription.current_period_end,
+    )
 
 
 def _set_status(status: str) -> Handler:

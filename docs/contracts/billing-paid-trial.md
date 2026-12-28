@@ -415,7 +415,11 @@ Every change of `Subscription.status` goes through `apps/billing/transitions.py`
 - **A paying customer keeps what was paid.** A cancellation (by the owner, at Razorpay, by the
   bank) during a period that a captured payment covers keeps `active` with
   `cancel_at_period_end` until that period ends (`keep_until_period_end`). A charge never
-  shortens a paid period. A charge that arrives after the plan was cancelled or expired (a
+  shortens a paid period, with one exception: a period we estimated (one interval) for a
+  payment before Razorpay sent its dates (Checkout's return, the safety net) takes Razorpay's
+  dates when that same payment's `charged` arrives, even a shorter month, because that is what
+  Razorpay billed; the row and the payment's invoice then show the same period, so the period
+  counts as paid. A charge that arrives after the plan was cancelled or expired (a
   delayed webhook) restores `active` until Razorpay's period end, without renewal.
   `activated` for an already activated subscription changes nothing: only the captured charge
   moves the period, whichever arrives first. The offer's add-on payment, seen again in a
