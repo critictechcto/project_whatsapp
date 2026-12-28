@@ -81,8 +81,9 @@ export default function NumberAlreadyOnWhatsapp() {
         </Problem>
         <Problem title="Setup didn’t finish because of a two-step verification PIN">
           <p>
-            A number that already has a different two-step verification PIN can fail to connect (Meta error 133005). Turn
-            the PIN off first, then connect again:
+            A number that already has a different two-step verification PIN can fail to connect (Meta error 133005).{' '}
+            {site.name} then asks for the PIN: enter it and press <Ui>Register with this PIN</Ui>. If you don’t know it, turn
+            the PIN off, then press <Ui>Retry without a PIN</Ui>. Where to turn it off:
           </p>
           <List>
             <li>

@@ -1,16 +1,17 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { MoreHorizontal, RefreshCw, RotateCcw, Star } from 'lucide-react'
+import { KeyRound, MoreHorizontal, RefreshCw, RotateCcw, Star } from 'lucide-react'
 import { useState } from 'react'
 import { api, unwrap } from '../../../api/client'
 import { queryKeys } from '../../../api/queryKeys'
 import type { PhoneNumber } from '../../../api/types'
-import { DropdownMenu, StatusBadge, Table, useToast, type Column, type MenuEntry } from '../../../components/app'
+import { Dialog, DropdownMenu, StatusBadge, Table, useToast, type Column, type MenuEntry } from '../../../components/app'
 import { formatRelative } from '../../../lib/datetime'
 import { useWorkspace } from '../../../lib/workspace'
 import { useEmailVerification } from '../auth/emailVerification'
 import { EmailVerificationDialog } from '../auth/EmailVerificationNotice'
 import { actionErrorMessage } from '../settings/ui/hooks'
-import { nameStatusBadge, qualityExplanations, tierLabel } from './meta'
+import { nameStatusBadge, needsTwoStepPin, qualityExplanations, tierLabel } from './meta'
+import { TwoStepPinForm } from './TwoStepPinForm'
 
 type NumberAction = 'set-default' | 'refresh' | 'retry-registration'
 
@@ -27,6 +28,8 @@ export function PhoneNumbersTable({ numbers }: { numbers: readonly PhoneNumber[]
   const { toast } = useToast()
   const { handleRejection } = useEmailVerification()
   const [verifyOpen, setVerifyOpen] = useState(false)
+  // The number whose two-step PIN the dialog asks for.
+  const [pinFor, setPinFor] = useState<PhoneNumber | null>(null)
 
   const action = useMutation({
     mutationFn: ({ id, kind }: { id: string; kind: NumberAction }) => {
@@ -99,6 +102,16 @@ export function PhoneNumbersTable({ numbers }: { numbers: readonly PhoneNumber[]
         <div>
           <StatusBadge status={number.registration_status} />
           {number.last_error && <p className="mt-1 text-[12.5px] text-signal">{number.last_error}</p>}
+          {isAdmin && needsTwoStepPin(number) && (
+            <button
+              type="button"
+              onClick={() => setPinFor(number)}
+              className="mt-1 inline-flex min-h-11 items-center gap-1 text-[13px] font-medium text-accent-2 underline-offset-2 hover:underline sm:min-h-0"
+            >
+              <KeyRound className="size-3.5" aria-hidden="true" />
+              Enter the two-step PIN
+            </button>
+          )}
           <p className="mt-1 text-[12.5px] text-muted">
             {number.last_synced_at ? `Synced ${formatRelative(number.last_synced_at)}` : 'Not synced yet'}
           </p>
@@ -130,7 +143,15 @@ export function PhoneNumbersTable({ numbers }: { numbers: readonly PhoneNumber[]
             onSelect: () => action.mutate({ id: number.id, kind: 'refresh' }),
           },
         ]
-        if (number.registration_status === 'failed' || number.registration_status === 'pending') {
+        if (needsTwoStepPin(number)) {
+          items.push({
+            id: 'retry',
+            label: 'Retry with the two-step PIN',
+            icon: <KeyRound className="size-4" aria-hidden="true" />,
+            disabled: busy,
+            onSelect: () => setPinFor(number),
+          })
+        } else if (number.registration_status === 'failed' || number.registration_status === 'pending') {
           items.push({
             id: 'retry',
             label: 'Retry registration',
@@ -163,6 +184,28 @@ export function PhoneNumbersTable({ numbers }: { numbers: readonly PhoneNumber[]
         empty={<p className="px-1 py-3 text-sm text-muted">No phone numbers on this account yet. Numbers added in Meta appear here after a sync.</p>}
       />
       <EmailVerificationDialog action="register this number" open={verifyOpen} onClose={() => setVerifyOpen(false)} />
+      <Dialog
+        open={pinFor !== null}
+        onOpenChange={(open) => {
+          if (!open) setPinFor(null)
+        }}
+        title="Meta needs this number's two-step PIN"
+      >
+        {pinFor && (
+          <TwoStepPinForm
+            number={pinFor}
+            onCancel={() => setPinFor(null)}
+            onSubmitted={() => {
+              setPinFor(null)
+              toast({ title: actionCopy['retry-registration'].success, description: 'This can take a minute.', tone: 'success' })
+            }}
+            onNeedsVerifiedEmail={() => {
+              setPinFor(null)
+              setVerifyOpen(true)
+            }}
+          />
+        )}
+      </Dialog>
     </>
   )
 }

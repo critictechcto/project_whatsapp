@@ -177,7 +177,8 @@ export default function ConnectWhatsappNumber() {
         <Problem title="“Setup didn’t finish”">
           <p>
             Meta’s window worked, but Meta refused the number afterwards. {site.name} shows Meta’s message under it. A common
-            reason is an old two-step verification PIN on the number: turn it off, then press <Ui>Start again</Ui>. See{' '}
+            reason is an old two-step verification PIN on the number: {site.name} then asks for it. Enter the PIN and press{' '}
+            <Ui>Register with this PIN</Ui>, or turn the PIN off and press <Ui>Retry without a PIN</Ui>. See{' '}
             <GuideLink slug="setup-problems" hash="number-and-code" />.
           </p>
         </Problem>

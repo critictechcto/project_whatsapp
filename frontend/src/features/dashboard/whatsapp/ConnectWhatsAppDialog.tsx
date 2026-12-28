@@ -16,8 +16,9 @@ import { EmailVerificationNotice } from '../auth/EmailVerificationNotice'
 import { HelpLink } from '../help/HelpLink'
 import { actionErrorMessage } from '../settings/ui/hooks'
 import { Notice } from '../settings/ui/Notice'
-import { setupSteps, signupErrorAdvice, type SetupStepState } from './meta'
+import { needsTwoStepPin, setupSteps, signupErrorAdvice, type SetupStepState } from './meta'
 import { isOnboardingInProgress, useSignupConfig, whatsappKeys } from './queries'
+import { TwoStepPinForm } from './TwoStepPinForm'
 
 type Phase =
   | { kind: 'intro'; message?: string }
@@ -228,6 +229,8 @@ function SetupProgress({ accountId, phoneNumberId, onClose, onRetry }: SetupProg
   const { workspaceId } = useWorkspace()
   const queryClient = useQueryClient()
   const refreshed = useRef(false)
+  // Set after the seller sent the two-step PIN: keep polling until Meta answers for the number.
+  const [retrying, setRetrying] = useState(false)
 
   const account = useQuery({
     queryKey: whatsappKeys.detail(workspaceId, accountId),
@@ -240,11 +243,15 @@ function SetupProgress({ accountId, phoneNumberId, onClose, onRetry }: SetupProg
       }
       return data
     },
-    refetchInterval: (query) => (query.state.data && !isOnboardingInProgress(query.state.data) ? false : 1500),
+    refetchInterval: (query) => {
+      const data = query.state.data
+      if (!data || isOnboardingInProgress(data)) return 1500
+      const waiting = data.phone_numbers.some((candidate) => candidate.phone_number_id === phoneNumberId && candidate.registration_status === 'pending')
+      return retrying && waiting ? 1500 : false
+    },
   })
 
   const status = account.data?.onboarding_status ?? null
-  const steps = setupSteps(status)
   // An account can hold older numbers too: name the one chosen in Meta's window.
   const numbers = account.data?.phone_numbers ?? []
   const number =
@@ -252,8 +259,12 @@ function SetupProgress({ accountId, phoneNumberId, onClose, onRetry }: SetupProg
     numbers.find((candidate) => candidate.registration_status === 'registered')
 
   const disconnected = account.data?.status === 'disconnected'
+  // After the PIN was sent the account still says "failed" until the new attempt reports back.
+  const waitingForPin = retrying && !disconnected && number?.registration_status === 'pending'
+  const chosenRegistered = number?.phone_number_id === phoneNumberId && number.registration_status === 'registered'
+  const steps = setupSteps(waitingForPin ? 'registering' : retrying && chosenRegistered ? 'completed' : status)
 
-  if (status === 'completed' && !disconnected) {
+  if ((status === 'completed' || (retrying && chosenRegistered)) && !disconnected) {
     return (
       <div className="flex flex-col gap-4">
         <Steps steps={steps} />
@@ -287,7 +298,8 @@ function SetupProgress({ accountId, phoneNumberId, onClose, onRetry }: SetupProg
     )
   }
 
-  if (status === 'failed' || disconnected) {
+  if ((status === 'failed' && !waitingForPin) || disconnected) {
+    const pinNumber = !disconnected && number && needsTwoStepPin(number) ? number : null
     return (
       <div className="flex flex-col gap-4">
         <Notice tone="danger" role="alert" title={disconnected ? 'WhatsApp was disconnected' : "Setup didn't finish"}>
@@ -295,6 +307,15 @@ function SetupProgress({ accountId, phoneNumberId, onClose, onRetry }: SetupProg
             ? 'The account was disconnected before setup finished. Please start again.'
             : account.data?.last_error || 'Meta returned an error while setting up the number.'}
         </Notice>
+        {pinNumber && (
+          <TwoStepPinForm
+            number={pinNumber}
+            onSubmitted={() => {
+              setRetrying(true)
+              void account.refetch()
+            }}
+          />
+        )}
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>
             Close
@@ -311,7 +332,7 @@ function SetupProgress({ accountId, phoneNumberId, onClose, onRetry }: SetupProg
       <p role="status" className="text-[13px] text-muted">
         {account.isError
           ? `Still waiting for an update: ${actionErrorMessage(account.error)}`
-          : status === 'registering'
+          : status === 'registering' || waitingForPin
             ? 'Registering your number with the WhatsApp Cloud API…'
             : 'Connecting your WhatsApp Business Account…'}
       </p>

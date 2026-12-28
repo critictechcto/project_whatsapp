@@ -77,6 +77,14 @@ export function signupErrorAdvice(code: string): { title: string; advice: string
   return Object.hasOwn(signupErrors, code) ? signupErrors[code] : null
 }
 
+/** Meta's error code when the number already has another two-step verification PIN. */
+export const PIN_MISMATCH_CODE = 133005
+
+/** Whether Meta refused a number's registration because of its two-step verification PIN. */
+export function needsTwoStepPin(number: Pick<Schemas['PhoneNumber'], 'registration_status' | 'last_error_code'>): boolean {
+  return number.registration_status === 'failed' && number.last_error_code === PIN_MISMATCH_CODE
+}
+
 export type SetupStepState = 'done' | 'current' | 'pending'
 
 /** Progress steps after Meta's signup window closes, driven by `onboarding_status`. */
