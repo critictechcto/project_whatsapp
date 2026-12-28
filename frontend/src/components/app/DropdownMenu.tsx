@@ -139,7 +139,7 @@ export function DropdownMenu({
                       listRef.current[index] = node
                     }}
                     className={cn(
-                      'flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm outline-none disabled:opacity-40',
+                      'flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm outline-none disabled:opacity-40 pointer-coarse:min-h-11',
                       'focus:bg-ink/5 [&_svg]:size-4 [&_svg]:text-muted',
                       item.danger ? 'text-signal' : 'text-ink',
                     )}

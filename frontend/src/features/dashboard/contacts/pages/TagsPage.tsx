@@ -161,7 +161,7 @@ function TagForm({ tag, onClose }: { tag?: Tag; onClose: () => void }) {
             <label
               key={swatch || 'none'}
               className={cn(
-                'relative grid size-8 cursor-pointer place-items-center rounded-full border-2 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/40',
+                'relative grid size-8 cursor-pointer place-items-center rounded-full border-2 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/40 pointer-coarse:size-11',
                 color.toLowerCase() === swatch.toLowerCase() ? 'border-ink' : 'border-transparent',
               )}
             >

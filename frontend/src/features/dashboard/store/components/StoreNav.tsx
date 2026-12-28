@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import { NavLink } from 'react-router'
-import { PageHeader } from '../../../../components/app'
-import { cn } from '../../../../lib/cn'
+import { PageHeader, tabClasses } from '../../../../components/app'
 import { useWorkspace } from '../../../../lib/workspace'
 
 export function StoreNav() {
@@ -22,13 +21,7 @@ export function StoreNav() {
           key={item.to}
           to={item.to}
           end={item.end}
-          className={({ isActive }) =>
-            cn(
-              'relative inline-flex h-10 shrink-0 items-center px-3 text-sm font-medium transition-colors',
-              'after:absolute after:inset-x-2 after:-bottom-px after:h-0.5',
-              isActive ? 'text-ink after:bg-ink' : 'text-muted hover:text-ink',
-            )
-          }
+          className={({ isActive }) => tabClasses(isActive)}
         >
           {item.label}
         </NavLink>

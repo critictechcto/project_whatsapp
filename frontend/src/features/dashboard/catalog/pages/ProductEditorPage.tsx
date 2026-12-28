@@ -8,6 +8,7 @@ import { api, unwrap } from '../../../../api/client'
 import { ApiError, applyApiErrorToForm, errorMessage } from '../../../../api/errors'
 import {
   Button,
+  buttonClasses,
   Checkbox,
   EmptyState,
   Field,
@@ -374,7 +375,7 @@ function ProductEditor({ product }: { product: Product | undefined }) {
 
           {canManage && (
             <div className="flex flex-wrap justify-end gap-2">
-              <Link to={base} className="inline-flex h-10 items-center rounded-md border border-line bg-card px-4 text-sm font-medium text-ink hover:border-ink/40">
+              <Link to={base} className={buttonClasses('secondary', 'md')}>
                 Cancel
               </Link>
               <Button type="submit" loading={isSubmitting} disabled={Boolean(product) && !isDirty}>
