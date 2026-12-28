@@ -200,7 +200,7 @@ def refresh_phone_number(self, phone_pk: str) -> None:
             raise self.retry(
                 exc=exc, countdown=backoff_seconds(self.request.retries, exc)
             ) from None
-        _update(phone, last_error=exc.message)
+        services.record_refresh_error(phone, exc)
 
 
 @shared_task(bind=True, name="whatsapp.refresh_all_phone_numbers")

@@ -1,13 +1,15 @@
 """WhatsApp Business Account onboarding (Embedded Signup), sync and disconnect."""
 
+import math
 import re
 import secrets
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import exceptions
 
@@ -17,7 +19,12 @@ from common.exceptions import Conflict, UpstreamUnavailable
 from common.phone import InvalidPhoneNumber, normalize_e164
 
 from .client import GraphAPIError, GraphClient, get_client
-from .client.errors import GraphPermissionError, InvalidParameterError, TokenInvalidError
+from .client.errors import (
+    GraphPermissionError,
+    InvalidParameterError,
+    PhoneRegistrationError,
+    TokenInvalidError,
+)
 from .models import PhoneNumber, WhatsAppBusinessAccount
 
 MANAGEMENT_SCOPE = "whatsapp_business_management"
@@ -28,6 +35,34 @@ RECONNECT_REQUIRED = "Reconnect required"
 DISCONNECT_EVENTS = frozenset({"PARTNER_REMOVED", "PARTNER_APP_UNINSTALLED", "ACCOUNT_DELETED"})
 _NON_DIGITS = re.compile(r"\D")
 META_ID = re.compile(r"^\d{1,64}$")
+
+# Meta allows 10 registration requests per business number in a 72-hour moving window and then
+# blocks registering that number for 72 hours (error 133016):
+# https://developers.facebook.com/docs/whatsapp/cloud-api/reference/registration#limitations
+# We stop below that, counting every call we make (a timed-out call may still have reached Meta).
+REGISTRATION_WINDOW = timedelta(hours=72)
+MAX_REGISTRATION_ATTEMPTS = 8
+# Meta: "Two-step verification PIN incorrect."
+PIN_MISMATCH_CODE = 133005
+# A number that can send: registered for the Cloud API, or shared with the WhatsApp Business app.
+LIVE_NUMBER = Q(is_coexistence=True) | Q(
+    registration_status=PhoneNumber.RegistrationStatus.REGISTERED
+)
+# The fields a sync copies from Meta (``apply_phone_data``).
+SYNCED_FIELDS = (
+    "display_phone_number",
+    "phone_e164",
+    "verified_name",
+    "name_status",
+    "quality_rating",
+    "messaging_limit_tier",
+    "throughput_level",
+    "platform_type",
+    "code_verification_status",
+    "meta_status",
+    "last_synced_at",
+    "updated_at",
+)
 
 
 class SignupRejected(exceptions.APIException):
@@ -40,6 +75,20 @@ class MetaRequestFailed(exceptions.APIException):
     status_code = 400
     default_code = "meta_request_failed"
     default_detail = "Meta rejected the request."
+
+
+class RegistrationAttemptsExceeded(exceptions.APIException):
+    """429: this number had too many registration attempts in the window; see
+    ``MAX_REGISTRATION_ATTEMPTS``."""
+
+    status_code = 429
+    default_code = "registration_attempts_exceeded"
+    default_detail = "This number had too many registration attempts. Try again later."
+
+
+class RegistrationLimitReached(PhoneRegistrationError):
+    """Our own stop before Meta's registration limit. Raised instead of calling Meta, never
+    retried, and shown on the number like Meta's refusals."""
 
 
 def digits_only(value: str) -> str:
@@ -205,6 +254,9 @@ def complete_embedded_signup(
             )
         _check_number_quota(workspace, number_ids)
 
+        was_disconnected = (
+            waba is not None and waba.status == WhatsAppBusinessAccount.Status.DISCONNECTED
+        )
         waba = waba or WhatsAppBusinessAccount(workspace=workspace, waba_id=waba_id)
         waba.business_id = owner_business_id(waba_data) or business_id or waba.business_id
         waba.name = _clip(waba_data.get("name"), 255)
@@ -219,6 +271,10 @@ def complete_embedded_signup(
         waba.last_error = ""
         waba.connected_by = user
         waba.save()
+        if was_disconnected:
+            # Disconnecting resets them too. This also covers accounts disconnected before it did,
+            # and ones Meta stopped accepting the token for (``mark_reconnect_required``).
+            reset_registration(waba)
 
         existing = {
             phone.phone_number_id: phone
@@ -281,28 +337,101 @@ def is_live(phone: PhoneNumber) -> bool:
 
 
 def mark_registration_failed(phone: PhoneNumber, exc: GraphAPIError) -> None:
+    """The seller's PIN (if any) is dropped: we keep ours unless Meta accepts theirs."""
     phone.registration_status = PhoneNumber.RegistrationStatus.FAILED
     phone.last_error = exc.message or type(exc).__name__
-    phone.save(update_fields=["registration_status", "last_error", "updated_at"])
+    phone.last_error_code = exc.code
+    phone.pending_pin = ""
+    phone.save(
+        update_fields=[
+            "registration_status",
+            "last_error",
+            "last_error_code",
+            "pending_pin",
+            "updated_at",
+        ]
+    )
+
+
+def _recent_attempts(stored: Any, now: datetime) -> list[datetime]:
+    """Registration attempts within the window, oldest first. Ignores malformed entries."""
+    attempts = []
+    for value in stored if isinstance(stored, list) else []:
+        try:
+            at = datetime.fromisoformat(value)
+        except (TypeError, ValueError):
+            continue
+        if at.tzinfo is not None and now - at < REGISTRATION_WINDOW:
+            attempts.append(at)
+    return sorted(attempts)
+
+
+def registration_blocked_until(phone: PhoneNumber, now: datetime | None = None) -> datetime | None:
+    """When the next registration attempt is allowed, or None if one is allowed now."""
+    now = now or timezone.now()
+    attempts = _recent_attempts(phone.registration_attempts, now)
+    if len(attempts) < MAX_REGISTRATION_ATTEMPTS:
+        return None
+    return attempts[-MAX_REGISTRATION_ATTEMPTS] + REGISTRATION_WINDOW
+
+
+def registration_limit_message(until: datetime, now: datetime | None = None) -> str:
+    hours = max(1, math.ceil((until - (now or timezone.now())).total_seconds() / 3600))
+    return (
+        f"Registration was tried {MAX_REGISTRATION_ATTEMPTS} times for this number in the last "
+        "72 hours. Meta blocks a number for 72 hours after too many attempts, so we've paused "
+        f"them. Try again in about {hours} hour{'s' if hours != 1 else ''}."
+    )
+
+
+def _record_registration_attempt(phone: PhoneNumber) -> None:
+    """Count a call to Meta's register endpoint, or raise ``RegistrationLimitReached`` instead
+    when the number is at our limit. The row lock keeps parallel tasks from overcounting."""
+    now = timezone.now()
+    with transaction.atomic():
+        stored = (
+            PhoneNumber.objects.select_for_update()
+            .values_list("registration_attempts", flat=True)
+            .get(pk=phone.pk)
+        )
+        attempts = _recent_attempts(stored, now)
+        if len(attempts) >= MAX_REGISTRATION_ATTEMPTS:
+            until = attempts[-MAX_REGISTRATION_ATTEMPTS] + REGISTRATION_WINDOW
+            raise RegistrationLimitReached(registration_limit_message(until, now))
+        phone.registration_attempts = [at.isoformat() for at in [*attempts, now]]
+        PhoneNumber.objects.filter(pk=phone.pk).update(
+            registration_attempts=phone.registration_attempts, updated_at=now
+        )
 
 
 def register_phone_number(phone: PhoneNumber, client: GraphClient) -> None:
     """Register ``phone`` for Cloud API. The PIN is stored (encrypted) before calling Meta, so a
-    crash after Meta accepted it can retry with the same PIN."""
+    crash after Meta accepted it can retry with the same PIN.
+
+    A PIN the seller entered (``pending_pin``) is tried instead of ours; it replaces ours only
+    when Meta accepts it, and a refusal drops it.
+    """
     if is_live(phone):
         return
     if not phone.pin:
         phone.pin = generate_pin()
         phone.save(update_fields=["pin", "updated_at"])
+    pin = phone.pending_pin or phone.pin
     try:
-        client.register_phone(phone.phone_number_id, phone.pin)
+        _record_registration_attempt(phone)
+        client.register_phone(phone.phone_number_id, pin)
     except GraphAPIError as exc:
         if not exc.retryable:
             mark_registration_failed(phone, exc)
         raise
     phone.registration_status = PhoneNumber.RegistrationStatus.REGISTERED
     phone.last_error = ""
-    phone.save(update_fields=["registration_status", "last_error", "updated_at"])
+    phone.last_error_code = None
+    fields = ["registration_status", "last_error", "last_error_code", "updated_at"]
+    if phone.pending_pin:
+        phone.pin, phone.pending_pin = phone.pending_pin, ""
+        fields += ["pin", "pending_pin"]
+    phone.save(update_fields=fields)
 
 
 def replace_failed_default(waba: WhatsAppBusinessAccount) -> None:
@@ -316,12 +445,51 @@ def replace_failed_default(waba: WhatsAppBusinessAccount) -> None:
 
 
 def sync_phone_number(phone: PhoneNumber, client: GraphClient | None = None) -> PhoneNumber:
+    """Copy Meta's details onto ``phone``. Saves only those fields: ``phone`` may have been loaded
+    before a disconnect or a default change that a full save would undo."""
     client = client or get_client(phone.waba.access_token)
     data = client.get_phone_number(phone.phone_number_id)
     apply_phone_data(phone, data)
     phone.last_synced_at = timezone.now()
-    phone.save()
+    phone.save(update_fields=SYNCED_FIELDS)
+    # Meta answered, so an earlier refresh error is stale on a number that can send. A number
+    # that can't keeps its registration error (checked on the row, not the loaded copy).
+    cleared = (
+        PhoneNumber.objects.filter(LIVE_NUMBER, pk=phone.pk)
+        .filter(Q(last_error__gt="") | Q(last_error_code__isnull=False))
+        .update(last_error="", last_error_code=None, updated_at=timezone.now())
+    )
+    if cleared:
+        phone.last_error, phone.last_error_code = "", None
     return phone
+
+
+def record_refresh_error(phone: PhoneNumber, exc: GraphAPIError) -> None:
+    """Show a failed refresh on a number that can send. On one that can't, its registration
+    error stays: that is what the seller has to fix."""
+    message = exc.message or type(exc).__name__
+    rows = PhoneNumber.objects.filter(LIVE_NUMBER, pk=phone.pk)
+    if rows.update(last_error=message, last_error_code=exc.code, updated_at=timezone.now()):
+        phone.last_error, phone.last_error_code = message, exc.code
+
+
+def reset_registration(waba: WhatsAppBusinessAccount) -> None:
+    """After a disconnect, the account's numbers are registered again when it is reconnected:
+    in between, the number may have been registered elsewhere or its PIN changed. Numbers shared
+    with the WhatsApp Business app are never registered, and deregistered ones keep that state."""
+    waba.phone_numbers.filter(
+        is_coexistence=False,
+        registration_status__in=[
+            PhoneNumber.RegistrationStatus.REGISTERED,
+            PhoneNumber.RegistrationStatus.FAILED,
+        ],
+    ).update(
+        registration_status=PhoneNumber.RegistrationStatus.PENDING,
+        last_error="",
+        last_error_code=None,
+        pending_pin="",
+        updated_at=timezone.now(),
+    )
 
 
 def is_irrelevant_disconnect(waba: WhatsAppBusinessAccount, event: AccountUpdate) -> bool:
@@ -392,18 +560,31 @@ def resync_waba(waba: WhatsAppBusinessAccount) -> WhatsAppBusinessAccount:
     return waba
 
 
-def retry_registration(phone: PhoneNumber) -> PhoneNumber:
+def retry_registration(phone: PhoneNumber, pin: str | None = None) -> PhoneNumber:
+    """Queue another registration. ``pin`` is the number's two-step verification PIN when it
+    isn't ours (Meta error 133005); it is tried once and kept only if Meta accepts it."""
     ensure_connected(phone.waba)
     if phone.is_coexistence:
         raise Conflict(
             "Numbers shared with the WhatsApp Business app are not registered.",
             code="coexistence_number",
         )
+    registered = phone.registration_status == PhoneNumber.RegistrationStatus.REGISTERED
+    if not registered:
+        now = timezone.now()
+        until = registration_blocked_until(phone, now)
+        if until is not None:
+            raise RegistrationAttemptsExceeded(registration_limit_message(until, now))
     with transaction.atomic():
-        if phone.registration_status != PhoneNumber.RegistrationStatus.REGISTERED:
+        if not registered:
             phone.registration_status = PhoneNumber.RegistrationStatus.PENDING
             phone.last_error = ""
-            phone.save(update_fields=["registration_status", "last_error", "updated_at"])
+            phone.last_error_code = None
+            fields = ["registration_status", "last_error", "last_error_code", "updated_at"]
+            if pin:
+                phone.pending_pin = pin
+                fields.append("pending_pin")
+            phone.save(update_fields=fields)
         enqueue_finish_onboarding(phone.waba)
     phone.refresh_from_db()
     return phone
@@ -452,6 +633,7 @@ def disconnect_waba(waba: WhatsAppBusinessAccount) -> None:
         waba.phone_numbers.filter(is_default=True).update(
             is_default=False, updated_at=timezone.now()
         )
+        reset_registration(waba)
 
 
 # --- Commerce ----------------------------------------------------------------------------------

@@ -16,14 +16,21 @@ from common.events import (
 )
 
 from .models import PhoneNumber, WhatsAppBusinessAccount
-from .services import DISCONNECT_EVENTS, digits_only, is_irrelevant_disconnect
+from .services import (
+    DISCONNECT_EVENTS,
+    digits_only,
+    is_irrelevant_disconnect,
+    reset_registration,
+)
 
 Status = WhatsAppBusinessAccount.Status
 
 logger = logging.getLogger(__name__)
 
 RESTRICT_EVENTS = frozenset({"ACCOUNT_VIOLATION", "ACCOUNT_RESTRICTION"})
-NOTE_EVENTS = frozenset({"VERIFIED_ACCOUNT", "BUSINESS_VERIFICATION_STATUS_UPDATE"})
+# Notes this receiver writes to ``last_error``, which the dashboard shows as a problem from Meta.
+# Good news (VERIFIED_ACCOUNT, BUSINESS_VERIFICATION_STATUS_UPDATE) is not written there.
+NOTE_PREFIX = "Meta account update:"
 
 
 @receiver(phone_number_quality_updated)
@@ -57,11 +64,16 @@ def _value(payload: Mapping[str, Any], key: str) -> Any:
     return inner.get(key) if isinstance(inner, Mapping) else None
 
 
-def _account_status(waba: WhatsAppBusinessAccount, event: AccountUpdate) -> tuple[str, str] | None:
-    """New ``(status, note)`` for an account update, or ``None`` to ignore it."""
+def _account_status(
+    waba: WhatsAppBusinessAccount, event: AccountUpdate
+) -> tuple[str, str | None] | None:
+    """New ``(status, last_error)`` for an account update, or ``None`` to ignore it. A
+    ``last_error`` of None leaves the current one alone."""
     name = event.event.upper()
     completed = waba.onboarding_status == WhatsAppBusinessAccount.OnboardingStatus.COMPLETED
     recovered = Status.ACTIVE if completed else Status.PENDING
+    # Recovering clears our own note about the problem, never an error from setting up.
+    cleared = "" if waba.last_error.startswith(NOTE_PREFIX) else None
     if name in DISCONNECT_EVENTS:
         logger.info("WABA %s disconnected by Meta event %s", waba.waba_id, name)
         return Status.DISCONNECTED, "This account was disconnected in Meta. Reconnect required"
@@ -69,22 +81,20 @@ def _account_status(waba: WhatsAppBusinessAccount, event: AccountUpdate) -> tupl
         ban_info = _value(event.payload, "ban_info")
         ban_state = str(ban_info.get("waba_ban_state", "")) if isinstance(ban_info, Mapping) else ""
         if ban_state == "REINSTATE":
-            return recovered, "Meta account update: DISABLED_UPDATE (REINSTATE)"
+            return recovered, cleared
         if ban_state == "SCHEDULE_FOR_DISABLE":
-            return Status.RESTRICTED, "Meta account update: DISABLED_UPDATE (SCHEDULE_FOR_DISABLE)"
-        return Status.DISABLED, f"Meta account update: DISABLED_UPDATE ({ban_state or 'DISABLE'})"
+            return Status.RESTRICTED, f"{NOTE_PREFIX} DISABLED_UPDATE (SCHEDULE_FOR_DISABLE)"
+        return Status.DISABLED, f"{NOTE_PREFIX} DISABLED_UPDATE ({ban_state or 'DISABLE'})"
     if name in RESTRICT_EVENTS:
         if name == "ACCOUNT_RESTRICTION" and _value(event.payload, "restriction_info") == []:
-            return recovered, "Meta account update: ACCOUNT_RESTRICTION lifted"
+            return recovered, cleared
         detail = _value(event.payload, "violation_info") or _value(
             event.payload, "restriction_info"
         )
-        note = f"Meta account update: {name}"
+        note = f"{NOTE_PREFIX} {name}"
         if isinstance(detail, Mapping) and detail.get("violation_type"):
             note = f"{note} ({detail['violation_type']})"
         return Status.RESTRICTED, note
-    if name in NOTE_EVENTS:
-        return waba.status, f"Meta account update: {name}"
     return None
 
 
@@ -103,7 +113,9 @@ def on_account_updated(sender, event: AccountUpdate, **kwargs) -> None:
     if change is None:
         return
     new_status, note = change
-    fields = {"status": new_status, "last_error": note[:1000]}
+    fields: dict[str, Any] = {"status": new_status}
+    if note is not None:
+        fields["last_error"] = note[:1000]
     if new_status == Status.DISCONNECTED:
         fields.update(access_token="", token_expires_at=None, subscribed_at=None)
     if all(getattr(waba, name) == value for name, value in fields.items()):
@@ -115,3 +127,4 @@ def on_account_updated(sender, event: AccountUpdate, **kwargs) -> None:
         waba.phone_numbers.filter(is_default=True).update(
             is_default=False, updated_at=timezone.now()
         )
+        reset_registration(waba)

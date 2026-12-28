@@ -1,5 +1,5 @@
 from django.conf import settings
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import mixins, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -15,6 +15,7 @@ from .models import PhoneNumber, WhatsAppBusinessAccount
 from .serializers import (
     EmbeddedSignupSerializer,
     PhoneNumberSerializer,
+    RetryRegistrationSerializer,
     SignupConfigSerializer,
     WhatsAppBusinessAccountSerializer,
 )
@@ -141,15 +142,31 @@ class PhoneNumberViewSet(
         return Response(self.get_serializer(phone).data)
 
     @extend_schema(
-        request=None,
-        responses={202: PhoneNumberSerializer, **EMAIL_NOT_VERIFIED_403},
-        description=RERUN_ONBOARDING_NOTE,
+        request=RetryRegistrationSerializer,
+        responses={
+            202: PhoneNumberSerializer,
+            **EMAIL_NOT_VERIFIED_403,
+            429: OpenApiResponse(
+                description=(
+                    "`registration_attempts_exceeded`: this number had "
+                    f"{services.MAX_REGISTRATION_ATTEMPTS} registration attempts in 72 hours "
+                    "(Meta blocks a number after 10). The message says when to try again."
+                )
+            ),
+        },
+        description=(
+            f"{RERUN_ONBOARDING_NOTE} Send `pin` when Meta refused the PIN "
+            "(`last_error_code` 133005): it is tried once and kept only if Meta accepts it."
+        ),
     )
     @action(detail=True, methods=["post"], url_path="retry-registration")
     def retry_registration(self, request, pk=None):
         phone = self.get_object()
+        serializer = RetryRegistrationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         _require_verified_email_to_connect(request.user, phone.waba)
-        phone = services.retry_registration(phone)
+        pin = serializer.validated_data.get("pin") or None
+        phone = services.retry_registration(phone, pin=pin)
         return Response(self.get_serializer(phone).data, status=status.HTTP_202_ACCEPTED)
 
     @extend_schema(request=None, responses={200: PhoneNumberSerializer})
