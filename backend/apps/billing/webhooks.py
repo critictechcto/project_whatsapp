@@ -359,10 +359,10 @@ def _period_bought_by(subscription: Subscription, payment_id: str) -> bool:
     if subscription.status != Status.ACTIVE or subscription.current_period_end is None:
         return False
     invoice = Invoice.objects.filter(subscription=subscription, payment_id=payment_id).first()
-    return invoice is not None and (invoice.period_start, invoice.period_end) == (
-        subscription.current_period_start,
-        subscription.current_period_end,
-    )
+    if invoice is None:
+        return False
+    period = (subscription.current_period_start, subscription.current_period_end)
+    return (invoice.period_start, invoice.period_end) == period
 
 
 def _set_status(status: str) -> Handler:

@@ -7,9 +7,9 @@ import pytest
 from django.utils import timezone
 
 from apps.billing import autopay, services
-from apps.billing.models import Invoice
+from apps.billing.models import AutopayCheckout, Invoice, StrayPayment, Subscription
 
-from .helpers import charge_prices_without_gst, post_webhook, ts
+from .helpers import charge_prices_without_gst, make_active, post_webhook, ts
 from .paid_trial_helpers import (
     COMPLETE_MONTHLY,
     api,
@@ -169,3 +169,113 @@ def test_a_renewal_with_a_short_month_never_shortens_a_period_another_payment_bo
     row = subscription_row(workspace)
     assert row.current_period_end == before
     assert row.status == "active"
+
+
+# --- L1: an older tab paid during a payment retry is refunded, never granted ---------------
+
+
+@pytest.fixture
+def retrying(fake_razorpay, client):
+    """An activated plan whose renewal failed an hour ago: ``pending`` with its grace."""
+    workspace, owner = new_business()
+    old_id = f"sub_retry_{workspace.pk.hex[:8]}"
+    subscription = make_active(workspace, razorpay_id=old_id)
+    end = timezone.now() - timedelta(hours=1)
+    Subscription.objects.filter(pk=subscription.pk).update(
+        provider="razorpay", current_period_start=end - timedelta(days=30), current_period_end=end
+    )
+    subscription.refresh_from_db()
+    services.create_paid_invoice(
+        subscription=subscription,
+        payment_id=f"pay_p_{workspace.pk.hex[:8]}",
+        issued_at=subscription.current_period_start,
+        period_start=subscription.current_period_start,
+        period_end=subscription.current_period_end,
+        amount_paid_paise=COMPLETE_MONTHLY,
+    )
+    fake_razorpay.subscriptions[old_id] = {
+        "id": old_id,
+        "status": "pending",
+        "plan_id": "plan_test_complete_monthly",
+        "paid_count": 1,
+    }
+    fake_razorpay.invoices[old_id] = []
+    post_webhook(client, event_for(fake_razorpay, "subscription.pending", old_id), event_id="p")
+    row = subscription_row(workspace)
+    assert row.status == "pending" and row.payment_grace_ends_at is not None
+    return workspace, owner, old_id
+
+
+def test_an_older_tab_paid_during_a_retry_is_refunded_not_granted(
+    retrying, fake_razorpay, client, django_capture_on_commit_callbacks
+):
+    workspace, owner, old_id = retrying
+    grace = subscription_row(workspace).payment_grace_ends_at
+    first = start_plan(workspace, plan="seller")["subscription_id"]
+    with django_capture_on_commit_callbacks(execute=True):
+        second = start_plan(workspace, plan="marketer")["subscription_id"]
+
+    # Before the fix the first tab stayed ``created`` (replacing the retrying plan) and was
+    # granted when paid, on a mandate already cancelled at Razorpay.
+    assert AutopayCheckout.objects.get(razorpay_subscription_id=first).status == "abandoned"
+    assert fake_razorpay.subscriptions[first]["status"] == "cancelled"
+
+    # The customer still completes the first tab (captured before our cancel reached Razorpay).
+    fake_razorpay.authenticate_subscription(first, status="active", payment_id="pay_old_tab")
+    with django_capture_on_commit_callbacks(execute=True):
+        verify(api(owner, workspace), first, "pay_old_tab")
+        post_webhook(
+            client,
+            event_for(
+                fake_razorpay,
+                "subscription.charged",
+                first,
+                status="active",
+                paid_count=1,
+                payment=charge_payment("pay_old_tab", 149_900, first),
+            ),
+            event_id="t1",
+        )
+    row = subscription_row(workspace)
+    assert (row.status, row.razorpay_subscription_id) == ("pending", old_id)
+    assert row.payment_grace_ends_at == grace
+    assert not Invoice.objects.filter(payment_id="pay_old_tab").exists()
+    assert StrayPayment.objects.get(payment_id="pay_old_tab").refund_id
+
+    # The newest tab still replaces the retrying plan when paid.
+    fake_razorpay.authenticate_subscription(second, status="active", payment_id="pay_new_tab")
+    with django_capture_on_commit_callbacks(execute=True):
+        verify(api(owner, workspace), second, "pay_new_tab")
+    row = subscription_row(workspace)
+    assert (row.status, row.razorpay_subscription_id, row.plan_id) == (
+        "active",
+        second,
+        "marketer",
+    )
+
+
+def test_an_abandoned_older_tab_is_cancelled_again_until_razorpay_confirms(
+    retrying, fake_razorpay
+):
+    """The cancel of a dropped tab is retried by the reconcile task (before the fix a
+    ``created`` tab with no problem was never retried)."""
+    from apps.billing.razorpay import RazorpayError
+
+    workspace, _owner, _old_id = retrying
+    first = start_plan(workspace, plan="seller")["subscription_id"]
+    real_cancel = fake_razorpay.cancel_subscription
+
+    def failing_cancel(subscription_id, *, at_cycle_end):
+        if subscription_id == first:
+            raise RazorpayError("down", status_code=503)
+        return real_cancel(subscription_id, at_cycle_end=at_cycle_end)
+
+    fake_razorpay.cancel_subscription = failing_cancel
+    start_plan(workspace, plan="marketer")
+    fake_razorpay.cancel_subscription = real_cancel
+    assert fake_razorpay.subscriptions[first]["status"] == "created"
+
+    autopay.reconcile()
+
+    assert fake_razorpay.subscriptions[first]["status"] == "cancelled"
+    assert AutopayCheckout.objects.get(razorpay_subscription_id=first).razorpay_cancelled_at

@@ -248,6 +248,16 @@ def start_autopay_checkout(*, workspace, plan: Plan, interval: str) -> dict:
                 )
                 if change.status == CheckoutStatus.CREATED
             ]
+        # Other open tabs that replace a plan retrying a charge (dropped below when that plan
+        # is still retrying), locked before the subscription like every checkout row.
+        older_tabs = []
+        if draft.starts_at is None:
+            older_tabs = list(
+                AutopayCheckout.objects.select_for_update(of=("self",))
+                .filter(workspace=workspace, status=CheckoutStatus.CREATED, starts_at__isnull=True)
+                .exclude(replaces_razorpay_subscription_id="")
+                .order_by("pk")
+            )
         subscription = services.get_subscription(workspace, for_update=True)
         try:
             change_start(subscription, now)
@@ -271,17 +281,18 @@ def start_autopay_checkout(*, workspace, plan: Plan, interval: str) -> dict:
                 superseded.append(older.razorpay_subscription_id)
         elif transitions.keeps_live_subscription(subscription):
             # A plan retrying a failed charge stays until this checkout is paid (``_apply``
-            # cancels it then); earlier tabs replacing it are dropped.
+            # cancels it then); earlier tabs replacing it are dropped: abandoned (so a late
+            # payment on one is refunded as a stray payment, never granted on a mandate we
+            # cancel here) and cancelled at Razorpay (retried by ``reconcile``).
             live_id = subscription.razorpay_subscription_id
             if checkout.replaces_razorpay_subscription_id != live_id:
                 checkout.replaces_razorpay_subscription_id = live_id
                 checkout.save(update_fields=["replaces_razorpay_subscription_id", "updated_at"])
-            for older in AutopayCheckout.objects.filter(
-                workspace=workspace,
-                status=CheckoutStatus.CREATED,
-                starts_at__isnull=True,
-                replaces_razorpay_subscription_id=live_id,
-            ).exclude(pk=checkout.pk):
+            for older in older_tabs:
+                if older.pk == checkout.pk or older.replaces_razorpay_subscription_id != live_id:
+                    continue
+                older.status = CheckoutStatus.ABANDONED
+                older.save(update_fields=["status", "updated_at"])
                 superseded.append(older.razorpay_subscription_id)
         else:
             replaced = transitions.start_checkout(
