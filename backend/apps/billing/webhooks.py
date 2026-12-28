@@ -142,6 +142,13 @@ def _checkout_event(
             # Razorpay retries the delivery.
             outcome = autopay.confirm(checkout, entity, charged_payment=charged)
             checkout.refresh_from_db()
+            if checkout.status in (
+                AutopayCheckout.Status.ABANDONED,
+                AutopayCheckout.Status.REFUNDED,
+            ):
+                # Dropped while this event was being confirmed (a newer tab, reconcile): never
+                # granted, and its charge is refunded (once per payment id).
+                return autopay.stray_event(checkout, event_type, payload)
             if checkout.status != AutopayCheckout.Status.AUTHENTICATED:
                 return outcome
             if checkout.is_offer and event_type != "subscription.charged":
@@ -166,23 +173,19 @@ def _checkout_event(
             took_over = autopay.take_over(
                 checkout.pk, paid=paid, entity=entity if paid else None, first_charge=first_charge
             )
-            if not took_over and charged and autopay.change_waiting(checkout.pk):
-                # Captured before its start (more than the clock skew early): it pays the
-                # change, which takes over at its start and invoices it then (``take_over``).
-                logger.info(
-                    "First charge of plan change %s captured before its start %s; applied then",
-                    checkout.razorpay_subscription_id,
-                    checkout.starts_at.isoformat(),
-                )
-                return "logged"
+            if not took_over and charged:
+                # Captured before its start (more than the clock skew early): kept for the
+                # change, which invoices it at its start; refunded if the change is dropped.
+                # None: the change was dropped meanwhile, so the charge is refunded below.
+                kept = autopay.keep_early_charge(checkout.pk, _entity(payload, "payment"))
+                if kept is not None:
+                    return kept
         if checkout.is_offer and event_type == "subscription.authenticated":
             return "duplicate"
         return None
     if checkout.is_scheduled and checkout.applied_at is None:
         if event_type in ("subscription.cancelled", "subscription.completed"):
-            AutopayCheckout.objects.filter(
-                pk=checkout.pk, applied_at__isnull=True, status__in=("created", "authenticated")
-            ).update(status=AutopayCheckout.Status.ABANDONED, updated_at=timezone.now())
+            autopay.drop_change(checkout.pk)
             logger.warning(
                 "Plan change %s of workspace %s ended at Razorpay before it started",
                 checkout.razorpay_subscription_id,
@@ -309,6 +312,25 @@ def _charged(subscription: Subscription, entity: dict, payload: Mapping[str, Any
             partial(autopay.cancel_at_razorpay, subscription.razorpay_subscription_id)
         )
         return
+    if _charge_overlaps_change(subscription, raw_id[:64]):
+        # Cancelled at its period end, with an approved plan change that starts then: a new
+        # charge on the old subscription would pay twice for the same time. Refunded, and
+        # the old mandate cancelled now; the paid period runs on, then the change starts.
+        from . import autopay
+
+        logger.error(
+            "Charge %s on %s while a plan change waits: refunding", raw_id, subscription.pk
+        )
+        autopay.record_stray_payment(
+            raw_id[:64],
+            razorpay_subscription_id=subscription.razorpay_subscription_id or "",
+            workspace_id=subscription.workspace_id,
+            reason="change_pending",
+        )
+        transaction.on_commit(
+            partial(autopay.cancel_at_razorpay, subscription.razorpay_subscription_id)
+        )
+        return
     has_period = entity.get("current_start") and entity.get("current_end")
     # The confirm step (or the safety net) may have recorded this payment with our estimate of
     # its period, before Razorpay's dates were known: Razorpay's dates for the same payment
@@ -369,6 +391,21 @@ def _charged(subscription: Subscription, entity: dict, payload: Mapping[str, Any
     ):
         invoice.period_start, invoice.period_end = period_start, period_end
         invoice.save(update_fields=["period_start", "period_end", "updated_at"])
+
+
+def _charge_overlaps_change(subscription: Subscription, payment_id: str) -> bool:
+    """A new captured charge (not invoiced yet) on an active plan cancelled at its period end
+    whose approved plan change replaces it at that end."""
+    from . import autopay
+
+    if subscription.status != Status.ACTIVE or not subscription.cancel_at_period_end:
+        return False
+    change = autopay.pending_change(subscription.workspace)
+    if change is None:
+        return False
+    if change.replaces_razorpay_subscription_id != subscription.razorpay_subscription_id:
+        return False
+    return not Invoice.objects.filter(payment_id=payment_id).exists()
 
 
 def _period_bought_by(subscription: Subscription, payment_id: str) -> bool:

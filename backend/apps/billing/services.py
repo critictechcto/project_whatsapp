@@ -925,7 +925,9 @@ def verify_razorpay_checkout(
         entity = razorpay.get_razorpay_client().fetch_subscription(subscription_id)
         if checkout is not None:
             # Offer, full price or plan change: granted once, only as the checkout allows.
-            autopay.confirm(checkout, entity)
+            if autopay.confirm(checkout, entity) == "ignored":
+                # Dropped (e.g. by a newer tab) before or while it was paid: refunded.
+                autopay.refund_dropped_payment(checkout.pk, payment_id)
             return get_subscription(workspace)
     except razorpay.RazorpayError as exc:
         logger.warning("Could not fetch Razorpay subscription %s: %s", subscription_id, exc)
