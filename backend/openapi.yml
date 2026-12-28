@@ -3284,6 +3284,29 @@ paths:
               schema:
                 $ref: '#/components/schemas/Contact'
           description: ''
+  /api/v1/contacts/attribute-keys/:
+    get:
+      operationId: contacts_attribute_keys_retrieve
+      description: Attribute keys in use, for pickers (campaign variables).
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      tags:
+      - contacts
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContactAttributeKeys'
+          description: ''
   /api/v1/contacts/bulk-tag/:
     post:
       operationId: contacts_bulk_tag_create
@@ -7561,9 +7584,10 @@ components:
           type: object
           additionalProperties: {}
           description: 'send_text {text}; send_template {template_id, body_params:
-            VariableSource[]}; add_tags {tag_ids}; assign {user_id}; close_conversation
-            {}; send_shop_menu {}; send_catalog {}; send_collection {collection_id};
-            send_opt_in_request {text, yes_label, no_label, confirmation_text, decline_text}.'
+            VariableSource[], header_media_id?, coupon_code?}; add_tags {tag_ids};
+            assign {user_id}; close_conversation {}; send_shop_menu {}; send_catalog
+            {}; send_collection {collection_id}; send_opt_in_request {text, yes_label,
+            no_label, confirmation_text, decline_text}.'
       required:
       - type
     AutomationActionRequest:
@@ -7575,9 +7599,10 @@ components:
           type: object
           additionalProperties: {}
           description: 'send_text {text}; send_template {template_id, body_params:
-            VariableSource[]}; add_tags {tag_ids}; assign {user_id}; close_conversation
-            {}; send_shop_menu {}; send_catalog {}; send_collection {collection_id};
-            send_opt_in_request {text, yes_label, no_label, confirmation_text, decline_text}.'
+            VariableSource[], header_media_id?, coupon_code?}; add_tags {tag_ids};
+            assign {user_id}; close_conversation {}; send_shop_menu {}; send_catalog
+            {}; send_collection {collection_id}; send_opt_in_request {text, yes_label,
+            no_label, confirmation_text, decline_text}.'
       required:
       - type
     AutomationActionTypeEnum:
@@ -8851,6 +8876,17 @@ components:
       - phone_e164
       - updated_at
       - wa_id
+    ContactAttributeKeys:
+      type: object
+      properties:
+        keys:
+          type: array
+          items:
+            type: string
+          description: Attribute keys the workspace's contacts use, sorted; at most
+            200.
+      required:
+      - keys
     ContactImport:
       type: object
       properties:
@@ -14776,6 +14812,15 @@ components:
           nullable: true
         notification_templates:
           $ref: '#/components/schemas/OrderNotificationTemplates'
+        notification_template_problems:
+          type: object
+          additionalProperties:
+            type: string
+          readOnly: true
+          description: Mapped updates (keyed like notification_templates, plus booking_confirmed,
+            booking_cancelled, booking_reminder) whose template the store can't send,
+            with what to do. Read when the settings are read, so a template changed
+            at Meta shows here.
         notification_header_media:
           type: object
           additionalProperties:
@@ -14837,6 +14882,7 @@ components:
           format: date-time
           readOnly: true
       required:
+      - notification_template_problems
       - store_link
       - updated_at
     Subscription:

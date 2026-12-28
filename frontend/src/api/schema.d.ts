@@ -1276,6 +1276,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/contacts/attribute-keys/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Attribute keys in use, for pickers (campaign variables). */
+        get: operations["contacts_attribute_keys_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/contacts/bulk-tag/": {
         parameters: {
             query?: never;
@@ -2853,14 +2870,14 @@ export interface components {
         };
         AutomationAction: {
             type: components["schemas"]["AutomationActionTypeEnum"];
-            /** @description send_text {text}; send_template {template_id, body_params: VariableSource[]}; add_tags {tag_ids}; assign {user_id}; close_conversation {}; send_shop_menu {}; send_catalog {}; send_collection {collection_id}; send_opt_in_request {text, yes_label, no_label, confirmation_text, decline_text}. */
+            /** @description send_text {text}; send_template {template_id, body_params: VariableSource[], header_media_id?, coupon_code?}; add_tags {tag_ids}; assign {user_id}; close_conversation {}; send_shop_menu {}; send_catalog {}; send_collection {collection_id}; send_opt_in_request {text, yes_label, no_label, confirmation_text, decline_text}. */
             config?: {
                 [key: string]: unknown;
             };
         };
         AutomationActionRequest: {
             type: components["schemas"]["AutomationActionTypeEnum"];
-            /** @description send_text {text}; send_template {template_id, body_params: VariableSource[]}; add_tags {tag_ids}; assign {user_id}; close_conversation {}; send_shop_menu {}; send_catalog {}; send_collection {collection_id}; send_opt_in_request {text, yes_label, no_label, confirmation_text, decline_text}. */
+            /** @description send_text {text}; send_template {template_id, body_params: VariableSource[], header_media_id?, coupon_code?}; add_tags {tag_ids}; assign {user_id}; close_conversation {}; send_shop_menu {}; send_catalog {}; send_collection {collection_id}; send_opt_in_request {text, yes_label, no_label, confirmation_text, decline_text}. */
             config?: {
                 [key: string]: unknown;
             };
@@ -3413,6 +3430,10 @@ export interface components {
             readonly created_at: string;
             /** Format: date-time */
             readonly updated_at: string;
+        };
+        ContactAttributeKeys: {
+            /** @description Attribute keys the workspace's contacts use, sorted; at most 200. */
+            keys: string[];
         };
         ContactImport: {
             /** Format: uuid */
@@ -6062,6 +6083,10 @@ export interface components {
             /** Format: uri */
             readonly store_link: string | null;
             notification_templates?: components["schemas"]["OrderNotificationTemplates"];
+            /** @description Mapped updates (keyed like notification_templates, plus booking_confirmed, booking_cancelled, booking_reminder) whose template the store can't send, with what to do. Read when the settings are read, so a template changed at Meta shows here. */
+            readonly notification_template_problems: {
+                [key: string]: string;
+            };
             /** @description For updates whose template has a picture, video or document header: the file's id from POST /api/v1/inbox/media/, keyed like notification_templates (plus booking_confirmed, booking_cancelled, booking_reminder). Null removes it. */
             notification_header_media?: {
                 [key: string]: string | null;
@@ -9110,6 +9135,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Contact"];
+                };
+            };
+        };
+    };
+    contacts_attribute_keys_retrieve: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactAttributeKeys"];
                 };
             };
         };
