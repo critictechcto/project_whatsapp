@@ -447,7 +447,13 @@ Every change of `Subscription.status` goes through `apps/billing/transitions.py`
 - A plan change takes over only while the workspace is still on the subscription it replaces
   (otherwise it is dropped and cancelled); a new immediate checkout drops waiting changes. A
   change Razorpay doesn't know is dropped; one that can't be checked for a whole grace takes
-  over unpaid, so its grace ends it.
+  over unpaid, so its grace ends it. A change's first charge captured more than 10 minutes
+  before its start is kept for it (the webhook answers `logged`, nothing is refunded); when
+  the change takes over (the hourly task, or its activation webhook) its earliest paid
+  invoice at Razorpay of exactly the snapshot amount is invoiced once, keyed on the payment
+  id, for the change's first period. If Razorpay's invoices can't be read, the hourly task
+  waits up to 24 hours from the start (the old, paid plan stays meanwhile), then takes over
+  without the invoice.
 
 Entitled (plan features and limits): `trialing`, `pending`, `active`. Restricted: `halted`,
 `cancelled`, `expired`, and `awaiting_payment` (one WhatsApp number). Sending: `trialing`, `pending`,

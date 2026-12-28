@@ -156,7 +156,25 @@ def _checkout_event(
                 return "duplicate"
             charged = event_type == "subscription.charged" and _captured(payload)
             paid = charged or not services.entity_unpaid(entity)
-            autopay.take_over(checkout.pk, paid=paid, entity=entity if paid else None)
+            first_charge = None
+            can_start = checkout.starts_at <= timezone.now() + autopay.CHARGE_CLOCK_SKEW
+            if paid and not charged and can_start:
+                # Taking over on an activation: its first charge may have been taken early
+                # (left for the start below) or its webhook lost. Network before the locks; a
+                # failure raises and Razorpay retries the delivery.
+                first_charge = autopay.change_first_charge(checkout)
+            took_over = autopay.take_over(
+                checkout.pk, paid=paid, entity=entity if paid else None, first_charge=first_charge
+            )
+            if not took_over and charged and autopay.change_waiting(checkout.pk):
+                # Captured before its start (more than the clock skew early): it pays the
+                # change, which takes over at its start and invoices it then (``take_over``).
+                logger.info(
+                    "First charge of plan change %s captured before its start %s; applied then",
+                    checkout.razorpay_subscription_id,
+                    checkout.starts_at.isoformat(),
+                )
+                return "logged"
         if checkout.is_offer and event_type == "subscription.authenticated":
             return "duplicate"
         return None

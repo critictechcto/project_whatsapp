@@ -14,6 +14,7 @@ from .paid_trial_helpers import (
     COMPLETE_MONTHLY,
     api,
     charge_payment,
+    checkout_for,
     event_for,
     new_business,
     start_plan,
@@ -279,3 +280,132 @@ def test_an_abandoned_older_tab_is_cancelled_again_until_razorpay_confirms(
 
     assert fake_razorpay.subscriptions[first]["status"] == "cancelled"
     assert AutopayCheckout.objects.get(razorpay_subscription_id=first).razorpay_cancelled_at
+
+
+# --- L2: a plan change's first charge taken long before its start is invoiced once ---------
+
+
+@pytest.fixture
+def change(fake_razorpay):
+    """A paid full-price plan cancelled at period end, with an approved annual change."""
+    workspace, owner = new_business()
+    session = start_plan(workspace)
+    old_id = session["subscription_id"]
+    now = timezone.now()
+    fake_razorpay.authenticate_subscription(old_id, status="active")
+    fake_razorpay.subscriptions[old_id].update(
+        paid_count=1, current_start=ts(now), current_end=ts(now + timedelta(days=30))
+    )
+    verify(api(owner, workspace), old_id)
+    services.cancel_subscription(workspace=workspace, at_period_end=True)
+    new = start_plan(workspace, interval="annual")
+    new_id = new["subscription_id"]
+    fake_razorpay.authenticate_subscription(new_id)
+    autopay.confirm(checkout_for(new), fake_razorpay.subscriptions[new_id])
+    return workspace, old_id, new_id, checkout_for(new)
+
+
+def charge_change_early(fake, checkout, payment_id="pay_early"):
+    """Razorpay takes the change's first charge now, long before its start."""
+    new_id = checkout.razorpay_subscription_id
+    amount = checkout.recurring_charge_paise
+    starts_at = checkout.starts_at
+    fake.subscriptions[new_id].update(
+        status="active",
+        paid_count=1,
+        current_start=ts(starts_at),
+        current_end=ts(starts_at + timedelta(days=365)),
+    )
+    fake.invoices[new_id] = [
+        {
+            "id": "inv_early",
+            "entity": "invoice",
+            "subscription_id": new_id,
+            "status": "paid",
+            "amount": amount,
+            "amount_paid": amount,
+            "payment_id": payment_id,
+            "paid_at": ts(timezone.now()),
+            "billing_start": ts(starts_at),
+            "billing_end": ts(starts_at + timedelta(days=365)),
+        }
+    ]
+    fake.payment_by_id[payment_id] = {
+        "id": payment_id,
+        "amount": amount,
+        "status": "captured",
+        "amount_refunded": 0,
+    }
+    return event_for(
+        fake,
+        "subscription.charged",
+        new_id,
+        paid_count=1,
+        payment=charge_payment(payment_id, amount, new_id),
+    )
+
+
+def test_an_early_first_charge_of_a_change_is_invoiced_once_at_its_start(
+    change, fake_razorpay, client, django_capture_on_commit_callbacks
+):
+    workspace, old_id, new_id, checkout = change
+    starts_at = checkout.starts_at
+    body = charge_change_early(fake_razorpay, checkout)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = post_webhook(client, body, event_id="early")
+    # Before the fix: ``unknown_subscription``, and the charge was never invoiced.
+    assert response.json() == {"status": "logged"}
+    assert not fake_razorpay.calls_to("refund_payment")
+    assert subscription_row(workspace).razorpay_subscription_id == old_id
+    assert not Invoice.objects.filter(payment_id="pay_early").exists()
+
+    assert autopay.end_cancelled_autopay(now=starts_at + timedelta(minutes=1))["changed"] == 1
+    row = subscription_row(workspace)
+    assert (row.status, row.razorpay_subscription_id, row.interval) == ("active", new_id, "annual")
+    assert row.current_period_start == starts_at
+    invoice = Invoice.objects.get(payment_id="pay_early")
+    assert (invoice.period_start, invoice.period_end) == (
+        row.current_period_start,
+        row.current_period_end,
+    )
+    assert invoice.total_paise == checkout.recurring_charge_paise
+    assert services.period_paid(row)
+
+    # Redelivered, and the task run again: still one invoice, nothing refunded.
+    with django_capture_on_commit_callbacks(execute=True):
+        post_webhook(client, body, event_id="early-again")
+    autopay.end_cancelled_autopay(now=starts_at + timedelta(hours=1))
+    assert Invoice.objects.filter(payment_id="pay_early").count() == 1
+    assert not fake_razorpay.calls_to("refund_payment")
+    assert subscription_row(workspace).status == "active"
+
+
+def test_a_change_taken_over_by_its_activation_invoices_an_early_charge(
+    change, fake_razorpay, client, django_capture_on_commit_callbacks
+):
+    workspace, _old_id, new_id, checkout = change
+    body = charge_change_early(fake_razorpay, checkout)
+    post_webhook(client, body, event_id="early")
+
+    # Its start comes; Razorpay's activation arrives before the hourly task.
+    starts_at = timezone.now().replace(microsecond=0) - timedelta(minutes=1)
+    AutopayCheckout.objects.filter(pk=checkout.pk).update(starts_at=starts_at)
+    fake_razorpay.subscriptions[new_id].update(
+        current_start=ts(starts_at), current_end=ts(starts_at + timedelta(days=365))
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        post_webhook(
+            client,
+            event_for(fake_razorpay, "subscription.activated", new_id, paid_count=1),
+            event_id="act",
+        )
+    row = subscription_row(workspace)
+    assert (row.status, row.razorpay_subscription_id) == ("active", new_id)
+    # Before the fix it took over with no invoice for the charge.
+    invoice = Invoice.objects.get(payment_id="pay_early")
+    assert (invoice.period_start, invoice.period_end) == (
+        row.current_period_start,
+        row.current_period_end,
+    )
+    assert services.period_paid(row)
