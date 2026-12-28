@@ -106,6 +106,8 @@ describe('WhatsApp', () => {
     expect(dialog.getByRole('link', { name: /Help with the two-step PIN/ })).toHaveAttribute('href', expect.stringContaining('/help/setup-problems/#number-and-code'))
 
     const field = dialog.getByLabelText('Two-step verification PIN')
+    // Not offered SMS codes by the phone's keyboard: this is the number's PIN.
+    expect(field).toHaveAttribute('autocomplete', 'off')
     await user.type(field, '12a4')
     expect(field).toHaveValue('124')
     await user.click(dialog.getByRole('button', { name: 'Register with this PIN' }))

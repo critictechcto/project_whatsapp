@@ -63,14 +63,14 @@ export function TwoStepPinForm({ number, onSubmitted, onCancel, onNeedsVerifiedE
       </p>
       <Field
         label="Two-step verification PIN"
-        hint="We try it once with Meta and keep it only if Meta accepts it."
+        hint="We send it to Meta. We keep it only if Meta accepts it."
         error={fieldError}
       >
         <Input
           value={pin}
           onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))}
           inputMode="numeric"
-          autoComplete="one-time-code"
+          autoComplete="off"
           maxLength={6}
           className="max-w-40 font-mono tracking-[0.3em]"
           disabled={retry.isPending}
