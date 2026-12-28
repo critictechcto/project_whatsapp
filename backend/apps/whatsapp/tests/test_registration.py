@@ -69,6 +69,33 @@ def eager_retries():
         conf.update(CELERY_TASK_EAGER_PROPAGATES=previous)
 
 
+def test_new_columns_can_be_left_out_by_older_code():
+    """During a rolling deploy the previous release inserts numbers without these columns."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT column_name, is_nullable, column_default FROM information_schema.columns "
+            "WHERE table_name = 'whatsapp_phonenumber' AND column_name = ANY(%s)",
+            [["pending_pin", "registration_attempts", "last_error_code"]],
+        )
+        columns = {name: (nullable, default) for name, nullable, default in cursor.fetchall()}
+
+    assert set(columns) == {"pending_pin", "registration_attempts", "last_error_code"}
+    for name, (nullable, default) in columns.items():
+        assert nullable == "YES" or default is not None, name
+
+
+def test_a_number_without_recorded_attempts_can_register(waba, fake_graph):
+    phone = PhoneNumberFactory(waba=waba, registration_status=Registration.PENDING)
+    PhoneNumber.objects.filter(pk=phone.pk).update(registration_attempts=None)
+    fake_graph.add_phone_number(waba.waba_id, phone.phone_number_id)
+
+    finish_onboarding.delay(str(waba.pk))
+
+    phone.refresh_from_db()
+    assert phone.registration_status == Registration.REGISTERED
+    assert len(phone.registration_attempts) == 1
+
+
 # --- Item 1: a reconnect registers the numbers again ---------------------------------------------
 
 

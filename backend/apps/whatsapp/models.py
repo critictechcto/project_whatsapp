@@ -92,9 +92,11 @@ class PhoneNumber(TenantScopedModel):
     pin = EncryptedTextField(blank=True)
     # A two-step verification PIN the seller typed in. Tried at the next registration, kept as
     # ``pin`` only if Meta accepts it and cleared when Meta refuses it. Never serialized or logged.
-    pending_pin = EncryptedTextField(blank=True)
-    # When we called Meta's register endpoint (ISO timestamps within the current window).
-    registration_attempts = models.JSONField(default=list, blank=True)
+    # ``db_default`` lets code without this column (mid-deploy) still insert numbers.
+    pending_pin = EncryptedTextField(blank=True, default="", db_default="")
+    # When we called Meta's register endpoint (ISO timestamps within the current window). NULL
+    # (rows inserted by code without this column) means none.
+    registration_attempts = models.JSONField(default=list, blank=True, null=True)
     is_default = models.BooleanField(default=False)
     last_synced_at = models.DateTimeField(null=True, blank=True)
     last_error = models.TextField(blank=True)
