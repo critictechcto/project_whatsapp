@@ -90,9 +90,18 @@ class PhoneNumber(TenantScopedModel):
     # Number also used in the WhatsApp Business app (coexistence onboarding): never register.
     is_coexistence = models.BooleanField(default=False)
     pin = EncryptedTextField(blank=True)
+    # A two-step verification PIN the seller typed in. Tried at the next registration, kept as
+    # ``pin`` only if Meta accepts it and cleared when Meta refuses it. Never serialized or logged.
+    # ``db_default`` lets code without this column (mid-deploy) still insert numbers.
+    pending_pin = EncryptedTextField(blank=True, default="", db_default="")
+    # When we called Meta's register endpoint (ISO timestamps within the current window). NULL
+    # (rows inserted by code without this column) means none.
+    registration_attempts = models.JSONField(default=list, blank=True, null=True)
     is_default = models.BooleanField(default=False)
     last_synced_at = models.DateTimeField(null=True, blank=True)
     last_error = models.TextField(blank=True)
+    # Meta's error code for ``last_error`` (133005: wrong two-step PIN), when it had one.
+    last_error_code = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta(TenantScopedModel.Meta):
         constraints = [

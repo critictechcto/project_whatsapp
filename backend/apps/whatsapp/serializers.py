@@ -50,10 +50,27 @@ class PhoneNumberSerializer(serializers.ModelSerializer):
             "is_default",
             "last_synced_at",
             "last_error",
+            "last_error_code",
             "created_at",
             "updated_at",
         )
         read_only_fields = fields
+
+
+class RetryRegistrationSerializer(serializers.Serializer):
+    """The PIN is write-only: stored encrypted, never returned or logged."""
+
+    pin = serializers.RegexField(
+        r"^\d{6}$",
+        required=False,
+        allow_blank=True,
+        write_only=True,
+        help_text=(
+            "The number's six-digit two-step verification PIN, when Meta refused ours (error "
+            "133005). Tried once; kept only if Meta accepts it."
+        ),
+        error_messages={"invalid": "Enter the six digits of the number's two-step PIN."},
+    )
 
 
 class WhatsAppBusinessAccountSerializer(serializers.ModelSerializer):

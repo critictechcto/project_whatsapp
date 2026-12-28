@@ -186,12 +186,69 @@ def test_account_update_is_idempotent(waba):
     assert waba.status == Status.DISABLED
 
 
-def test_verified_account_only_adds_note(waba):
-    emit(account_updated, account_event(waba, "VERIFIED_ACCOUNT"))
+@pytest.mark.parametrize("event", ["VERIFIED_ACCOUNT", "BUSINESS_VERIFICATION_STATUS_UPDATE"])
+def test_good_news_is_not_shown_as_a_problem(waba, event):
+    before = waba.updated_at
+
+    emit(account_updated, account_event(waba, event))
 
     waba.refresh_from_db()
     assert waba.status == Status.ACTIVE
-    assert "VERIFIED_ACCOUNT" in waba.last_error
+    assert waba.last_error == ""
+    assert waba.updated_at == before
+
+
+def test_good_news_leaves_a_real_problem_alone(waba):
+    emit(account_updated, account_event(waba, "ACCOUNT_VIOLATION"))
+
+    emit(account_updated, account_event(waba, "VERIFIED_ACCOUNT"))
+
+    waba.refresh_from_db()
+    assert waba.status == Status.RESTRICTED
+    assert "ACCOUNT_VIOLATION" in waba.last_error
+
+
+def test_reinstate_clears_the_problem(waba):
+    emit(
+        account_updated,
+        account_event(waba, "DISABLED_UPDATE", ban_info={"waba_ban_state": "DISABLE"}),
+    )
+    emit(
+        account_updated,
+        account_event(waba, "DISABLED_UPDATE", ban_info={"waba_ban_state": "REINSTATE"}),
+    )
+
+    waba.refresh_from_db()
+    assert waba.status == Status.ACTIVE
+    assert waba.last_error == ""
+
+
+def test_lifted_restriction_clears_the_problem(waba):
+    restriction = [{"restriction_type": "RESTRICTED_ADD_PHONE_NUMBER_ACTION"}]
+    emit(account_updated, account_event(waba, "ACCOUNT_RESTRICTION", restriction_info=restriction))
+    emit(account_updated, account_event(waba, "ACCOUNT_RESTRICTION", restriction_info=[]))
+
+    waba.refresh_from_db()
+    assert waba.status == Status.ACTIVE
+    assert waba.last_error == ""
+
+
+def test_recovery_keeps_a_setup_error(workspace):
+    waba = WhatsAppBusinessAccountFactory(
+        workspace=workspace,
+        status=Status.DISABLED,
+        onboarding_status=WhatsAppBusinessAccount.OnboardingStatus.FAILED,
+        last_error="Two-step verification PIN incorrect.",
+    )
+
+    emit(
+        account_updated,
+        account_event(waba, "DISABLED_UPDATE", ban_info={"waba_ban_state": "REINSTATE"}),
+    )
+
+    waba.refresh_from_db()
+    assert waba.status == Status.PENDING
+    assert waba.last_error == "Two-step verification PIN incorrect."
 
 
 def test_account_update_ignores_unknown_events_and_accounts(waba, other_workspace):

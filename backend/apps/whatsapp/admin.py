@@ -33,5 +33,12 @@ class PhoneNumberAdmin(admin.ModelAdmin):
     )
     list_filter = ("quality_rating", "registration_status", "is_coexistence")
     search_fields = ("display_phone_number", "phone_number_id", "verified_name")
-    exclude = ("pin",)
-    readonly_fields = ("id", "created_at", "updated_at", "last_synced_at")
+    exclude = ("pin", "pending_pin")
+    readonly_fields = (
+        "id",
+        "created_at",
+        "updated_at",
+        "last_synced_at",
+        "registration_attempts",
+        "last_error_code",
+    )

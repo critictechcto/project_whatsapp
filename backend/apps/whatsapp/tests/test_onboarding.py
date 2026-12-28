@@ -186,9 +186,15 @@ def test_reconnect_in_same_workspace_replaces_token(
     assert second.status == Status.ACTIVE
     assert second.onboarding_status == Onboarding.COMPLETED
     assert len(fake_graph.calls_to("subscribe_app")) == 2
-    # Already registered: not registered again. Default restored after the disconnect cleared it.
-    assert len(fake_graph.calls_to("register_phone")) == 1
-    assert second.phone_numbers.get().is_default is True
+    # Registered again after the disconnect, with the same PIN. Default restored after the
+    # disconnect cleared it.
+    phone = second.phone_numbers.get()
+    assert [call.kwargs["pin"] for call in fake_graph.calls_to("register_phone")] == [
+        phone.pin,
+        phone.pin,
+    ]
+    assert phone.registration_status == Registration.REGISTERED
+    assert phone.is_default is True
 
 
 def test_existing_default_number_is_kept(workspace, user, fake_graph, meta_signup):

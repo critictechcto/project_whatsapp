@@ -6145,7 +6145,9 @@ paths:
       operationId: whatsapp_phone_numbers_retry_registration_create
       description: 'Runs onboarding again for the whole account: webhooks, then every
         number that isn''t registered yet. Needs a confirmed email only while the
-        account or one of its numbers hasn''t finished connecting.'
+        account or one of its numbers hasn''t finished connecting. Send `pin` when
+        Meta refused the PIN (`last_error_code` 133005): it is tried once and kept
+        only if Meta accepts it.'
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -6162,6 +6164,17 @@ paths:
         required: true
       tags:
       - whatsapp
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetryRegistrationRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/RetryRegistrationRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RetryRegistrationRequest'
       security:
       - jwtAuth: []
       responses:
@@ -6174,6 +6187,10 @@ paths:
         '403':
           description: '`insufficient_role`, or `email_not_verified`: the signed-in
             user must confirm their email first (`User.email_verification_required`)'
+        '429':
+          description: '`registration_attempts_exceeded`: this number had 8 registration
+            attempts in 72 hours (Meta blocks a number after 10). The message says
+            when to try again.'
   /api/v1/whatsapp/phone-numbers/{id}/set-default/:
     post:
       operationId: whatsapp_phone_numbers_set_default_create
@@ -13680,6 +13697,10 @@ components:
         last_error:
           type: string
           readOnly: true
+        last_error_code:
+          type: integer
+          readOnly: true
+          nullable: true
         created_at:
           type: string
           format: date-time
@@ -13696,6 +13717,7 @@ components:
       - is_coexistence
       - is_default
       - last_error
+      - last_error_code
       - last_synced_at
       - messaging_limit_tier
       - meta_status
@@ -14372,6 +14394,19 @@ components:
           maxItems: 5000
       required:
       - ids
+    RetryRegistrationRequest:
+      type: object
+      description: 'The PIN is write-only: stored encrypted, never returned or logged.'
+      properties:
+        pin:
+          writeOnly: true
+          description: The number's six-digit two-step verification PIN, when Meta
+            refused ours (error 133005). Tried once; kept only if Meta accepts it.
+          oneOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: string
+            maxLength: 0
     RoleEnum:
       enum:
       - owner
