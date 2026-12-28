@@ -93,6 +93,32 @@ describe('WhatsApp', () => {
     expect(dialog.getByRole('button', { name: 'Start again' })).toBeEnabled()
   })
 
+  it('asks for the two-step PIN when Meta refused ours (133005)', async () => {
+    signIn()
+    const seeded = whatsappState().numbers.find((number) => number.workspace_id === ids.sharmaSweets)!
+    Object.assign(seeded, { registration_status: 'failed', last_error: 'Two-step verification PIN incorrect.', last_error_code: 133005 })
+    const { user } = renderDashboard(`/app/w/${ids.sharmaSweets}/whatsapp`)
+
+    await user.click(await screen.findByRole('button', { name: 'Enter the two-step PIN' }))
+    const dialog = within(await findDialog({ name: "Meta needs this number's two-step PIN" }))
+    expect(dialog.getByText(/Enter the six-digit PIN set for this number/)).toBeInTheDocument()
+    expect(dialog.getByText(/Turn it off, or change the PIN there/)).toBeInTheDocument()
+    expect(dialog.getByRole('link', { name: /Help with the two-step PIN/ })).toHaveAttribute('href', expect.stringContaining('/help/setup-problems/#number-and-code'))
+
+    const field = dialog.getByLabelText('Two-step verification PIN')
+    await user.type(field, '12a4')
+    expect(field).toHaveValue('124')
+    await user.click(dialog.getByRole('button', { name: 'Register with this PIN' }))
+    expect(await dialog.findByText('Enter the six digits of the PIN.')).toBeInTheDocument()
+    expect(seeded.registration_status).toBe('failed')
+
+    await user.type(field, '680')
+    await user.click(dialog.getByRole('button', { name: 'Register with this PIN' }))
+    await vi.waitFor(() => expect(seeded.registration_status).toBe('registered'))
+    expect(seeded.last_error_code).toBeNull()
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: "Meta needs this number's two-step PIN" })).not.toBeInTheDocument())
+  })
+
   it('keeps checking while a number is being registered, but not for ever', () => {
     const now = Date.parse('2026-12-25T10:00:00Z')
     const number = { registration_status: 'pending', is_coexistence: false, updated_at: '2026-12-25T09:50:00Z' } as const

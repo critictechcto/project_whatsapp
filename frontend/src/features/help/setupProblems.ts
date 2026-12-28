@@ -64,8 +64,7 @@ export const setupProblemGroups: SetupProblemGroup[] = [
       },
       {
         question: 'Setup didn’t finish because of a two-step verification PIN (error 133005).',
-        answer:
-          'The number still has a different six-digit PIN from an earlier setup, so Meta refuses it. Turn the PIN off first. In WhatsApp Manager, open Account tools, then Phone numbers, choose the number, open Two-step verification and turn it off. If there is no Two-step verification tab, there is no PIN to turn off. If the number is still on the WhatsApp or WhatsApp Business app, the setting is usually in the app under Settings, Account, Two-step verification. Then try the connection again.',
+        answer: `The number still has a different six-digit PIN from an earlier setup, so Meta refuses ours. ${site.name} then asks for that PIN: enter the six-digit PIN set for this number and press Register with this PIN. If you don’t know it, turn the PIN off or change it. In WhatsApp Manager, open Account tools, then Phone numbers, choose the number and open Two-step verification. If there is no Two-step verification tab, there is no PIN to turn off. If the number is still on the WhatsApp or WhatsApp Business app, the setting is usually in the app under Settings, Account, Two-step verification. After turning it off, press Retry without a PIN.`,
       },
       {
         question: 'The verification code doesn’t arrive.',

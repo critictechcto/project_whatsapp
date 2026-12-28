@@ -201,6 +201,7 @@ export const handlers: AreaMockHandlers = [
       is_default: false,
       last_synced_at: null,
       last_error: '',
+      last_error_code: null,
       created_at: now,
       updated_at: now,
     })
@@ -253,10 +254,16 @@ export const handlers: AreaMockHandlers = [
     if (ctx instanceof Response) return response.untyped(ctx)
     const number = numberIn(ctx.workspace.id, params.id)
     if (!number) return response.untyped(notFound())
+    // The PIN, if sent, only has to be six digits here; the mock accepts it like Meta would.
+    const body = (await request.json().catch(() => ({}))) as { pin?: unknown }
+    if (body.pin !== undefined && body.pin !== '' && !(typeof body.pin === 'string' && /^\d{6}$/.test(body.pin))) {
+      return response.untyped(validationError({ pin: ["Enter the six digits of the number's two-step PIN."] }))
+    }
     const unverified = onboardingUnfinished(number.waba) ? emailNotVerified(ctx.user) : null
     if (unverified) return response.untyped(unverified)
     number.registration_status = 'registered'
     number.last_error = ''
+    number.last_error_code = null
     number.last_synced_at = nowIso()
     return response(202).json(toPhoneNumber(number))
   }),
