@@ -1,6 +1,17 @@
+import { useEffect, useRef } from 'react'
 import { MediaUploadField } from '../../../../components/app'
 import { toSendError, uploadMedia } from '../api'
-import { checkHeaderFile, headerFileKind, headerFileNouns, headerFileRule, rememberHeaderFile, uploadedHeaderFile, type HeaderFileFormat } from '../headerFile'
+import {
+  checkHeaderFile,
+  forgetHeaderFile,
+  headerFileKind,
+  headerFileNouns,
+  headerFileRule,
+  rememberHeaderFile,
+  uploadedHeaderFile,
+  type HeaderFileFormat,
+} from '../headerFile'
+import { trackHeaderUpload } from '../headerUploads'
 
 type HeaderFileFieldProps = {
   format: HeaderFileFormat
@@ -15,12 +26,31 @@ type HeaderFileFieldProps = {
 
 /**
  * The file sent as a template's header (a picture, video or document). It is uploaded once to the
- * workspace's media (the same upload as the inbox) and sent by WhatsApp media id.
+ * workspace's media (the same upload as the inbox) and sent by WhatsApp media id. While it uploads,
+ * `useHeaderUploadsBusy()` is true, so the form's Next, Save or Publish waits for the file's id.
  */
 export function HeaderFileField({ format, value, onChange, error, disabled, inputId, onBusyChange }: HeaderFileFieldProps) {
   const noun = headerFileNouns[format]
   const rule = headerFileRule(format)
   const known = uploadedHeaderFile(value)
+  // Counted once per field, and released when the field goes away mid-upload.
+  const busyRef = useRef(false)
+  const report = (busy: boolean) => {
+    if (busyRef.current === busy) return
+    busyRef.current = busy
+    trackHeaderUpload(busy)
+    onBusyChange?.(busy)
+  }
+  useEffect(
+    () => () => {
+      if (busyRef.current) {
+        busyRef.current = false
+        trackHeaderUpload(false)
+      }
+    },
+    [],
+  )
+
   return (
     <MediaUploadField
       label={`Header ${noun}`}
@@ -36,12 +66,16 @@ export function HeaderFileField({ format, value, onChange, error, disabled, inpu
       check={(file) => checkHeaderFile(format, file)}
       upload={uploadMedia}
       onUploaded={(asset, file) => {
+        if (value && value !== asset.id) forgetHeaderFile(value)
         rememberHeaderFile(asset.id, file)
         onChange(asset.id)
       }}
-      onRemove={() => onChange(null)}
+      onRemove={() => {
+        forgetHeaderFile(value)
+        onChange(null)
+      }}
       describeError={(reason) => toSendError(reason).message}
-      onBusyChange={onBusyChange}
+      onBusyChange={report}
     />
   )
 }

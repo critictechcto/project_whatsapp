@@ -28,6 +28,7 @@ import { AutomationsNav } from './components/AutomationsNav'
 import { KeywordChipsInput } from './components/KeywordChipsInput'
 import { ShopActionsNotice } from './components/ShopActionsNotice'
 import { emptyAction, formToBody, MAX_ACTIONS, MAX_KEYWORDS, ruleFieldMap, ruleSchema, ruleToForm, type RuleFormValues } from './ruleForm'
+import { useHeaderUploadsBusy } from '../inbox/headerUploads'
 
 const triggers = Object.keys(triggerInfo) as AutomationTrigger[]
 
@@ -89,6 +90,7 @@ function RuleEditor({ rule }: { rule: AutomationRule | null }) {
     formState: { errors, isSubmitting },
   } = form
   const actions = useFieldArray({ control, name: 'actions' })
+  const uploading = useHeaderUploadsBusy()
   const trigger = useWatch({ control, name: 'trigger' })
   const [upgrade, setUpgrade] = useState(false)
   // Before the trial is paid, the automations nav explains the gate instead of an upgrade notice.
@@ -330,7 +332,7 @@ function RuleEditor({ rule }: { rule: AutomationRule | null }) {
                 <Link to={base} className={buttonClasses('secondary')}>
                   Cancel
                 </Link>
-                <Button type="submit" loading={isSubmitting}>
+                <Button type="submit" loading={isSubmitting} disabled={uploading}>
                   {rule ? 'Save rule' : 'Create rule'}
                 </Button>
               </div>

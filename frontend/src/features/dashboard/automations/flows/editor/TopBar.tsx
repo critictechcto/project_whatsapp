@@ -5,6 +5,7 @@ import { Button, Input, StatusBadge } from '../../../../../components/app'
 import { cn } from '../../../../../lib/cn'
 import type { Flow } from '../api'
 import type { SaveStatus } from './useAutosave'
+import { useHeaderUploadsBusy } from '../../../inbox/headerUploads'
 
 export type TopBarActions = {
   onRename: (name: string) => Promise<void>
@@ -117,6 +118,7 @@ function BarButton({ icon, label, className, ...props }: { icon: ReactNode; labe
 }
 
 export function TopBar({ flow, backTo, readOnly, saveStatus, busy, ...actions }: TopBarProps) {
+  const uploading = useHeaderUploadsBusy()
   const unpublished = flow.has_unpublished_changes && flow.published_version !== null
   return (
     <header className="flex min-h-14 items-center gap-3 border-b border-line bg-card px-3 py-1.5">
@@ -160,7 +162,14 @@ export function TopBar({ flow, backTo, readOnly, saveStatus, busy, ...actions }:
                 onClick={actions.onToggleActive}
               />
             )}
-            <Button size="sm" icon={<Rocket className="size-4" aria-hidden="true" />} loading={busy.publishing} onClick={actions.onPublish} className="min-h-11 md:min-h-9">
+            <Button
+              size="sm"
+              icon={<Rocket className="size-4" aria-hidden="true" />}
+              loading={busy.publishing}
+              disabled={uploading}
+              onClick={actions.onPublish}
+              className="min-h-11 md:min-h-9"
+            >
               Publish
             </Button>
           </>

@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { Button, StatusBadge } from '../../../../../components/app'
 import type { Flow, FlowIssue } from '../api'
 import { sortIssues } from './checks'
+import { useHeaderUploadsBusy } from '../../../inbox/headerUploads'
 
 type PhoneNoticeProps = {
   flow: Flow
@@ -16,6 +17,7 @@ type PhoneNoticeProps = {
 
 /** Below md: the canvas needs room, so phones get the flow's status and its publish controls only. */
 export function PhoneNotice({ flow, backTo, readOnly, busy, onPublish, onToggleActive, issues }: PhoneNoticeProps) {
+  const uploading = useHeaderUploadsBusy()
   return (
     <section aria-label="Flow on a small screen" className="flex flex-col gap-5 px-4 py-6">
       <Link to={backTo} className="touch-target inline-flex items-center gap-1.5 self-start text-sm text-ink-2 underline-offset-4 hover:underline">
@@ -35,7 +37,7 @@ export function PhoneNotice({ flow, backTo, readOnly, busy, onPublish, onToggleA
       </div>
       {!readOnly && (
         <div className="flex flex-col gap-2">
-          <Button loading={busy.publishing} onClick={onPublish} className="min-h-11">
+          <Button loading={busy.publishing} disabled={uploading} onClick={onPublish} className="min-h-11">
             Publish
           </Button>
           {flow.published_version && (

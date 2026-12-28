@@ -23,6 +23,7 @@ import { ReviewStep } from './wizard/ReviewStep'
 import { ScheduleStep } from './wizard/ScheduleStep'
 import { TemplateStep } from './wizard/TemplateStep'
 import { valuesFromCampaign, wizardSchema, wizardSteps, writeBody, type WizardValues } from './wizardSchema'
+import { useHeaderUploadsBusy } from '../inbox/headerUploads'
 
 /** API error paths that differ from form paths. */
 const apiFieldMap: Record<string, string> = { scheduled_at: 'schedule.at', consent_attested: 'consent' }
@@ -84,6 +85,7 @@ function CampaignWizard({ campaign }: { campaign: Campaign | null }) {
   const headingRef = useRef<HTMLHeadingElement>(null)
   const firstRender = useRef(true)
   const [busy, setBusy] = useState<'save' | 'launch' | null>(null)
+  const uploading = useHeaderUploadsBusy()
   const [alert, setAlert] = useState<FriendlyError | null>(null)
   const { blocked, handleRejection } = useEmailVerification()
   const noticeRef = useRef<HTMLDivElement>(null)
@@ -311,7 +313,7 @@ function CampaignWizard({ campaign }: { campaign: Campaign | null }) {
               </Link>
             )}
             {isReview ? (
-              <Button type="submit" loading={busy === 'launch'} disabled={busy === 'save' || blocked}>
+              <Button type="submit" loading={busy === 'launch'} disabled={busy === 'save' || blocked || uploading}>
                 {scheduleMode === 'later' ? 'Schedule campaign' : 'Launch campaign'}
               </Button>
             ) : (

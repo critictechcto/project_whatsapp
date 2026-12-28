@@ -32,10 +32,22 @@ export function checkHeaderFile(format: HeaderFileFormat, file: File): string | 
 
 /** Files uploaded in this tab, so forms can show their name and a picture preview by id. */
 const uploaded = new Map<string, { name: string; size: number; url: string | null }>()
+/** Previews kept at most; the oldest is dropped (and its object URL revoked) past this. */
+export const MAX_REMEMBERED_HEADER_FILES = 20
 
 export function rememberHeaderFile(id: string, file: File) {
+  forgetHeaderFile(id)
   const url = file.type.startsWith('image/') && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : null
   uploaded.set(id, { name: file.name, size: file.size, url })
+  while (uploaded.size > MAX_REMEMBERED_HEADER_FILES) forgetHeaderFile(uploaded.keys().next().value)
+}
+
+/** Drops a remembered file and revokes its preview URL (on replace or remove). */
+export function forgetHeaderFile(id: string | null | undefined) {
+  if (!id) return
+  const entry = uploaded.get(id)
+  if (entry?.url && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(entry.url)
+  uploaded.delete(id)
 }
 
 export function uploadedHeaderFile(id: string | null | undefined) {

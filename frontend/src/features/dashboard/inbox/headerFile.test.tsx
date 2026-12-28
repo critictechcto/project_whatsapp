@@ -1,0 +1,111 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { server } from '../../../mocks/node'
+import { http } from '../../../mocks/utils'
+import { signIn } from '../../../test/render'
+import { HeaderFileField } from './components/HeaderFileField'
+import { forgetHeaderFile, MAX_REMEMBERED_HEADER_FILES, rememberHeaderFile, uploadedHeaderFile } from './headerFile'
+import { useHeaderUploadsBusy } from './headerUploads'
+
+const jpeg = (name = 'box.jpg') => new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], name, { type: 'image/jpeg' })
+
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
+/** A form with one header file field and a Save button that waits for the upload. */
+function Form({ showField = true }: { showField?: boolean }) {
+  const [file, setFile] = useState<string | null>(null)
+  const uploading = useHeaderUploadsBusy()
+  return (
+    <div>
+      {showField && <HeaderFileField format="IMAGE" value={file} onChange={setFile} />}
+      <button type="button" disabled={uploading}>
+        Save
+      </button>
+    </div>
+  )
+}
+
+function gatedUpload() {
+  const gate = deferred()
+  server.use(
+    // jsdom's XHR form bodies can't be parsed by MSW, so the upload is answered without reading it.
+    http.post('/api/v1/inbox/media/', async ({ response }) => {
+      await gate.promise
+      return response(201).json({ id: '0b6f4c1e-1d2a-4f3b-9c8d-7e6f5a4b3c2d', mime_type: 'image/jpeg', file_name: 'box.jpg', size: 4, created_at: new Date().toISOString() })
+    }),
+  )
+  return gate
+}
+
+describe('header file uploads and the form buttons', () => {
+  it('disables Save while the file uploads and enables it after', async () => {
+    const gate = gatedUpload()
+    signIn()
+    const user = userEvent.setup()
+    render(<Form />)
+
+    await user.upload(screen.getByLabelText('Header picture: choose a file'), jpeg())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled())
+
+    gate.resolve()
+    expect(await screen.findByText('box.jpg')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+
+  it('releases the busy state when the field goes away mid-upload', async () => {
+    gatedUpload() // never answered
+    signIn()
+    const user = userEvent.setup()
+    const view = render(<Form />)
+
+    await user.upload(screen.getByLabelText('Header picture: choose a file'), jpeg())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled())
+
+    view.rerender(<Form showField={false} />)
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+
+  it('releases the busy state when the upload is cancelled', async () => {
+    gatedUpload()
+    signIn()
+    const user = userEvent.setup()
+    render(<Form />)
+
+    await user.upload(screen.getByLabelText('Header picture: choose a file'), jpeg())
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+})
+
+describe('remembered header file previews', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('revokes the preview URL on forget and replace, and keeps at most the cap', () => {
+    forgetHeaderFile('0b6f4c1e-1d2a-4f3b-9c8d-7e6f5a4b3c2d') // left by the upload tests above
+    let next = 0
+    const revoked: string[] = []
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => `blob:${(next += 1)}`, revokeObjectURL: (url: string) => revoked.push(url) }))
+
+    rememberHeaderFile('a', jpeg('a.jpg'))
+    expect(uploadedHeaderFile('a')?.url).toBe('blob:1')
+    rememberHeaderFile('a', jpeg('a2.jpg')) // replaced under the same id
+    expect(revoked).toEqual(['blob:1'])
+    forgetHeaderFile('a')
+    expect(revoked).toEqual(['blob:1', 'blob:2'])
+    expect(uploadedHeaderFile('a')).toBeUndefined()
+
+    for (let i = 0; i < MAX_REMEMBERED_HEADER_FILES + 3; i++) rememberHeaderFile(`id-${i}`, jpeg())
+    expect(uploadedHeaderFile('id-0')).toBeUndefined()
+    expect(uploadedHeaderFile(`id-${MAX_REMEMBERED_HEADER_FILES + 2}`)).toBeDefined()
+    expect(revoked).toHaveLength(2 + 3)
+    for (let i = 0; i < MAX_REMEMBERED_HEADER_FILES + 3; i++) forgetHeaderFile(`id-${i}`)
+  })
+})

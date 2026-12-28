@@ -33,3 +33,14 @@ Two different files, never mixed up:
 Nothing deletes a `MediaAsset` automatically today (only workspace deletion and the Django
 admin). A clean-up of unreferenced files must check campaigns, rules, flows (draft and published
 graphs) and store settings first.
+
+Deploying: deploy workers before web, or accept a short window when old workers can't send a
+header file uploaded through new web code (they would send the `pending-upload` placeholder and
+Meta refuses that message). Header files are cached per sending number in
+`MediaAsset.meta_uploads`; the older single-id columns are still read and written for rows and
+workers from before.
+
+Request size: `config/asgi.py` wraps the Django app in `common.upload_limits.UploadSizeLimit`,
+which refuses (413 `file_too_large`) bodies over the cap of `/api/v1/templates/media-samples/`
+(16 MB plus room for the form) and `/api/v1/inbox/media/` (100 MB plus room) before Django reads
+them, by `Content-Length` and by counting what arrives.
