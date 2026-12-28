@@ -726,15 +726,65 @@ def pending_change(workspace) -> AutopayCheckout | None:
     )
 
 
+def change_waiting(checkout_pk) -> bool:
+    """The plan change is approved and hasn't started (nor been dropped)."""
+    return AutopayCheckout.objects.filter(
+        pk=checkout_pk,
+        status=CheckoutStatus.AUTHENTICATED,
+        starts_at__isnull=False,
+        applied_at__isnull=True,
+    ).exists()
+
+
+def change_first_charge(checkout: AutopayCheckout):
+    """The captured first charge of an approved plan change, as Razorpay shows it, if we haven't
+    invoiced it: ``(payment_id, amount, invoice_id, paid_at, billing_end)``, else None. The
+    change's subscription has no cycle before its start, so its earliest paid invoice of exactly
+    the snapshot amount is that charge, however early Razorpay took it. Raises
+    ``RazorpayError`` when Razorpay can't be reached."""
+    from .models import Invoice
+
+    client = razorpay.get_razorpay_client()
+    paid = [
+        invoice
+        for invoice in client.fetch_subscription_invoices(checkout.razorpay_subscription_id)
+        if invoice.get("status") == "paid"
+        and invoice.get("payment_id")
+        and invoice.get("amount_paid") == checkout.recurring_charge_paise
+    ]
+    if not paid:
+        return None
+    first = min(paid, key=lambda invoice: invoice.get("paid_at") or 0)
+    payment_id = str(first["payment_id"])[:64]
+    if Invoice.objects.filter(payment_id=payment_id).exists():
+        return None
+    if client.fetch_payment(payment_id).get("status") != "captured":
+        return None
+    return (
+        payment_id,
+        checkout.recurring_charge_paise,
+        str(first.get("id") or "")[:64],
+        services.timestamp_to_datetime(first.get("paid_at")),
+        services.timestamp_to_datetime(first.get("billing_end")),
+    )
+
+
 def take_over(
-    checkout_pk, *, paid: bool, entity: dict | None = None, now: datetime | None = None
+    checkout_pk,
+    *,
+    paid: bool,
+    entity: dict | None = None,
+    first_charge=None,
+    now: datetime | None = None,
 ) -> bool:
     """Make an approved plan change the workspace's subscription from its ``starts_at`` (the
     old period's end), with no gap. Idempotent.
 
     With ``paid`` (its first charge is captured) it is ``active`` for its period (Razorpay's,
-    from ``entity``, else one interval). Otherwise it is ``pending`` only for the fixed
-    payment grace from ``starts_at``; the hourly task halts it if the charge never comes."""
+    from ``entity``, else one interval); ``first_charge`` (from :func:`change_first_charge`)
+    is invoiced for that period, once (keyed on its payment id). Otherwise it is ``pending``
+    only for the fixed payment grace from ``starts_at``; the hourly task halts it if the
+    charge never comes."""
     now = now or timezone.now()
     with transaction.atomic():
         checkout = (
@@ -781,7 +831,22 @@ def take_over(
         )
         if paid and entity:
             services.apply_period(subscription, entity)
+        charge = first_charge if paid else None
+        if charge is not None:
+            transitions.record_charge(subscription, charge[3] or now)
         subscription.save()
+        if charge is not None:
+            # A first charge taken early (its webhook couldn't apply it yet) or whose webhook
+            # was lost: invoiced now, for the period it pays.
+            services.create_paid_invoice(
+                subscription=subscription,
+                payment_id=charge[0],
+                issued_at=now,
+                period_start=subscription.current_period_start,
+                period_end=subscription.current_period_end,
+                razorpay_invoice_id=charge[2],
+                amount_paid_paise=charge[1],
+            )
         checkout.applied_at = now
         checkout.save(update_fields=["applied_at", "updated_at"])
     entitlements.clear_cache(checkout.workspace)
@@ -1119,7 +1184,24 @@ def end_cancelled_autopay(*, now: datetime | None = None) -> dict[str, int]:
             counts["dropped"] += 1
             continue
         paid = remote_status == "active" and not services.entity_unpaid(remote)
-        if take_over(checkout.pk, paid=paid, entity=remote if paid else None, now=now):
+        first_charge = None
+        if paid:
+            try:
+                first_charge = change_first_charge(checkout)
+            except razorpay.RazorpayError as exc:
+                if now < checkout.starts_at + GRACE_CHECK_LIMIT:
+                    # The old plan (paid, cancelled at its period end) stays until next hour.
+                    logger.warning("Could not check plan change %s's charge: %s", checkout.pk, exc)
+                    counts["deferred"] += 1
+                    continue
+                logger.error("Plan change %s taken over without its invoice: %s", checkout.pk, exc)
+        if take_over(
+            checkout.pk,
+            paid=paid,
+            entity=remote if paid else None,
+            first_charge=first_charge,
+            now=now,
+        ):
             counts["changed"] += 1
 
     # Safety net: an auto-pay period that ended over 2 hours ago with no renewal recorded (its
