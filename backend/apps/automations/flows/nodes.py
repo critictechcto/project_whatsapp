@@ -694,7 +694,12 @@ def _send_template(turn: Turn, node_id: str, config: Mapping[str, Any]) -> Messa
             raise NodeFailed(
                 "header_file_missing", "The header file was deleted. Add it again in the flow."
             )
-    content = sending.TemplateContent(template, body_params=params, header_media=header_media)
+    content = sending.TemplateContent(
+        template,
+        body_params=params,
+        header_media=header_media,
+        button_params=rule_engine.offer_code_params(template, config),
+    )
     return send(turn, node_id, content)
 
 

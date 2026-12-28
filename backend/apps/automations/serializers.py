@@ -3,11 +3,13 @@
 Action configs are validated against the request's workspace and stored normalised:
 
 - ``send_text {text}``: non-blank, at most 4096 characters.
-- ``send_template {template_id, body_params, header_media_id?}``: a template of this workspace (on
-  the rule's number's WABA when the rule has a number) whose body placeholders match
-  ``body_params``, and which needs no text-header or button parameters. ``body_params`` are
-  VariableSources. A picture, video or document header needs ``header_media_id``: a file of this
-  workspace from ``POST /api/v1/inbox/media/`` of the header's kind.
+- ``send_template {template_id, body_params, header_media_id?, coupon_code?}``: a template of this
+  workspace (on the rule's number's WABA when the rule has a number) that UpChatz can send
+  (``message_templates.services.send_problem``), whose body placeholders match ``body_params``,
+  and which needs no text-header or URL-button parameters. ``body_params`` are VariableSources.
+  A picture, video or document header needs ``header_media_id``: a file of this workspace from
+  ``POST /api/v1/inbox/media/`` of the header's kind. A copy-code button needs ``coupon_code``,
+  one fixed offer code (at most 15 characters, no spaces).
 - ``add_tags {tag_ids}``: 1-50 tags of this workspace.
 - ``assign {user_id}``: a member of this workspace.
 - ``close_conversation {}``.
@@ -205,8 +207,13 @@ def _clean_send_template(workspace, config: Mapping[str, Any]) -> dict[str, Any]
                 ]
             }
         )
+    if problem := template_services.send_problem(template):
+        raise ConfigError({"template_id": [problem]})
     header_media = _clean_header_media(workspace, template, config.get("header_media_id"))
-    # Probe with placeholder values: header and button variables can't be filled by automations.
+    coupon_code = _clean_coupon_code(template, config.get("coupon_code"))
+    code_index = template_services.copy_code_index(template)
+    # Probe with placeholder values: other header and button variables can't be filled by
+    # automations.
     probe = copy.copy(template)
     probe.status = MessageTemplate.Status.APPROVED
     try:
@@ -214,6 +221,7 @@ def _clean_send_template(workspace, config: Mapping[str, Any]) -> dict[str, Any]
             probe,
             body_params=["x"] * expected,
             header_param={"id": "x"} if header_media is not None else None,
+            button_params={code_index: coupon_code} if coupon_code else None,
         )
     except serializers.ValidationError as exc:
         extra = {key for key in exc.detail if key != "body_params"}
@@ -230,7 +238,20 @@ def _clean_send_template(workspace, config: Mapping[str, Any]) -> dict[str, Any]
     cleaned = {"template_id": str(template.pk), "body_params": params}
     if header_media is not None:
         cleaned["header_media_id"] = str(header_media.pk)
+    if coupon_code:
+        cleaned["coupon_code"] = coupon_code
     return cleaned
+
+
+def _clean_coupon_code(template: MessageTemplate, raw: Any) -> str | None:
+    """The offer code for a template with a copy-code button (one fixed code for everyone);
+    None for other templates, which drop any code sent."""
+    if template_services.copy_code_index(template) is None:
+        return None
+    code = raw.strip() if isinstance(raw, str) else raw
+    if problem := template_validators.coupon_code_error(code):
+        raise ConfigError({"coupon_code": [problem]})
+    return code
 
 
 def _clean_header_media(workspace, template: MessageTemplate, raw: Any) -> MediaAsset | None:
@@ -325,7 +346,8 @@ class AutomationActionSerializer(serializers.Serializer):
     config = serializers.DictField(
         default=dict,
         help_text=(
-            "send_text {text}; send_template {template_id, body_params: VariableSource[]}; "
+            "send_text {text}; send_template {template_id, body_params: VariableSource[], "
+            "header_media_id?, coupon_code?}; "
             "add_tags {tag_ids}; assign {user_id}; close_conversation {}; send_shop_menu {}; "
             "send_catalog {}; send_collection {collection_id}; "
             "send_opt_in_request {text, yes_label, no_label, confirmation_text, decline_text}."
