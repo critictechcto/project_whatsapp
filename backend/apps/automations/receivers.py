@@ -17,11 +17,13 @@ from functools import partial
 from django.db import transaction
 from django.dispatch import receiver
 
+from apps.message_templates import services as template_services
 from common.commerce import is_claimed_by_commerce
 from common.events import MessageRecorded, message_recorded
 
 from . import consent
 from .flows import engine as flow_engine
+from .models import AutomationRule, Flow, FlowVersion
 from .tasks import (
     end_flow_for_manual_reply,
     handle_consent_reply,
@@ -74,3 +76,17 @@ def on_message_recorded(sender, event: MessageRecorded, **kwargs) -> None:
             contact_created=event.contact_created,
         )
     )
+
+
+@receiver(template_services.media_in_use, dispatch_uid="automations.media_in_use")
+def media_in_use_by_automations(sender, workspace_id, asset_ids, **kwargs) -> set[str]:
+    """Files in rule actions, flow drafts and every published flow version are in use."""
+    used: set[str] = set()
+    sources = (
+        AutomationRule.objects.filter(workspace_id=workspace_id).values_list("actions", flat=True),
+        Flow.objects.filter(workspace_id=workspace_id).values_list("draft_graph", flat=True),
+        FlowVersion.objects.filter(workspace_id=workspace_id).values_list("graph", flat=True),
+    )
+    for values in sources:
+        used |= template_services.ids_mentioned(values.iterator(), asset_ids)
+    return used

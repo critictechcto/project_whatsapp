@@ -13,6 +13,7 @@ from django.dispatch import receiver
 from django.utils import timezone
 
 from apps.contacts import services as contact_services
+from apps.message_templates import services as template_services
 from apps.whatsapp.models import PhoneNumber
 from common import realtime
 from common.events import (
@@ -346,3 +347,10 @@ def revoke_sessions_on_member_removed(sender, event: MembershipRemoved, **kwargs
         {"reason": "membership_removed"},
         workspace_id=event.workspace_id,
     )
+
+
+@receiver(template_services.media_in_use, dispatch_uid="inbox.media_in_use")
+def media_in_use_by_messages(sender, workspace_id, asset_ids, **kwargs) -> set[str]:
+    """Files attached to messages (sent, queued or received) are in use."""
+    used = Message.objects.filter(workspace_id=workspace_id, media_asset_id__in=asset_ids)
+    return {str(pk) for pk in used.values_list("media_asset_id", flat=True)}

@@ -11,7 +11,6 @@ import uuid
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import transaction
 from django.db.models import Q
 from django.http import FileResponse
 from drf_spectacular.types import OpenApiTypes
@@ -410,6 +409,38 @@ class MediaUploadThrottle(SimpleRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": f"user:{request.user.pk}"}
 
 
+# Types a browser may render inline; everything else downloads as an attachment.
+INLINE_MEDIA_PREFIXES = ("image/", "video/", "audio/")
+_MIME_TYPE_RE = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*")
+
+
+def stored_file_response(
+    field_file, mime_type: str, file_name: str, default_stem: str, missing: str
+):
+    """Streams a stored file: checked type, inline only for media, sandboxed, never sniffed."""
+    if not field_file:
+        raise exceptions.NotFound(missing)
+    try:
+        handle = field_file.open("rb")
+    except OSError:
+        raise exceptions.NotFound(missing) from None
+
+    content_type = media.base_mime_type(mime_type)
+    if not _MIME_TYPE_RE.fullmatch(content_type) or content_type == "image/svg+xml":
+        content_type = "application/octet-stream"
+    extension = mimetypes.guess_extension(content_type) or ""
+    response = FileResponse(
+        handle,
+        content_type=content_type,
+        as_attachment=not content_type.startswith(INLINE_MEDIA_PREFIXES),
+        filename=media.safe_file_name(file_name, default=f"{default_stem}{extension}"),
+    )
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    response["Cache-Control"] = "private, no-cache"
+    return response
+
+
 class MediaAssetViewSet(WorkspaceScopedGenericViewSet):
     """Uploaded media for outgoing messages and template header files."""
 
@@ -417,6 +448,7 @@ class MediaAssetViewSet(WorkspaceScopedGenericViewSet):
     serializer_class = MediaAssetSerializer
     parser_classes = (MultiPartParser, FormParser)
     filter_backends: list = []
+    lookup_value_converter = "uuid"
     write_role = Role.AGENT
     throttle_classes = (MediaUploadThrottle,)
 
@@ -429,29 +461,44 @@ class MediaAssetViewSet(WorkspaceScopedGenericViewSet):
         serializer = MediaUploadSerializer(data=request.data, context=self.get_serializer_context())
         serializer.is_valid(raise_exception=True)
         upload = serializer.validated_data["file"]
-        mime_type = upload.content_type
-        asset = MediaAsset(
+        asset = services.store_media_file(
             workspace=self.workspace,
-            mime_type=mime_type,
-            file_name=media.safe_file_name(upload.name),
-            size=upload.size,
+            upload=upload,
+            mime_type=upload.content_type,
+            file_name=upload.name,
             uploaded_by=request.user,
         )
-        extension = mimetypes.guess_extension(mime_type) or ""
-        # Stored under a random name: the original name is only kept for display.
-        asset.file.save(f"{uuid.uuid4().hex}{extension}", upload, save=False)
-        try:
-            with transaction.atomic():
-                asset.save()
-        except Exception:
-            asset.file.storage.delete(asset.file.name)
-            raise
         return Response(MediaAssetSerializer(asset).data, status=status.HTTP_201_CREATED)
 
+    @extend_schema(
+        operation_id="inbox_media_retrieve",
+        responses=MediaAssetSerializer,
+        description=(
+            "An uploaded file's name, type and size (any member), so the dashboard can show a "
+            "saved header file again after a reload."
+        ),
+    )
+    def retrieve(self, request, pk=None):
+        return Response(MediaAssetSerializer(self.get_object()).data)
 
-# Types a browser may render inline; everything else downloads as an attachment.
-INLINE_MEDIA_PREFIXES = ("image/", "video/", "audio/")
-_MIME_TYPE_RE = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*")
+    @extend_schema(
+        operation_id="inbox_media_file_retrieve",
+        responses={(200, "application/octet-stream"): OpenApiTypes.BINARY},
+        description=(
+            "Stream the uploaded file, for previews in the dashboard. It needs the access token, "
+            "so fetch it as a blob: there is no public or expiring link to refresh."
+        ),
+    )
+    @action(detail=True, methods=["get"], url_path="file")
+    def file(self, request, pk=None):
+        asset = self.get_object()
+        return stored_file_response(
+            asset.file,
+            asset.mime_type,
+            asset.file_name,
+            f"file-{asset.pk.hex[:8]}",
+            "This file is no longer stored.",
+        )
 
 
 class MessageViewSet(WorkspaceScopedGenericViewSet):
@@ -469,28 +516,13 @@ class MessageViewSet(WorkspaceScopedGenericViewSet):
     @action(detail=True, methods=["get"])
     def media(self, request, pk=None):
         message = self.get_object()
-        if not message.file:
-            raise exceptions.NotFound("This message has no stored media file.")
-        try:
-            handle = message.file.open("rb")
-        except OSError:
-            raise exceptions.NotFound("This message has no stored media file.") from None
-
-        content_type = media.base_mime_type(message.mime_type)
-        if not _MIME_TYPE_RE.fullmatch(content_type) or content_type == "image/svg+xml":
-            content_type = "application/octet-stream"
-        extension = mimetypes.guess_extension(content_type) or ""
-        default_name = f"{message.type}-{message.pk.hex[:8]}{extension}"
-        response = FileResponse(
-            handle,
-            content_type=content_type,
-            as_attachment=not content_type.startswith(INLINE_MEDIA_PREFIXES),
-            filename=media.safe_file_name(message.file_name, default=default_name),
+        return stored_file_response(
+            message.file,
+            message.mime_type,
+            message.file_name,
+            f"{message.type}-{message.pk.hex[:8]}",
+            "This message has no stored media file.",
         )
-        response["X-Content-Type-Options"] = "nosniff"
-        response["Content-Security-Policy"] = "default-src 'none'; sandbox"
-        response["Cache-Control"] = "private, no-cache"
-        return response
 
 
 class WsTicketView(WorkspaceScopedAPIView):

@@ -1,16 +1,21 @@
 """Template lifecycle: local drafts, submission to Meta, sync, deletion, previews and the
 ``template`` object used to send a template message (wave 2)."""
 
+import json
 import logging
-from collections.abc import Mapping, Sequence
+import re
+import uuid
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
+from django.dispatch import Signal
 from django.utils import timezone
 from rest_framework.exceptions import APIException, ValidationError
 
+from apps.inbox.models import MediaAsset
 from apps.whatsapp.client import get_client
 from apps.whatsapp.client.errors import GraphAPIError, InvalidParameterError, TemplateError
 from apps.whatsapp.models import WhatsAppBusinessAccount
@@ -23,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 Status = MessageTemplate.Status
 
-EDITABLE_FIELDS = ("waba", "name", "language", "category", "components")
+EDITABLE_FIELDS = ("waba", "name", "language", "category", "components", "sample_media")
 # Meta identifies a submitted template by these; changing them needs a new template.
 IDENTITY_FIELDS = ("waba", "name", "language")
 
@@ -94,18 +99,147 @@ def _check_unique(template: MessageTemplate) -> None:
         )
 
 
+# --- Stored samples (see sample_files.py for the choices) ---------------------------------------
+
+# Header format -> the file types a stored sample of it may have (the review sample types).
+SAMPLE_MIME_TYPES: dict[str, tuple[str, ...]] = {
+    "IMAGE": ("image/jpeg", "image/png"),
+    "VIDEO": ("video/mp4",),
+    "DOCUMENT": ("application/pdf",),
+}
+
+media_in_use = Signal()
+"""Asks every app which stored files (inbox ``MediaAsset`` ids) it still refers to before a
+clean-up deletes them. Sent with ``workspace_id`` and ``asset_ids`` (a frozenset of str); each
+receiver returns the ids among them that it uses (campaigns, rules, flows and their versions,
+store settings, sent messages). A receiver that fails stops the clean-up for that workspace."""
+
+
+# A UUID in any form senders accept (``uuid.UUID(str(value))``): any case, with or without
+# hyphens, in braces or after urn:uuid:. Longer hex runs may match too, which only keeps more files.
+_UUID_TOKEN = re.compile(
+    r"[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}", re.IGNORECASE
+)
+
+
+def _canonical_uuid(value: Any) -> str | None:
+    try:
+        return str(uuid.UUID(str(value)))
+    except ValueError:
+        return None
+
+
+def ids_mentioned(values: Iterable[Any], asset_ids: Iterable[str]) -> set[str]:
+    """The ids found anywhere in ``values`` (JSON data), in any form a sender would accept. For
+    ``media_in_use`` receivers: a conservative check that needs no knowledge of where in the data a
+    file id is kept. Reads one value at a time and stops once every id is found."""
+    wanted = {canonical for canonical in map(_canonical_uuid, asset_ids) if canonical}
+    found: set[str] = set()
+    for value in values:
+        if found == wanted:
+            break
+        text = value if isinstance(value, str) else json.dumps(value, default=str)
+        for token in _UUID_TOKEN.findall(text):
+            canonical = _canonical_uuid(token)
+            if canonical in wanted:
+                found.add(canonical)
+    return found
+
+
+def media_ids_in_use(workspace_id, asset_ids: Iterable[str]) -> set[str] | None:
+    """The ids among ``asset_ids`` that a template links or any app uses; None if a check failed."""
+    ids = frozenset(str(asset_id) for asset_id in asset_ids)
+    in_use = {
+        str(pk)
+        for pk in MessageTemplate.objects.filter(
+            workspace_id=workspace_id, sample_media_id__in=ids
+        ).values_list("sample_media_id", flat=True)
+    }
+    responses = media_in_use.send_robust(
+        sender=MessageTemplate, workspace_id=workspace_id, asset_ids=ids
+    )
+    for receiver, result in responses:
+        if isinstance(result, Exception):
+            logger.warning(
+                "Media use check %s failed for workspace %s",
+                receiver,
+                workspace_id,
+                exc_info=result,
+            )
+            return None
+        in_use |= {str(asset_id) for asset_id in result or ()}
+    return in_use
+
+
+def header_format_of(components: Any) -> str | None:
+    """The header's format (``IMAGE``, ``TEXT``...), or None without a header."""
+    for component in components if isinstance(components, list) else ():
+        if isinstance(component, Mapping) and str(component.get("type", "")).upper() == "HEADER":
+            return str(component.get("format", "")).upper() or "TEXT"
+    return None
+
+
+def sample_fits(template: MessageTemplate, asset) -> bool:
+    """Whether ``asset`` can be the stored sample of ``template``'s header."""
+    allowed = SAMPLE_MIME_TYPES.get(header_format_of(template.components) or "", ())
+    return asset.workspace_id == template.workspace_id and asset.mime_type in allowed
+
+
+def _set_sample(template: MessageTemplate, sample, *, given: bool) -> None:
+    """Link a chosen sample after checking it, or unlink one that no longer fits the header.
+    Never deletes a file (others may send it)."""
+    if given:
+        if sample is not None and header_format_of(template.components) in SAMPLE_MIME_TYPES:
+            if sample.workspace_id != template.workspace_id:
+                raise ValidationError(
+                    {"sample_media_id": ["The file belongs to a different workspace."]}
+                )
+            if not sample_fits(template, sample):
+                raise ValidationError(
+                    {"sample_media_id": ["This file doesn't fit the header's type."]}
+                )
+            template.sample_media = sample
+        else:
+            template.sample_media = None
+    elif template.sample_media_id and not sample_fits(template, template.sample_media):
+        template.sample_media = None
+
+
+NAME_LANGUAGE_CONSTRAINT = "message_templates_unique_waba_name_language"
+
+
+def _lock_sample(template: MessageTemplate) -> None:
+    """Inside the save's transaction: lock the linked file's row, so the clean-up can't delete it
+    while it is being linked; a file deleted meanwhile (or not in the workspace) is unlinked."""
+    if not template.sample_media_id:
+        return
+    locked = (
+        MediaAsset.objects.select_for_update()
+        .filter(pk=template.sample_media_id, workspace_id=template.workspace_id)
+        .first()
+    )
+    template.sample_media = locked
+
+
 def _save(template: MessageTemplate) -> MessageTemplate:
     try:
+        # The sample link is checked by _lock_sample inside the save's transaction: a file
+        # deleted since it was chosen unlinks there instead of failing here.
         template.full_clean(
-            exclude=["components"], validate_unique=False, validate_constraints=False
+            exclude=["components", "sample_media"],
+            validate_unique=False,
+            validate_constraints=False,
         )
     except DjangoValidationError as exc:
         raise ValidationError(exc.message_dict) from exc
     _check_unique(template)
     try:
         with transaction.atomic():
+            _lock_sample(template)
             template.save()
     except IntegrityError as exc:
+        if NAME_LANGUAGE_CONSTRAINT not in str(exc):
+            raise
         raise ValidationError(
             {"name": ["A template with this name and language already exists for this account."]}
         ) from exc
@@ -121,6 +255,7 @@ def create_draft(
     category: str,
     components: list[dict[str, Any]],
     created_by=None,
+    sample_media=None,
 ) -> MessageTemplate:
     """Validate and store a local DRAFT; nothing is sent to Meta."""
     _check_waba(workspace, waba)
@@ -137,6 +272,7 @@ def create_draft(
         status=Status.DRAFT,
         created_by=created_by,
     )
+    _set_sample(template, sample_media, given=sample_media is not None)
     return _save(template)
 
 
@@ -159,8 +295,11 @@ def update_template(template: MessageTemplate, **changes: Any) -> MessageTemplat
             )
     if "waba" in changes:
         _check_waba(template.workspace, changes["waba"])
+    given = "sample_media" in changes
+    sample = changes.pop("sample_media", None)
     for field, value in changes.items():
         setattr(template, field, value)
+    _set_sample(template, sample, given=given)
     validators.validate_template(
         name=template.name,
         language=template.language,
@@ -343,6 +482,8 @@ def _upsert_from_meta(
     template.rejected_reason = normalize_reason(item.get("rejected_reason"))
     if isinstance(item.get("components"), list):
         template.components = item["components"]
+        # Meta never has our stored copy; keep it only while it still fits the header.
+        _set_sample(template, None, given=False)
     template.last_synced_at = now
     template.save()
     return is_new

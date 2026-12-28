@@ -13,7 +13,8 @@ import {
 import { TemplatePicker } from '../../../../components/app/whatsapp/TemplatePicker'
 import { TemplateVariableForm } from '../../../../components/app/whatsapp/TemplateVariableForm'
 import type { Conversation, SendMessageRequest } from '../api'
-import { headerFileFormat, headerFileNouns, uploadedHeaderFile } from '../headerFile'
+import { headerFileFormat, headerFileNouns, headerPreviewOf } from '../headerFile'
+import { useHeaderFile } from '../useHeaderFile'
 import { HeaderFileField } from './HeaderFileField'
 import type { OutboxDisplay } from '../hooks/thread'
 import { contactName } from '../utils'
@@ -33,6 +34,7 @@ export function TemplateDialog({ open, onOpenChange, conversation, onSend }: Tem
   const [headerFile, setHeaderFile] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const fileFormat = headerFileFormat(template)
+  const headerFileInfo = useHeaderFile(fileFormat ? headerFile : null)
 
   const close = () => {
     setTemplate(null)
@@ -111,15 +113,11 @@ export function TemplateDialog({ open, onOpenChange, conversation, onSend }: Tem
                     setError(null)
                   }}
                   onBusyChange={setUploading}
+                  templateSample={template.sample_media}
                 />
               )
             }
-            headerPreview={
-              uploadedHeaderFile(headerFile) && {
-                mediaUrl: uploadedHeaderFile(headerFile)?.url,
-                fileName: uploadedHeaderFile(headerFile)?.name,
-              }
-            }
+            headerPreview={headerPreviewOf(headerFileInfo)}
           />
         )}
         {needsOptIn && (

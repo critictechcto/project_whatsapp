@@ -2,13 +2,16 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { server } from '../../../mocks/node'
-import { ids, seedTemplates } from '../../../mocks/seed'
+import { ids, KEPT_SAMPLE_TEMPLATE_ID, seedMediaFiles, seedTemplates } from '../../../mocks/seed'
 import { errorResponse, http } from '../../../mocks/utils'
 import { renderDashboard, signIn } from '../../../test/render'
 
 const base = `/app/w/${ids.sharmaSweets}/templates`
 // diwali_offer_2026 in templates/mocks.ts: an approved template with an IMAGE header sample.
 const diwaliId = 'a4e1c3b5-7d9f-4b2a-8c6e-0f1a2b3c4d56'
+
+/** The id of the kept copy that acceptUploads() answers. */
+const KEPT_COPY = '7a6b5c4d-0000-4000-8000-000000000001'
 
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0])
 const png = (name = 'hamper.png') => new File([PNG_BYTES], name, { type: 'image/png' })
@@ -36,7 +39,7 @@ async function chooseHeader(user: ReturnType<typeof userEvent.setup>, label: str
 function acceptUploads() {
   server.use(
     http.post('/api/v1/templates/media-samples/', ({ response }) =>
-      response(201).json({ header_handle: '4::mock-sample', header_format: 'IMAGE', mime_type: 'image/png', size: 16 }),
+      response(201).json({ header_handle: '4::mock-sample', header_format: 'IMAGE', mime_type: 'image/png', size: 16, media_id: KEPT_COPY, file_name: 'hamper.png' }),
     ),
   )
 }
@@ -55,7 +58,8 @@ describe('template header sample upload', () => {
     expect(fileInput()).toHaveAttribute('type', 'file')
     expect(fileInput().accept).toContain('image/png')
     expect(within(group).getByText(/Meta looks at this sample when it reviews the template/)).toBeInTheDocument()
-    expect(within(group).getByText(/you choose the real image each time you send/)).toBeInTheDocument()
+    expect(within(group).getByText(/Customers get the image you choose when you send, and you can reuse this one/)).toBeInTheDocument()
+    expect(within(group).getByText(/Best shape: wide, about 1\.91:1/)).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/handle/i)
     expect(screen.queryByRole('textbox', { name: /media/i })).not.toBeInTheDocument()
   })
@@ -65,7 +69,7 @@ describe('template header sample upload', () => {
     server.use(
       http.post('/api/v1/templates/media-samples/', async ({ response }) => {
         await gate.promise
-        return response(201).json({ header_handle: '4::secret-handle', header_format: 'IMAGE', mime_type: 'image/png', size: 16 })
+        return response(201).json({ header_handle: '4::secret-handle', header_format: 'IMAGE', mime_type: 'image/png', size: 16, media_id: null, file_name: 'hamper.png' })
       }),
     )
     const { user } = await openBuilder()
@@ -212,8 +216,10 @@ describe('template header sample upload', () => {
     await openBuilder(`${base}/new?from=${diwaliId}`)
 
     const group = await screen.findByRole('group', { name: /^Sample image/ })
-    expect(within(group).getByText('Sample already added')).toBeInTheDocument()
-    expect(within(group).getByLabelText('Replace Sample image')).toBeInTheDocument()
+    // diwali_offer_2026 keeps its sample: the note follows the kept file's size ("178 KB · Sample already added").
+    expect(await within(group).findByText(seedMediaFiles.picture.file_name, {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(within(group).getByText(/Sample already added/)).toBeInTheDocument()
+    expect(within(group).getByLabelText(/^Replace /)).toBeInTheDocument()
     expect(document.body.textContent).not.toContain('ARbDiwaliHamper2026')
     expect(document.body.textContent).not.toMatch(/handle/i)
   })
@@ -224,7 +230,7 @@ describe('template header sample upload', () => {
 
     const group = await screen.findByRole('group', { name: /^Sample image/ })
     expect(within(group).getByText(/Choose a file/)).toBeInTheDocument()
-    expect(within(group).queryByText('Sample already added')).not.toBeInTheDocument()
+    expect(within(group).queryByText(/Sample already added/)).not.toBeInTheDocument()
   })
 
   it('keeps touch targets at 44 px and wraps on a 360 px phone', async () => {
@@ -244,5 +250,66 @@ describe('template header sample upload', () => {
     const row = remove.closest('div.flex-wrap')
     expect(row).not.toBeNull()
     expect(within(row as HTMLElement).getByText('hamper.png').className).toContain('truncate')
+  })
+
+  it('keeps the uploaded sample with the template, for senders to reuse', async () => {
+    let posted: Record<string, unknown> | null = null
+    server.use(
+      http.post('/api/v1/templates/', async ({ request, response }) => {
+        posted = (await request.json()) as Record<string, unknown>
+        return response.untyped(errorResponse(500, 'error', 'unexpected'))
+      }),
+    )
+    acceptUploads()
+    const { user } = await openBuilder()
+    await user.type(screen.getByRole('textbox', { name: /^Name/ }), 'diwali_hampers')
+    await user.click(screen.getByRole('textbox', { name: /^Message text/ }))
+    await user.paste('Our Diwali hampers are here.')
+    await chooseHeader(user, 'Image')
+    await user.upload(fileInput(), png())
+    await screen.findByText('hamper.png')
+    await user.click(screen.getByRole('button', { name: 'Submit for review' }))
+
+    await waitFor(() => expect(posted).not.toBeNull())
+    expect(posted).toMatchObject({ sample_media_id: KEPT_COPY })
+  })
+
+  it('sends no kept copy for a header without a picture, video or document', async () => {
+    let posted: Record<string, unknown> | null = null
+    server.use(
+      http.post('/api/v1/templates/', async ({ request, response }) => {
+        posted = (await request.json()) as Record<string, unknown>
+        return response.untyped(errorResponse(500, 'error', 'unexpected'))
+      }),
+    )
+    acceptUploads()
+    const { user } = await openBuilder()
+    await user.type(screen.getByRole('textbox', { name: /^Name/ }), 'diwali_hampers')
+    await user.click(screen.getByRole('textbox', { name: /^Message text/ }))
+    await user.paste('Our Diwali hampers are here.')
+    await chooseHeader(user, 'Text')
+    await user.type(screen.getByRole('textbox', { name: /^Header text/ }), 'Diwali offer')
+    await user.click(screen.getByRole('button', { name: 'Submit for review' }))
+
+    await waitFor(() => expect(posted).not.toBeNull())
+    expect(posted).toMatchObject({ sample_media_id: null })
+  })
+
+  it('a duplicate links the same kept file and shows it after loading', async () => {
+    let posted: Record<string, unknown> | null = null
+    server.use(
+      http.post('/api/v1/templates/', async ({ request, response }) => {
+        posted = (await request.json()) as Record<string, unknown>
+        return response.untyped(errorResponse(500, 'error', 'unexpected'))
+      }),
+    )
+    const { user } = await openBuilder(`${base}/new?from=${KEPT_SAMPLE_TEMPLATE_ID}`)
+
+    const group = await screen.findByRole('group', { name: /^Sample image/ })
+    expect(await within(group).findByText(seedMediaFiles.picture.file_name, {}, { timeout: 10_000 })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Submit for review' }))
+
+    await waitFor(() => expect(posted).not.toBeNull())
+    expect(posted).toMatchObject({ sample_media_id: seedMediaFiles.picture.id })
   })
 })

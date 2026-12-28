@@ -42,6 +42,8 @@ import {
 import { categoryOptions, EDITABLE_STATUSES, languageOptions } from './lib/constants'
 import { applyTemplateApiError } from './lib/errorPaths'
 import { errorAt, orderedIssues } from './lib/formErrors'
+import { HEADER_IMAGE_TIP, headerImageShapeNote } from '../../../components/app/whatsapp/headerImage'
+import { useHeaderFile } from '../inbox/useHeaderFile'
 import { checkSampleFile, isSampleFormat, sampleAccept, sampleErrorMessage, sampleRules, uploadTemplateSample } from './lib/sample'
 import { BODY_MAX_LENGTH, FOOTER_MAX_LENGTH, HEADER_TEXT_MAX_LENGTH, textLength, variableNumbers } from './lib/validate'
 
@@ -197,12 +199,17 @@ function BuilderForm({ initial, accounts, editing }: BuilderFormProps) {
     sampleScopeRef.current = sampleScope
     setSampleFile(null)
     if (getValues('headerHandle')) setValue('headerHandle', '', { shouldDirty: true })
+    if (getValues('sampleMediaId')) setValue('sampleMediaId', '', { shouldDirty: true })
   }, [sampleScope, getValues, setValue])
 
   const sampleFormat = isSampleFormat(values.headerType) ? values.headerType : null
+  // The kept copy of a saved sample: its name and picture after a reload (none for older templates).
+  const keptSample = useHeaderFile(sampleFormat && values.headerHandle && !sampleFile ? values.sampleMediaId : null)
+  const sampleName = sampleFile?.name ?? keptSample?.name ?? null
+  const sampleUrl = samplePreviewUrl ?? keptSample?.url ?? null
   const preview = previewFromValues(values)
   if (preview.header && sampleFormat && values.headerHandle) {
-    preview.header = { ...preview.header, mediaUrl: samplePreviewUrl, fileName: sampleFile?.name ?? null }
+    preview.header = { ...preview.header, mediaUrl: sampleUrl, fileName: sampleName, fileSize: sampleFile?.size ?? keptSample?.size ?? null }
   }
 
   const nameField = register('name')
@@ -453,13 +460,15 @@ function BuilderForm({ initial, accounts, editing }: BuilderFormProps) {
                       accept={sampleAccept(sampleFormat)}
                       hint={
                         <>
-                          Meta looks at this sample when it reviews the template. Customers don&apos;t get it: you choose the real{' '}
-                          {sampleRules[sampleFormat].noun} each time you send. {sampleRules[sampleFormat].types}.
+                          Meta looks at this sample when it reviews the template. Customers get the {sampleRules[sampleFormat].noun} you
+                          choose when you send, and you can reuse this one. {sampleRules[sampleFormat].types}.
+                          {sampleFormat === 'IMAGE' && ` ${HEADER_IMAGE_TIP}`}
                         </>
                       }
+                      imageNote={sampleFormat === 'IMAGE' ? headerImageShapeNote : undefined}
                       current={
                         values.headerHandle
-                          ? { name: sampleFile?.name ?? `Sample ${sampleRules[sampleFormat].noun}`, size: sampleFile?.size, previewUrl: samplePreviewUrl }
+                          ? { name: sampleName ?? `Sample ${sampleRules[sampleFormat].noun}`, size: sampleFile?.size ?? keptSample?.size, previewUrl: sampleUrl }
                           : null
                       }
                       currentNote={sampleFile ? 'Added for Meta’s review' : 'Sample already added'}
@@ -469,10 +478,12 @@ function BuilderForm({ initial, accounts, editing }: BuilderFormProps) {
                       onUploaded={(result, file) => {
                         setSampleFile(file)
                         setValue('headerHandle', result.header_handle, { shouldDirty: true, shouldValidate: isSubmitted })
+                        setValue('sampleMediaId', result.media_id ?? '', { shouldDirty: true })
                       }}
                       onRemove={() => {
                         setSampleFile(null)
                         setValue('headerHandle', '', { shouldDirty: true, shouldValidate: isSubmitted })
+                        setValue('sampleMediaId', '', { shouldDirty: true })
                       }}
                       describeError={sampleErrorMessage}
                       onBusyChange={setUploading}

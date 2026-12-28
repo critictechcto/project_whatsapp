@@ -32,6 +32,10 @@ export const inboxKeys = {
   members: (workspaceId: string) => keys.custom(workspaceId, 'members'),
   phoneNumbers: (workspaceId: string) => keys.custom(workspaceId, 'phone-numbers'),
   contacts: (workspaceId: string, search: string) => keys.custom(workspaceId, 'contacts', { search }),
+  /** An uploaded file's details (`GET media/{id}/`). Files never change, so these never go stale. */
+  mediaAsset: (workspaceId: string, id: string) => keys.custom(workspaceId, 'media', id),
+  /** An uploaded picture's bytes, for previews. */
+  mediaAssetFile: (workspaceId: string, id: string) => keys.custom(workspaceId, 'media', id, 'file'),
 }
 
 export const conversationPath = '/api/v1/inbox/conversations/{id}/' as const
@@ -44,6 +48,13 @@ export function messageMediaPath(messageId: string) {
 /** Fetches a message's media through the authenticated client. */
 export async function fetchMessageMedia(messageId: string, signal?: AbortSignal): Promise<Blob> {
   const response = await authFetch(new Request(`${env.apiUrl}${messageMediaPath(messageId)}`, { signal }))
+  if (!response.ok) throw await ApiError.fromResponse(response)
+  return response.blob()
+}
+
+/** Fetches an uploaded file (a header file or attachment) through the authenticated client, for previews. */
+export async function fetchMediaAssetFile(assetId: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await authFetch(new Request(`${env.apiUrl}/api/v1/inbox/media/${assetId}/file/`, { signal }))
   if (!response.ok) throw await ApiError.fromResponse(response)
   return response.blob()
 }

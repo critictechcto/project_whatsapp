@@ -45,3 +45,11 @@ def sync_all(self) -> int:
         sync_waba.delay(str(waba_pk))
         count += 1
     return count
+
+
+@shared_task(name="message_templates.sweep_unused_samples")
+def sweep_unused_samples() -> int:
+    """Delete review sample copies never saved with a template and used nowhere (daily)."""
+    from . import sample_files  # imports the inbox app's services
+
+    return sample_files.sweep_unused()

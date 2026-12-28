@@ -176,6 +176,29 @@ export const seedTemplates = [
   },
 ] as const
 
+/**
+ * Files already uploaded to Sharma Sweets' media (inbox `MediaAsset`s), used by the seeded rule and
+ * flow as template header files and attachments, so mock mode shows them after a reload.
+ */
+export const seedMediaFiles = {
+  picture: { id: '9c4f2a10-6b3d-4e8a-9f21-5d7e0c1b2a01', file_name: 'diwali-hamper.jpg', mime_type: 'image/jpeg', size: 182_400 },
+  document: { id: '9c4f2a10-6b3d-4e8a-9f21-5d7e0c1b2a02', file_name: 'diwali-price-list.pdf', mime_type: 'application/pdf', size: 248_320 },
+  video: { id: '9c4f2a10-6b3d-4e8a-9f21-5d7e0c1b2a03', file_name: 'gift-box-unboxing.mp4', mime_type: 'video/mp4', size: 3_145_728 },
+} as const
+
+/** diwali_offer_2026 (templates/mocks.ts): an approved template with a picture header. */
+export const KEPT_SAMPLE_TEMPLATE_ID = 'a4e1c3b5-7d9f-4b2a-8c6e-0f1a2b3c4d56'
+
+/**
+ * The kept review sample of a demo template (`sample_media`), offered to senders as "Use the
+ * template's picture". diwali_offer_2026 and diwali_early_access (which the demo campaigns use)
+ * have one; the others were synced from Meta or made before samples were kept.
+ */
+export function seedTemplateSample(templateId: string) {
+  const file = templateId === KEPT_SAMPLE_TEMPLATE_ID || templateId === seedTemplates[1].id ? seedMediaFiles.picture : null
+  return file ? { id: file.id, file_name: file.file_name, mime_type: file.mime_type, size: file.size } : null
+}
+
 export const seedTags = [
   { id: 'c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e61', name: 'Regular customer', color: '#1d7f55', created_at: daysAgo(80) },
   { id: 'c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e62', name: 'Diwali 2026', color: '#a3461f', created_at: daysAgo(20) },

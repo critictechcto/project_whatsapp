@@ -8,8 +8,8 @@ The Resumable Upload API accepts PDF, JPEG, PNG and MP4
 (https://developers.facebook.com/docs/graph-api/guides/upload). The sample is only for review:
 the media sent to customers is chosen when sending, and the handle is not a media id.
 
-Nothing is stored: the file is checked, passed to Meta and dropped; only Meta's handle is kept, in
-the template's components.
+The file is checked and passed to Meta; Meta's handle goes in the template's components. After
+Meta accepts it, ``sample_files.keep`` stores a private copy that senders may choose to reuse.
 
 The type is read from the file's first bytes, never from its name or the browser's type. The
 request body over the cap gets a 413 before Django copies it (``common.upload_limits``; a real

@@ -1539,6 +1539,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/inbox/media/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description An uploaded file's name, type and size (any member), so the dashboard can show a saved header file again after a reload. */
+        get: operations["inbox_media_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inbox/media/{id}/file/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Stream the uploaded file, for previews in the dashboard. It needs the access token, so fetch it as a blob: there is no public or expiring link to refresh. */
+        get: operations["inbox_media_file_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/inbox/messages/{id}/media/": {
         parameters: {
             query?: never;
@@ -3979,6 +4013,12 @@ export interface components {
             mime_type: string;
             /** @description Bytes. */
             size: number;
+            /**
+             * Format: uuid
+             * @description The kept copy (an inbox file): send it as sample_media_id when saving the template, so senders can reuse it. Null if it couldn't be kept.
+             */
+            media_id: string | null;
+            file_name: string;
         };
         /** @description A sample file for the review of a template's IMAGE, VIDEO or DOCUMENT header. */
         MediaSampleUploadRequest: {
@@ -4162,6 +4202,8 @@ export interface components {
             components: {
                 [key: string]: unknown;
             }[];
+            /** @description The kept copy of the review sample, or null (synced from Meta, made before samples were kept, or no picture, video or document header). */
+            readonly sample_media: components["schemas"]["SampleMedia"] | null;
             /** Format: date-time */
             readonly submitted_at: string | null;
             /** Format: date-time */
@@ -4196,6 +4238,11 @@ export interface components {
             components: {
                 [key: string]: unknown;
             }[];
+            /**
+             * Format: uuid
+             * @description The media_id from POST /api/v1/templates/media-samples/ to keep with the template; null unlinks it (the file itself is kept). An id that isn't a file of this workspace (deleted meanwhile, or another workspace's) also unlinks: it never links.
+             */
+            sample_media_id?: string | null;
         };
         /**
          * @description * `DRAFT` - Draft
@@ -5328,6 +5375,11 @@ export interface components {
             components?: {
                 [key: string]: unknown;
             }[];
+            /**
+             * Format: uuid
+             * @description The media_id from POST /api/v1/templates/media-samples/ to keep with the template; null unlinks it (the file itself is kept). An id that isn't a file of this workspace (deleted meanwhile, or another workspace's) also unlinks: it never links.
+             */
+            sample_media_id?: string | null;
         };
         PatchedOfferCodeRequest: {
             code?: string;
@@ -5891,6 +5943,18 @@ export interface components {
          * @enum {string}
          */
         RoleEnum: "owner" | "admin" | "agent" | "viewer";
+        /** @description The stored copy of a template's review sample, offered to senders. */
+        SampleMedia: {
+            /**
+             * Format: uuid
+             * @description Use as a header file id when sending.
+             */
+            readonly id: string;
+            readonly file_name: string;
+            readonly mime_type: string;
+            /** @description Bytes. */
+            readonly size: number;
+        };
         ScheduledPlan: {
             /** @description Plan slug. */
             readonly plan_id: string;
@@ -9685,6 +9749,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MediaAsset"];
+                };
+            };
+        };
+    };
+    inbox_media_retrieve: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaAsset"];
+                };
+            };
+        };
+    };
+    inbox_media_file_retrieve: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
                 };
             };
         };

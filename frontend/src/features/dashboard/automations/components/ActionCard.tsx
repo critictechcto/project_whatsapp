@@ -18,7 +18,8 @@ import { VariableSourceFields } from '../../campaigns/components/VariableSourceF
 import { defaultBodySource } from '../../campaigns/variables'
 import { useTagOptions, useTemplate } from '../../campaigns/wizard/queries'
 import { HeaderFileField } from '../../inbox/components/HeaderFileField'
-import { headerFileFormat } from '../../inbox/headerFile'
+import { headerFileFormat, headerPreviewOf } from '../../inbox/headerFile'
+import { useHeaderFile } from '../../inbox/useHeaderFile'
 import { actionLabels, useCollections, useMembers, type AutomationActionType } from '../api'
 import { useFlows } from '../flows/api'
 import {
@@ -98,6 +99,7 @@ export function ActionCard({ index, count, onMove, onRemove, readOnly }: ActionC
   const type = useWatch({ control, name: `actions.${index}.type` })
   const text = useWatch({ control, name: `actions.${index}.text` })
   const templateId = useWatch({ control, name: `actions.${index}.template_id` })
+  const headerMediaId = useWatch({ control, name: `actions.${index}.header_media_id` })
   const yesLabel = useWatch({ control, name: `actions.${index}.yes_label` })
   const noLabel = useWatch({ control, name: `actions.${index}.no_label` })
   const tags = useTagOptions(workspaceId)
@@ -108,6 +110,7 @@ export function ActionCard({ index, count, onMove, onRemove, readOnly }: ActionC
   const position = index + 1
   const bodyNames = type === 'send_template' && template.data ? templateVariables(template.data).body.names : []
   const fileFormat = type === 'send_template' ? headerFileFormat(template.data) : null
+  const headerFile = useHeaderFile(fileFormat ? headerMediaId : null)
 
   return (
     <li className="rounded-xl border border-line bg-card">
@@ -172,6 +175,7 @@ export function ActionCard({ index, count, onMove, onRemove, readOnly }: ActionC
               <TemplatePicker
                 value={templateId || null}
                 disabled={readOnly}
+                headerPreview={headerPreviewOf(headerFile)}
                 onChange={(selected) => {
                   setValue(`actions.${index}.template_id`, selected?.id ?? '', { shouldDirty: true, shouldValidate: isSubmitted })
                   setValue(`actions.${index}.header_media_id`, '', { shouldDirty: true })
@@ -194,6 +198,7 @@ export function ActionCard({ index, count, onMove, onRemove, readOnly }: ActionC
                     onChange={(id) => field.onChange(id ?? '')}
                     disabled={readOnly}
                     error={actionErrors?.header_media_id?.message}
+                    templateSample={template.data?.sample_media}
                   />
                 )}
               />

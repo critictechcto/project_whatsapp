@@ -36,6 +36,8 @@ type MediaUploadFieldProps<T> = {
   /** Plain words for a failed upload. */
   describeError: (error: unknown) => string
   onBusyChange?: (busy: boolean) => void
+  /** For pictures: a gentle note from the attached picture's natural size (e.g. a square header). Never blocks. */
+  imageNote?: (size: { width: number; height: number }) => ReactNode | null
 }
 
 const kindIcons = { image: Image, video: Video, document: FileText }
@@ -64,6 +66,7 @@ export function MediaUploadField<T>({
   onRemove,
   describeError,
   onBusyChange,
+  imageNote,
 }: MediaUploadFieldProps<T>) {
   const generatedId = useId()
   const id = inputId ?? `${generatedId}-file`
@@ -74,6 +77,7 @@ export function MediaUploadField<T>({
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState('')
   const [dragging, setDragging] = useState(false)
+  const [imageSize, setImageSize] = useState<{ url: string; width: number; height: number } | null>(null)
   const controllerRef = useRef<AbortController | null>(null)
   const busyRef = useRef(onBusyChange)
   useEffect(() => {
@@ -157,6 +161,8 @@ export function MediaUploadField<T>({
   }
 
   const shownError = uploadError ?? error ?? null
+  const shapeNote =
+    imageNote && !progress && kind === 'image' && current?.previewUrl && imageSize?.url === current.previewUrl ? imageNote(imageSize) : null
   const describedBy = [hint ? hintId : null, shownError ? errorId : null].filter(Boolean).join(' ') || undefined
   const Icon = kindIcons[kind]
 
@@ -224,7 +230,15 @@ export function MediaUploadField<T>({
           onDrop={onDrop}
         >
           {current.previewUrl && kind === 'image' ? (
-            <img src={current.previewUrl} alt={`Preview of ${current.name}`} className="size-14 shrink-0 rounded-md border border-line object-cover" />
+            <img
+              src={current.previewUrl}
+              alt={`Preview of ${current.name}`}
+              className="size-14 shrink-0 rounded-md border border-line object-cover"
+              onLoad={(event) => {
+                const { naturalWidth: width, naturalHeight: height } = event.currentTarget
+                if (current.previewUrl) setImageSize({ url: current.previewUrl, width, height })
+              }}
+            />
           ) : (
             <span className="grid size-14 shrink-0 place-items-center rounded-md bg-ink/5 text-muted">
               <Icon className="size-6" aria-hidden="true" />
@@ -278,6 +292,7 @@ export function MediaUploadField<T>({
         </label>
       )}
 
+      {shapeNote && <p className="text-[13px] text-amber">{shapeNote}</p>}
       {hint && (
         <p id={hintId} className="text-[13px] text-muted">
           {hint}

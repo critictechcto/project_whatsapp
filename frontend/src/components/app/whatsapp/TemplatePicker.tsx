@@ -6,7 +6,7 @@ import type { MessageTemplate, TemplateCategory, TemplateStatus } from '../../..
 import { useWorkspace } from '../../../lib/workspace'
 import { Combobox } from '../Combobox'
 import { StatusBadge } from '../StatusBadge'
-import { templatePreview } from './template'
+import { templatePreview, type HeaderFilePreview, type PreviewMessage } from './template'
 import { templateKeys } from './templateKeys'
 import { WhatsAppMessagePreview } from './WhatsAppMessagePreview'
 
@@ -23,6 +23,8 @@ type TemplatePickerProps = {
   status?: TemplateStatus
   category?: TemplateCategory
   showPreview?: boolean
+  /** The file chosen for a picture, video or document header, shown in the preview. */
+  headerPreview?: HeaderFilePreview
   disabled?: boolean
   id?: string
   'aria-describedby'?: string
@@ -30,8 +32,21 @@ type TemplatePickerProps = {
   'aria-label'?: string
 }
 
+function withHeaderPreview(message: PreviewMessage, header: HeaderFilePreview | undefined): PreviewMessage {
+  return message.header && header ? { ...message, header: { ...message.header, ...header } } : message
+}
+
 /** Searchable list of the workspace's templates with a preview of the selection. */
-export function TemplatePicker({ value, onChange, status = 'APPROVED', category, showPreview = true, disabled, ...aria }: TemplatePickerProps) {
+export function TemplatePicker({
+  value,
+  onChange,
+  status = 'APPROVED',
+  category,
+  showPreview = true,
+  headerPreview,
+  disabled,
+  ...aria
+}: TemplatePickerProps) {
   const { workspaceId } = useWorkspace()
   const [search, setSearch] = useState('')
 
@@ -88,7 +103,7 @@ export function TemplatePicker({ value, onChange, status = 'APPROVED', category,
             <span>{selectedTemplate.language}</span>
             <StatusBadge status={selectedTemplate.status} />
           </div>
-          <WhatsAppMessagePreview message={templatePreview(selectedTemplate)} />
+          <WhatsAppMessagePreview message={withHeaderPreview(templatePreview(selectedTemplate), headerPreview)} />
         </div>
       )}
     </div>

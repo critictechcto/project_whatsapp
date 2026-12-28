@@ -6,7 +6,7 @@
 import type { MessageTemplate } from '../../../api/types'
 import { findComponent, fillVariables } from '../../../components/app/whatsapp/template'
 import { db, type Mutable } from '../../../mocks/db'
-import { ids, indianMobile, indianName, seedPhoneNumber, seedTemplates } from '../../../mocks/seed'
+import { ids, indianMobile, indianName, seedMediaFiles, seedPhoneNumber, seedTemplates } from '../../../mocks/seed'
 import { apiUrl } from '../../../mocks/utils'
 import type { Conversation, ConversationNote, MediaAsset, Message, MessageStatus, MessageType, UserSummary } from './api'
 
@@ -609,6 +609,16 @@ function build(): InboxMockState {
       },
       specs,
     )
+  }
+
+  // Header files and attachments already uploaded (used by the seeded rule and flow).
+  for (const file of Object.values(seedMediaFiles)) {
+    const blob = file.mime_type.startsWith('image/')
+      ? placeholderImage('Diwali hamper')
+      : file.mime_type === 'application/pdf'
+        ? placeholderDocument(file.file_name)
+        : new Blob([new Uint8Array(32)], { type: file.mime_type })
+    state.uploads.set(file.id, { asset: { ...file, created_at: iso(3 * DAY) }, blob, workspaceId: ids.sharmaSweets })
   }
 
   return state

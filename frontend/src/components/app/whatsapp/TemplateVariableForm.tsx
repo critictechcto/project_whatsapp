@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import type { MessageTemplate } from '../../../api/types'
 import { Field } from '../Field'
 import { Input } from '../Input'
-import { templatePreview, templateVariables, type TemplateVariableValues } from './template'
+import { templatePreview, templateVariables, type HeaderFilePreview, type TemplateVariableValues } from './template'
 import { WhatsAppMessagePreview } from './WhatsAppMessagePreview'
 
 type TemplateVariableFormProps = {
@@ -16,7 +16,7 @@ type TemplateVariableFormProps = {
   /** The upload for a picture, video or document header, shown above the variables. */
   headerField?: ReactNode
   /** The header file for the preview (a picture URL or a file name). */
-  headerPreview?: { mediaUrl?: string | null; fileName?: string | null }
+  headerPreview?: HeaderFilePreview
 }
 
 function withHeaderPreview(message: ReturnType<typeof templatePreview>, header: TemplateVariableFormProps['headerPreview']) {

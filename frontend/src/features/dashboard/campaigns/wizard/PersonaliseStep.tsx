@@ -7,6 +7,7 @@ import { Notice } from '../components/Notice'
 import { VariableSourceFields } from '../components/VariableSourceFields'
 import { HeaderFileField } from '../../inbox/components/HeaderFileField'
 import { headerFileFormat, withHeaderFile } from '../../inbox/headerFile'
+import { useHeaderFile } from '../../inbox/useHeaderFile'
 import type { VariableSource } from '../api'
 import { previewValues, type SampleContact } from '../variables'
 import type { WizardValues } from '../wizardSchema'
@@ -23,6 +24,8 @@ export function PersonaliseStep() {
   const template = useTemplate(workspaceId, templateId || undefined)
   const contacts = useContactOptions(workspaceId, '')
   const [sampleId, setSampleId] = useState('')
+  // A saved campaign keeps the file's id only; its name and picture are read again after a reload.
+  const headerFile = useHeaderFile(headerFileFormat(template.data) && mapping?.header?.source === 'media' ? mapping.header.value : null)
 
   if (template.isError) return <Notice tone="error">{errorMessage(template.error)}</Notice>
   if (!template.data) return <Skeleton className="h-48 w-full" />
@@ -75,6 +78,7 @@ export function PersonaliseStep() {
                   value={headerFileId}
                   onChange={(id) => field.onChange({ source: 'media', value: id ?? '', fallback: '' })}
                   error={mappingErrors?.header?.value?.message}
+                  templateSample={template.data.sample_media}
                 />
               </div>
             )}
@@ -144,7 +148,7 @@ export function PersonaliseStep() {
             placeholder={contacts.data?.length ? undefined : 'No contacts yet'}
           />
         </Field>
-        <WhatsAppMessagePreview message={withHeaderFile(templatePreview(template.data, previewValues(mapping, sample)), headerFileId)} framed />
+        <WhatsAppMessagePreview message={withHeaderFile(templatePreview(template.data, previewValues(mapping, sample)), headerFile)} framed />
       </aside>
     </div>
   )

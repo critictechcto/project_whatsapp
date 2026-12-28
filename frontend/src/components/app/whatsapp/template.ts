@@ -109,9 +109,25 @@ export function toSendParams(values: TemplateVariableValues): {
   }
 }
 
+/** A template header in a preview, with the file chosen for it (if any). */
+export type HeaderPreview = {
+  format: string
+  text?: string | null
+  mediaUrl?: string | null
+  fileName?: string | null
+  fileSize?: number | null
+  loading?: boolean
+}
+
+/** The file shown in a media header's preview (a picture URL, or a file name and size). */
+export type HeaderFilePreview = Pick<HeaderPreview, 'mediaUrl' | 'fileName' | 'fileSize' | 'loading'>
+
 export type PreviewMessage = {
-  /** `mediaUrl` shows a picture for IMAGE headers; `fileName` labels VIDEO and DOCUMENT ones. */
-  header?: { format: string; text?: string | null; mediaUrl?: string | null; fileName?: string | null }
+  /**
+   * `mediaUrl` shows a picture for IMAGE headers; `fileName` (and `fileSize`) label VIDEO and
+   * DOCUMENT ones. `loading` while a saved file's details or picture are still on their way.
+   */
+  header?: HeaderPreview
   body: string
   footer?: string | null
   buttons?: { type: string; text: string }[]

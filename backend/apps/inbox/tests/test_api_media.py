@@ -7,7 +7,7 @@ from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from apps.inbox import media
-from apps.inbox.factories import ConversationFactory, MessageFactory
+from apps.inbox.factories import ConversationFactory, MediaAssetFactory, MessageFactory
 from apps.inbox.models import MediaAsset, Message
 from common.roles import Role
 from common.testing import assert_tenant_isolated, make_api_client
@@ -315,3 +315,94 @@ def test_uploads_are_throttled_per_member(auth_client, monkeypatch):
 
     assert statuses == [201, 201, 429]
     assert other == 201  # another member has their own allowance
+
+
+# --- Uploaded files: details and preview stream -------------------------------------------------
+
+
+def asset_url(asset, suffix: str = "") -> str:
+    return f"/api/v1/inbox/media/{asset.pk}/{suffix}"
+
+
+def stored_asset(workspace, content, **fields):
+    fields.setdefault("mime_type", "image/jpeg")
+    fields.setdefault("file_name", "diwali-hamper.jpg")
+    return MediaAssetFactory(
+        workspace=workspace,
+        file=ContentFile(content, name="stored.bin"),
+        size=len(content),
+        **fields,
+    )
+
+
+def test_viewer_reads_an_uploaded_files_details(auth_client, workspace):
+    asset = stored_asset(workspace, JPEG)
+
+    response = auth_client(Role.VIEWER).get(asset_url(asset))
+
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert set(body) == {"id", "mime_type", "file_name", "size", "created_at"}
+    assert (body["id"], body["mime_type"], body["file_name"], body["size"]) == (
+        str(asset.pk),
+        "image/jpeg",
+        "diwali-hamper.jpg",
+        len(JPEG),
+    )
+
+
+def test_viewer_streams_an_uploaded_picture_inline(auth_client, workspace):
+    asset = stored_asset(workspace, JPEG)
+
+    response = auth_client(Role.VIEWER).get(asset_url(asset, "file/"))
+
+    assert response.status_code == 200
+    assert body_of(response) == JPEG
+    assert response["Content-Type"] == "image/jpeg"
+    assert response["Content-Disposition"] == 'inline; filename="diwali-hamper.jpg"'
+    assert response["X-Content-Type-Options"] == "nosniff"
+    assert "sandbox" in response["Content-Security-Policy"]
+    assert response["Cache-Control"] == "private, no-cache"
+
+
+def test_uploaded_documents_stream_as_attachments(auth_client, workspace):
+    asset = stored_asset(workspace, PDF, mime_type="application/pdf", file_name="price-list.pdf")
+
+    response = auth_client(Role.VIEWER).get(asset_url(asset, "file/"))
+
+    assert response.status_code == 200
+    assert response["Content-Disposition"] == 'attachment; filename="price-list.pdf"'
+
+
+def test_a_missing_uploaded_file_is_404(auth_client, workspace):
+    asset = stored_asset(workspace, JPEG)
+    asset.file.storage.delete(asset.file.name)
+    client = auth_client(Role.VIEWER)
+
+    assert client.get(asset_url(asset, "file/")).status_code == 404
+    assert client.get(f"/api/v1/inbox/media/{uuid.uuid4()}/").status_code == 404
+    assert client.get("/api/v1/inbox/media/not-a-uuid/file/").status_code == 404
+
+
+def test_uploaded_files_are_tenant_isolated(auth_client, other_workspace):
+    foreign = stored_asset(other_workspace, JPEG)
+    client = auth_client(Role.ADMIN)
+
+    assert_tenant_isolated(client, object_id=foreign.pk, detail_url=asset_url(foreign))
+    assert_tenant_isolated(client, object_id=foreign.pk, detail_url=asset_url(foreign, "file/"))
+
+
+def test_reading_uploaded_files_is_not_throttled(auth_client, workspace, monkeypatch):
+    from django.core.cache import cache
+
+    from apps.inbox.views import MediaUploadThrottle
+
+    cache.clear()
+    monkeypatch.setattr(MediaUploadThrottle, "rate", "1/hour")
+    asset = stored_asset(workspace, JPEG)
+    client = auth_client(Role.VIEWER)
+
+    statuses = [client.get(asset_url(asset)).status_code for _ in range(3)]
+    cache.clear()
+
+    assert statuses == [200, 200, 200]

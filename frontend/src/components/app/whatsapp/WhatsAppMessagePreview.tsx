@@ -1,7 +1,8 @@
 import { Fragment, type ReactNode } from 'react'
-import { Check, CheckCheck, Clock, CornerUpLeft, ExternalLink, FileText, Image, MapPin, Phone, Video } from 'lucide-react'
+import { Check, CheckCheck, Clock, CornerUpLeft, ExternalLink, FileText, Image, MapPin, Phone, Play, Video } from 'lucide-react'
 import { cn } from '../../../lib/cn'
-import type { PreviewMessage } from './template'
+import { formatFileSize } from '../mediaUpload'
+import type { HeaderPreview, PreviewMessage } from './template'
 
 export type DeliveryStatus = 'queued' | 'sending' | 'sent' | 'delivered' | 'read' | 'failed'
 
@@ -63,6 +64,72 @@ const buttonIcons: Record<string, ReactNode> = {
   QUICK_REPLY: <CornerUpLeft className="size-3.5" aria-hidden="true" />,
 }
 
+// Header pictures are cropped to the shape we recommend (`HEADER_IMAGE_RATIO`, 1.91:1).
+const MEDIA_FRAME = 'm-1 mb-0 block aspect-[1.91/1] w-[calc(100%-0.5rem)] rounded-md'
+
+/** "PDF" from "price-list.pdf"; documents without a usable extension are labelled as PDFs. */
+function documentKind(fileName: string | null | undefined) {
+  const extension = fileName?.match(/\.([a-z0-9]{1,5})$/i)?.[1]
+  return extension ? extension.toUpperCase() : 'PDF'
+}
+
+/** The picture, video or document at the top of a template message, as WhatsApp shows it. */
+function MediaHeader({ header }: { header: HeaderPreview }) {
+  const { format, mediaUrl, fileName, fileSize, loading } = header
+  if (format === 'IMAGE' && mediaUrl) {
+    return <img src={mediaUrl} alt={fileName ? `Header picture: ${fileName}` : 'Header picture'} className={cn(MEDIA_FRAME, 'object-cover')} />
+  }
+  if (format === 'VIDEO') {
+    return (
+      <div
+        role="img"
+        aria-label={fileName ? `Header video: ${fileName}` : 'Header video'}
+        className={cn(MEDIA_FRAME, 'relative overflow-hidden bg-[#1d2723]', loading && 'animate-pulse')}
+      >
+        <span className="absolute inset-0 grid place-items-center">
+          <span className="grid size-11 place-items-center rounded-full bg-black/45 text-white">
+            <Play className="size-5 translate-x-px fill-current" aria-hidden="true" />
+          </span>
+        </span>
+        {fileName && (
+          <span className="absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-black/40 px-2 py-1 text-[11px] text-white">
+            <Video className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate">{fileName}</span>
+            {fileSize ? <span className="shrink-0 text-white/80">{formatFileSize(fileSize)}</span> : null}
+          </span>
+        )}
+      </div>
+    )
+  }
+  if (format === 'DOCUMENT') {
+    const kind = documentKind(fileName)
+    return (
+      <div
+        role="img"
+        aria-label={fileName ? `Header document: ${fileName}` : 'Header document'}
+        className={cn('m-1 mb-0 flex items-center gap-2.5 rounded-md bg-ink/[0.06] p-2.5', loading && 'animate-pulse')}
+      >
+        <span className="relative grid h-10 w-8 shrink-0 place-items-center rounded-sm border border-ink/10 bg-white text-ink/40">
+          <FileText className="size-4" aria-hidden="true" />
+          <span className="absolute -bottom-1 -left-1 rounded-sm bg-[#d0473a] px-1 font-mono text-[8.5px] font-semibold leading-tight text-white">
+            {kind}
+          </span>
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] font-medium text-ink">{fileName || 'Document'}</span>
+          <span className="block text-[11px] text-muted">{[kind, fileSize ? formatFileSize(fileSize) : null].filter(Boolean).join(' · ')}</span>
+        </span>
+      </div>
+    )
+  }
+  // A picture that isn't loaded (yet), or a location.
+  return (
+    <div className={cn(MEDIA_FRAME, 'grid place-items-center bg-ink/10 p-2 text-ink/50', loading && 'animate-pulse')}>
+      {mediaIcons[format] ?? mediaIcons.DOCUMENT}
+    </div>
+  )
+}
+
 export function StatusTicks({ status }: { status: DeliveryStatus }) {
   if (status === 'queued' || status === 'sending') return <Clock className="size-3" aria-label="Sending" />
   if (status === 'sent') return <Check className="size-3" aria-label="Sent" />
@@ -98,17 +165,7 @@ export function WhatsAppMessagePreview({
           outgoing ? 'rounded-tr-sm bg-bubble' : 'rounded-tl-sm bg-white',
         )}
       >
-        {header && header.format === 'IMAGE' && header.mediaUrl ? (
-          <img src={header.mediaUrl} alt="Header image" className="m-1 mb-0 block aspect-[16/9] w-[calc(100%-0.5rem)] rounded-md object-cover" />
-        ) : (
-          header &&
-          header.format !== 'TEXT' && (
-            <div className="m-1 mb-0 grid aspect-[16/9] place-items-center gap-1 rounded-md bg-ink/10 p-2 text-ink/50">
-              {mediaIcons[header.format] ?? mediaIcons.DOCUMENT}
-              {header.fileName && <span className="max-w-full truncate text-[11px] text-ink/70">{header.fileName}</span>}
-            </div>
-          )
-        )}
+        {header && header.format !== 'TEXT' && <MediaHeader header={header} />}
         {header?.format === 'TEXT' && header.text && (
           <p className="px-2.5 pt-2 font-semibold text-ink">{withPlaceholders(header.text, 'h')}</p>
         )}
