@@ -55,7 +55,8 @@ function ShellFrame({ children }: { children: ReactNode }) {
   const navigating = useSlowNavigation()
 
   return (
-    <div className="flex min-h-dvh bg-paper">
+    // The demo banner sits above the shell: full height minus the banner, so short pages don't scroll.
+    <div className="flex min-h-[calc(100dvh-var(--demo-banner-height,0px))] bg-paper">
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[80] focus:rounded-md focus:bg-card focus:px-3 focus:py-2 focus:text-sm"
