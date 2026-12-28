@@ -4,6 +4,7 @@
  * server's publish checks stay the source of truth.
  */
 import { z } from 'zod'
+import { offerCodeError } from '../../../../../components/app/whatsapp/template'
 import { variableSourceSchema } from '../../../campaigns/wizardSchema'
 import type { FlowNodeType } from '../api'
 import { ID_PATTERN } from './ids'
@@ -193,6 +194,14 @@ export const configSchemas: Record<FlowNodeType, z.ZodType<NodeConfig>> = {
     body_params: z.array(variableSourceSchema),
     // The uploaded file for a picture, video or document header (inbox media id).
     header_media_id: z.string().optional(),
+    // The offer code for a template with a copy-code button: one fixed code for everyone.
+    coupon_code: z
+      .string()
+      .optional()
+      .superRefine((value, ctx) => {
+        const problem = value?.trim() ? offerCodeError(value.trim()) : null
+        if (problem) ctx.addIssue({ code: 'custom', message: problem })
+      }),
   }),
   send_store: z
     .object({ kind: z.enum(['shop_menu', 'catalog', 'collection']), collection_id: z.string().optional() })

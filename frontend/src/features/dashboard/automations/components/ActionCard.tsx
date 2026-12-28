@@ -18,6 +18,8 @@ import { VariableSourceFields } from '../../campaigns/components/VariableSourceF
 import { defaultBodySource } from '../../campaigns/variables'
 import { useTagOptions, useTemplate } from '../../campaigns/wizard/queries'
 import { HeaderFileField } from '../../inbox/components/HeaderFileField'
+import { automationTemplateProblem, offerCodeButton } from './offerCode'
+import { OfferCodeField } from './OfferCodeField'
 import { headerFileFormat, headerPreviewOf } from '../../inbox/headerFile'
 import { useHeaderFile } from '../../inbox/useHeaderFile'
 import { actionLabels, useCollections, useMembers, type AutomationActionType } from '../api'
@@ -110,6 +112,7 @@ export function ActionCard({ index, count, onMove, onRemove, readOnly }: ActionC
   const position = index + 1
   const bodyNames = type === 'send_template' && template.data ? templateVariables(template.data).body.names : []
   const fileFormat = type === 'send_template' ? headerFileFormat(template.data) : null
+  const offerCode = type === 'send_template' && template.data ? offerCodeButton(template.data) : undefined
   const headerFile = useHeaderFile(fileFormat ? headerMediaId : null)
 
   return (
@@ -175,10 +178,12 @@ export function ActionCard({ index, count, onMove, onRemove, readOnly }: ActionC
               <TemplatePicker
                 value={templateId || null}
                 disabled={readOnly}
+                problemFor={automationTemplateProblem}
                 headerPreview={headerPreviewOf(headerFile)}
                 onChange={(selected) => {
                   setValue(`actions.${index}.template_id`, selected?.id ?? '', { shouldDirty: true, shouldValidate: isSubmitted })
                   setValue(`actions.${index}.header_media_id`, '', { shouldDirty: true })
+                  setValue(`actions.${index}.coupon_code`, '', { shouldDirty: true })
                   setValue(
                     `actions.${index}.body_params`,
                     selected ? templateVariables(selected).body.names.map((_, position) => defaultBodySource(position)) : [],
@@ -201,6 +206,15 @@ export function ActionCard({ index, count, onMove, onRemove, readOnly }: ActionC
                     templateSample={template.data?.sample_media}
                   />
                 )}
+              />
+            )}
+            {offerCode && (
+              <OfferCodeField
+                buttonText={offerCode.text}
+                example={offerCode.example}
+                error={actionErrors?.coupon_code?.message}
+                disabled={readOnly}
+                {...register(`actions.${index}.coupon_code`)}
               />
             )}
             {bodyNames.map((name, position) => (
