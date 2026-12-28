@@ -61,7 +61,7 @@ function Disclosure({ label, icon, children }: { label: string; icon: ReactNode;
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
-        className={cn(actionRow, 'cursor-pointer hover:bg-ink/[0.03]')}
+        className={cn(actionRow, 'cursor-pointer hover:bg-ink/[0.03] pointer-coarse:min-h-11')}
       >
         {icon}
         {label}

@@ -12,8 +12,10 @@ export function Checkbox({ label, description, className, id, ref, ...props }: C
   const inputId = id ?? autoId
   const descriptionId = description ? `${inputId}-description` : undefined
 
+  // On a coarse pointer the row is at least 44 px tall and the label's `::after` covers all of it, so a
+  // tap anywhere on the row (box, text or description) toggles the box. Mouse layouts are unchanged.
   return (
-    <div className={cn('flex items-start gap-2.5', className)}>
+    <div className={cn('relative flex items-start gap-2.5 pointer-coarse:py-3', className)}>
       <input
         ref={ref}
         id={inputId}
@@ -23,7 +25,7 @@ export function Checkbox({ label, description, className, id, ref, ...props }: C
         {...props}
       />
       <div className="text-sm leading-5">
-        <label htmlFor={inputId} className="cursor-pointer text-ink">
+        <label htmlFor={inputId} className="cursor-pointer text-ink pointer-coarse:after:absolute pointer-coarse:after:inset-0">
           {label}
         </label>
         {description && (
