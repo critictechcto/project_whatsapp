@@ -1145,6 +1145,8 @@ def end_cancelled_autopay(*, now: datetime | None = None) -> dict[str, int]:
         "expired": 0,
         "unchanged": 0,
         "deferred": 0,
+        "period_recorded": 0,
+        "period_unknown": 0,
     }
     client = razorpay.get_razorpay_client()
     due = AutopayCheckout.objects.filter(
@@ -1203,6 +1205,21 @@ def end_cancelled_autopay(*, now: datetime | None = None) -> dict[str, int]:
             now=now,
         ):
             counts["changed"] += 1
+
+    # An active auto-pay plan with no period end (older code, or a Razorpay entity without
+    # dates) is never seen by the safety net below: Razorpay's running period is recorded when
+    # it shows one paid. Nothing else changes here; access is never ended by this step.
+    for subscription_pk in Subscription.objects.filter(
+        Q(provider=BillingProvider.RAZORPAY) | Q(provider=""),
+        status=Status.ACTIVE,
+        prepaid=False,
+        razorpay_subscription_id__isnull=False,
+        current_period_end__isnull=True,
+    ).values_list("pk", flat=True):
+        try:
+            counts[_record_missing_period(subscription_pk, now)] += 1
+        except Exception:
+            logger.exception("Recording the period of %s failed", subscription_pk)
 
     # Safety net: an auto-pay period that ended over 2 hours ago with no renewal recorded (its
     # webhooks may never come) is checked at Razorpay. A newer paid cycle is recorded; anything
@@ -1341,6 +1358,55 @@ def _check_overdue(subscription_pk, now: datetime) -> str:
         subscription.save()
         logger.warning("Auto-pay %s overdue with no renewal recorded; grace started", razorpay_id)
         return "grace"
+
+
+def _record_missing_period(subscription_pk, now: datetime) -> str:
+    """An active auto-pay plan without a period end (see ``end_cancelled_autopay``): Razorpay's
+    running period is recorded when Razorpay shows it paid (``active`` with a paid cycle,
+    ending in the future), so the usual renewal checks apply from its end. Anything else is
+    left as it is and logged for the owner: this never ends or shortens access. Returns the
+    count key."""
+    subscription = Subscription.objects.get(pk=subscription_pk)
+    razorpay_id = subscription.razorpay_subscription_id
+    try:
+        remote = razorpay.get_razorpay_client().fetch_subscription(razorpay_id)
+    except razorpay.RazorpayError as exc:
+        logger.warning("Could not fetch %s to record its period: %s", razorpay_id, exc)
+        return "period_unknown"
+    start = services.timestamp_to_datetime(remote.get("current_start"))
+    end = services.timestamp_to_datetime(remote.get("current_end"))
+    paid_count = remote.get("paid_count")
+    paid = (
+        remote.get("status") == "active"
+        and isinstance(paid_count, int)
+        and not isinstance(paid_count, bool)
+        and paid_count >= 1
+    )
+    if not paid or end is None or end <= now or (start is not None and start >= end):
+        logger.error(
+            "Active auto-pay %s of workspace %s has no period end, and Razorpay shows no paid "
+            "period running (status %r, paid_count %r, current_end %r): left for the owner",
+            razorpay_id,
+            subscription.workspace_id,
+            remote.get("status"),
+            paid_count,
+            remote.get("current_end"),
+        )
+        return "period_unknown"
+    with transaction.atomic():
+        locked = services.get_subscription(subscription.workspace, for_update=True)
+        if (
+            locked.status != Status.ACTIVE
+            or locked.razorpay_subscription_id != razorpay_id
+            or locked.current_period_end is not None
+        ):
+            return "unchanged"
+        if start is not None:
+            locked.current_period_start = start
+        locked.current_period_end = end
+        locked.save(update_fields=["current_period_start", "current_period_end", "updated_at"])
+    logger.warning("Recorded Razorpay's period of %s (until %s)", razorpay_id, end.isoformat())
+    return "period_recorded"
 
 
 # How far before the expected cycle start a renewal's invoice may begin (clocks, rounding).

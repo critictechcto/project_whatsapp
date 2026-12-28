@@ -402,7 +402,12 @@ Every change of `Subscription.status` goes through `apps/billing/transitions.py`
   payment, starting no earlier than the period end, of exactly the plan's charge; an older
   cycle's unrecorded payment never pays a new one) is recorded as usual; a subscription Razorpay ended is `expired`; anything else (no answer,
   `pending`, `halted`, `paused`) starts the grace from the period end. This covers the offer
-  month whose first full charge never arrives. A plan cancelled at period end ends when its
+  month whose first full charge never arrives. An active auto-pay row with no period end at
+  all (older code, or a Razorpay entity without dates) is asked about at Razorpay each hour:
+  when Razorpay shows a paid period running (`active`, `paid_count` ≥ 1, `current_end` in the
+  future) that period is recorded, and the checks above apply from its end; otherwise the row
+  is left as it is and logged for the owner (ending such rows is a separate, approved step).
+  A plan cancelled at period end ends when its
   period is over and Razorpay shows it cancelled, completed, expired, halted, pending or paused.
 - **A checkout never grants anything.** `start_checkout` records the open Razorpay
   subscription; only a trial shows `pending` meanwhile (a trial is entitled anyway). Razorpay's
