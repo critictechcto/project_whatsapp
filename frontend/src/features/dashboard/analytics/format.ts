@@ -56,10 +56,13 @@ export const failureCodeLabels: Record<string, string> = {
   // Stopped by UpChatz before reaching WhatsApp (billing-paid-trial.md, "When access ends").
   plan_ended: 'Not sent: your plan had ended',
   trial_required: "Not sent: the trial or a plan wasn't paid yet",
+  // The uploaded header file (or media file) was deleted before it could be sent.
+  header_file_missing: 'Not sent: the header file was deleted',
+  media_unavailable: 'Not sent: the file was deleted',
 }
 
 /** Codes of messages UpChatz stopped itself: not WhatsApp errors, so no code is shown. */
-export const NOT_SENT_CODES: ReadonlySet<string> = new Set(['plan_ended', 'trial_required'])
+export const NOT_SENT_CODES: ReadonlySet<string> = new Set(['plan_ended', 'trial_required', 'header_file_missing', 'media_unavailable'])
 
 /** Label of a failure code; unknown codes show the raw code. */
 export function failureLabel(code: string): string {

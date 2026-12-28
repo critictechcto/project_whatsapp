@@ -32,7 +32,8 @@ from apps.inbox import media as inbox_media  # noqa: E402
 from apps.message_templates import samples as template_samples  # noqa: E402
 from common.upload_limits import UploadSizeLimit  # noqa: E402
 
-# Upload endpoints: refuse bodies over the largest accepted file before Django reads them.
+# Upload endpoints: refuse bodies over the largest accepted file before Django copies them
+# (a clean 413; daphne has already received the body, so the real cap belongs at the edge).
 UPLOAD_LIMITS = {
     "/api/v1/templates/media-samples/": template_samples.LARGEST
     + template_samples.REQUEST_OVERHEAD,

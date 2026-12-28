@@ -298,3 +298,20 @@ def test_uploaded_media_round_trip(auth_client, conversation):
     assert download.status_code == 200
     assert body_of(download) == PDF
     assert download["Content-Disposition"] == 'attachment; filename="invoice.pdf"'
+
+
+def test_uploads_are_throttled_per_member(auth_client, monkeypatch):
+    from django.core.cache import cache
+
+    from apps.inbox.views import MediaUploadThrottle
+
+    cache.clear()
+    monkeypatch.setattr(MediaUploadThrottle, "rate", "2/hour")
+    client = auth_client(Role.AGENT)
+
+    statuses = [upload(client, "photo.jpg", JPEG, "image/jpeg").status_code for _ in range(3)]
+    other = upload(auth_client(Role.AGENT), "photo.jpg", JPEG, "image/jpeg").status_code
+    cache.clear()
+
+    assert statuses == [201, 201, 429]
+    assert other == 201  # another member has their own allowance

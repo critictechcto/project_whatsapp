@@ -26,3 +26,13 @@ describe('analytics failure labels', () => {
     expect(NOT_SENT_CODES.has('131049')).toBe(false)
   })
 })
+
+describe('header file errors', () => {
+  it('explains a deleted header file in plain words', () => {
+    for (const code of ['header_file_missing', 'media_unavailable']) {
+      expect(recipientDetail({ status: 'failed', skip_reason: '', error_code: code })).toBe(
+        'Not sent: the header file was deleted. Upload it again and relaunch the campaign.',
+      )
+    }
+  })
+})

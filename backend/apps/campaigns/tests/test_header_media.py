@@ -3,7 +3,7 @@
 import pytest
 from rest_framework.exceptions import ValidationError
 
-from apps.campaigns import services, tasks
+from apps.campaigns import services
 from apps.campaigns.models import CampaignRecipient
 from apps.campaigns.tasks import send_batch
 from apps.inbox.factories import MediaAssetFactory
@@ -158,10 +158,11 @@ def test_launch_refuses_a_deleted_file(workspace, number, image_template, tag, m
     assert "Upload it again" in str(caught.value.detail)
 
 
-def test_file_deleted_after_launch_fails_recipients_clearly(
+def test_file_deleted_after_launch_pauses_the_campaign(
     workspace, number, image_template, tag, make_contact, fake_graph
 ):
     from apps.campaigns.factories import CampaignFactory
+    from apps.campaigns.models import Campaign
 
     asset = MediaAssetFactory(workspace=workspace)
     make_contact()
@@ -176,7 +177,40 @@ def test_file_deleted_after_launch_fails_recipients_clearly(
 
     send_batch.apply(args=[str(campaign.pk)])
 
+    campaign.refresh_from_db()
+    assert campaign.status == Campaign.Status.PAUSED
+    assert campaign.last_error == services.HEADER_FILE_MISSING_PAUSED
     recipient = CampaignRecipient.objects.get(campaign=campaign)
-    assert recipient.status == CampaignRecipient.Status.FAILED
-    assert recipient.error_code == tasks.HEADER_FILE_MISSING
+    assert recipient.status == CampaignRecipient.Status.PENDING  # not failed: resumable
     assert fake_graph.sent_messages == []
+
+
+def test_scheduled_campaign_without_its_file_is_paused_at_start(
+    workspace, number, image_template, tag, make_contact
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.campaigns.factories import CampaignFactory
+    from apps.campaigns.models import Campaign
+
+    asset = MediaAssetFactory(workspace=workspace)
+    make_contact()
+    campaign = CampaignFactory(
+        phone_number=number,
+        template=image_template,
+        audience=tag_audience(tag),
+        variable_mapping=mapping(asset.pk),
+    )
+    services.launch(campaign, actor=None, scheduled_at=timezone.now() + timedelta(hours=1))
+    MediaAsset.objects.filter(pk=asset.pk).delete()
+    Campaign.objects.filter(pk=campaign.pk).update(
+        scheduled_at=timezone.now() - timedelta(minutes=1)
+    )
+
+    assert services.start_scheduled(campaign.pk) is False
+
+    campaign.refresh_from_db()
+    assert campaign.status == Campaign.Status.PAUSED
+    assert campaign.last_error == services.HEADER_FILE_MISSING_PAUSED

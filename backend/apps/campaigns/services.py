@@ -66,6 +66,10 @@ PLAN_ENDED_PAUSED = (
     "Your plan has ended, so sending was paused. Choose a plan to send the rest of this campaign."
 )
 TRIAL_REQUIRED_PAUSED = "Start your trial to send messages. Sending was paused."
+# The uploaded header file of a picture, video or document header was deleted.
+HEADER_FILE_MISSING_PAUSED = (
+    "The header file was deleted, so sending was paused. Upload it again, then resume."
+)
 # Dispatch-time failures that stop the whole campaign.
 BLOCKING_ERROR_MESSAGES = {
     "plan_ended": PLAN_ENDED_PAUSED,
@@ -506,6 +510,13 @@ def header_media(campaign: Campaign) -> MediaAsset | None:
     return MediaAsset.objects.filter(workspace_id=campaign.workspace_id, pk=asset_id).first()
 
 
+def header_file_missing(campaign: Campaign) -> bool:
+    """The campaign maps an uploaded header file that no longer exists."""
+    return bool(variables.header_media_id(campaign.variable_mapping)) and (
+        header_media(campaign) is None
+    )
+
+
 def _header_file_problem(workspace, template: MessageTemplate, mapping) -> str | None:
     """Why the mapped header file can't be used (another workspace, deleted, wrong kind)."""
     asset_id = variables.header_media_id(mapping)
@@ -772,6 +783,9 @@ def start_scheduled(campaign_id) -> bool:
             return False
         if not entitlements.has_feature(campaign.workspace, entitlements.SCHEDULED_CAMPAIGNS):
             set_paused(campaign, SCHEDULED_START_BLOCKED)
+            return False
+        if header_file_missing(campaign):
+            set_paused(campaign, HEADER_FILE_MISSING_PAUSED)
             return False
         campaign.status = CampaignStatus.RUNNING
         campaign.started_at = timezone.now()

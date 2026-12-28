@@ -20,6 +20,7 @@ from rest_framework import exceptions, status
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
+from rest_framework.throttling import SimpleRateThrottle
 
 from apps.contacts.models import Contact
 from apps.message_templates.models import MessageTemplate
@@ -397,14 +398,27 @@ class ConversationViewSet(WorkspaceScopedGenericViewSet):
         )
 
 
+class MediaUploadThrottle(SimpleRateThrottle):
+    """Uploads per member: generous for inbox replies and header files, but a ceiling on abuse."""
+
+    scope = "inbox_media_user"
+    rate = "120/hour"
+
+    def get_cache_key(self, request, view):
+        if view.action != "create":
+            return None
+        return self.cache_format % {"scope": self.scope, "ident": f"user:{request.user.pk}"}
+
+
 class MediaAssetViewSet(WorkspaceScopedGenericViewSet):
-    """Uploaded media for outgoing messages."""
+    """Uploaded media for outgoing messages and template header files."""
 
     queryset = MediaAsset.objects.all()
     serializer_class = MediaAssetSerializer
     parser_classes = (MultiPartParser, FormParser)
     filter_backends: list = []
     write_role = Role.AGENT
+    throttle_classes = (MediaUploadThrottle,)
 
     @extend_schema(
         operation_id="inbox_media_create",

@@ -249,7 +249,7 @@ function CampaignWizard({ campaign }: { campaign: Campaign | null }) {
           description={campaign ? `“${campaign.name}” is saved as a ${campaign.status} each time you change steps.` : 'Your draft is saved each time you move to another step.'}
         />
 
-        <Stepper label="Campaign steps" steps={wizardSteps} current={current} onSelect={(index) => void goTo(index)} disabled={busy !== null} />
+        <Stepper label="Campaign steps" steps={wizardSteps} current={current} onSelect={(index) => void goTo(index)} disabled={busy !== null || uploading} />
 
         <form
           noValidate
@@ -304,7 +304,7 @@ function CampaignWizard({ campaign }: { campaign: Campaign | null }) {
 
           <div className="mt-6 flex flex-col-reverse gap-2 border-t border-line-2 pt-4 sm:flex-row sm:items-center sm:justify-between">
             {current > 0 ? (
-              <Button variant="secondary" icon={<ArrowLeft className="size-4" aria-hidden="true" />} onClick={() => void goTo(current - 1)} disabled={busy !== null}>
+              <Button variant="secondary" icon={<ArrowLeft className="size-4" aria-hidden="true" />} onClick={() => void goTo(current - 1)} disabled={busy !== null || uploading}>
                 Back
               </Button>
             ) : (
@@ -317,7 +317,7 @@ function CampaignWizard({ campaign }: { campaign: Campaign | null }) {
                 {scheduleMode === 'later' ? 'Schedule campaign' : 'Launch campaign'}
               </Button>
             ) : (
-              <Button type="submit" loading={busy === 'save'}>
+              <Button type="submit" loading={busy === 'save'} disabled={uploading}>
                 Save and continue
               </Button>
             )}

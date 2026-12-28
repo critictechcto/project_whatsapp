@@ -120,6 +120,9 @@ def _send_batch(campaign_id: str) -> tuple[int | None, bool]:
         if reason := _blocking_reason(campaign):
             services.set_paused(campaign, reason)
             return None, False
+        if services.header_file_missing(campaign):
+            services.set_paused(campaign, services.HEADER_FILE_MISSING_PAUSED)
+            return None, False
 
         recipients = list(
             CampaignRecipient.objects.select_for_update(skip_locked=True, of=("self",))
@@ -171,7 +174,8 @@ def _send_batch(campaign_id: str) -> tuple[int | None, bool]:
     return len(changed), has_pending
 
 
-# The campaign's uploaded header file was deleted after launch.
+# Recipient error code for a header file that can't be sent (kept for recipients failed by
+# earlier code; a deleted file now pauses the campaign instead).
 HEADER_FILE_MISSING = "header_file_missing"
 
 
@@ -200,9 +204,8 @@ def _send_one(campaign: Campaign, recipient: CampaignRecipient) -> Message | Non
         if not hasattr(campaign, "_header_media"):
             campaign._header_media = services.header_media(campaign)
         header_media = campaign._header_media
-        if header_media is None:
-            _fail(recipient, HEADER_FILE_MISSING)
-            return None
+        if header_media is None:  # deleted while this batch was running
+            raise _Paused(services.HEADER_FILE_MISSING_PAUSED)
     try:
         message = sending.send_message(
             workspace=campaign.workspace,

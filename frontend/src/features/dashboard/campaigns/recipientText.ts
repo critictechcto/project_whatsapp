@@ -17,6 +17,8 @@ export const errorCodeText: Record<string, string> = {
   '131031': 'Meta has restricted the sending account.',
   '130472': "Not sent: the customer's number is part of a Meta experiment.",
   network_unknown: 'Delivery status is unknown after a network error. It was not retried automatically, to avoid sending twice.',
+  header_file_missing: 'Not sent: the header file was deleted. Upload it again and relaunch the campaign.',
+  media_unavailable: 'Not sent: the header file was deleted. Upload it again and relaunch the campaign.',
 }
 
 /** Skip reason or error in plain language; empty when there is nothing to explain. */

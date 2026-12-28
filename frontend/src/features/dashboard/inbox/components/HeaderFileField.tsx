@@ -35,21 +35,22 @@ export function HeaderFileField({ format, value, onChange, error, disabled, inpu
   const known = uploadedHeaderFile(value)
   // Counted once per field, and released when the field goes away mid-upload.
   const busyRef = useRef(false)
-  const report = (busy: boolean) => {
+  const onBusyChangeRef = useRef(onBusyChange)
+  useEffect(() => {
+    onBusyChangeRef.current = onBusyChange
+  })
+  const reportRef = useRef((busy: boolean) => {
     if (busyRef.current === busy) return
     busyRef.current = busy
     trackHeaderUpload(busy)
-    onBusyChange?.(busy)
-  }
-  useEffect(
-    () => () => {
-      if (busyRef.current) {
-        busyRef.current = false
-        trackHeaderUpload(false)
-      }
-    },
-    [],
-  )
+    onBusyChangeRef.current?.(busy)
+  })
+  // Unmounting mid-upload (the parent's cleanups run first) must release both the global count
+  // and the parent's own busy flag; later calls are no-ops.
+  useEffect(() => {
+    const report = reportRef.current
+    return () => report(false)
+  }, [])
 
   return (
     <MediaUploadField
@@ -75,7 +76,7 @@ export function HeaderFileField({ format, value, onChange, error, disabled, inpu
         onChange(null)
       }}
       describeError={(reason) => toSendError(reason).message}
-      onBusyChange={report}
+      onBusyChange={(busy) => reportRef.current(busy)}
     />
   )
 }

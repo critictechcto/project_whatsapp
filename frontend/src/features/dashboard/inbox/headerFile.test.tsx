@@ -33,6 +33,20 @@ function Form({ showField = true }: { showField?: boolean }) {
   )
 }
 
+/** A parent that keeps its own busy flag from onBusyChange, like the store page and inbox dialog. */
+function ParentForm({ showField = true }: { showField?: boolean }) {
+  const [file, setFile] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  return (
+    <div>
+      {showField && <HeaderFileField format="IMAGE" value={file} onChange={setFile} onBusyChange={setBusy} />}
+      <button type="button" disabled={busy}>
+        Send
+      </button>
+    </div>
+  )
+}
+
 function gatedUpload() {
   const gate = deferred()
   server.use(
@@ -71,6 +85,19 @@ describe('header file uploads and the form buttons', () => {
 
     view.rerender(<Form showField={false} />)
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+
+  it("releases the parent's own busy flag when the field goes away mid-upload", async () => {
+    gatedUpload() // never answered
+    signIn()
+    const user = userEvent.setup()
+    const view = render(<ParentForm />)
+
+    await user.upload(screen.getByLabelText('Header picture: choose a file'), jpeg())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled())
+
+    view.rerender(<ParentForm showField={false} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
   })
 
   it('releases the busy state when the upload is cancelled', async () => {

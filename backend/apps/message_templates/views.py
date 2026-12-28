@@ -165,7 +165,7 @@ class MediaSampleViewSet(WorkspaceScopedGenericViewSet):
             raise samples.SampleFileTooLarge(
                 f"This file is too big. A sample can be up to {samples.LARGEST // samples.MB} MB."
             )
-        # The ASGI wrapper (common.upload_limits) already caps the body before Django reads it;
+        # The ASGI wrapper (common.upload_limits) refuses an oversized body before Django copies it;
         # this stops multipart parsing past the cap too (WSGI, tests, a missing wrapper).
         limiter = samples.SampleSizeLimitHandler(request._request, max_bytes=samples.LARGEST)
         request._request.upload_handlers.insert(0, limiter)

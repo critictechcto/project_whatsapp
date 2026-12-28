@@ -1,14 +1,17 @@
-"""An ASGI wrapper that caps the request body of upload endpoints before Django reads it.
+"""An ASGI wrapper that refuses oversized bodies on upload endpoints before Django handles them.
 
-Under daphne, Django's ``ASGIHandler`` reads the whole body into a temporary file before any
-middleware or view runs, so a check in the view can't stop a huge upload from being received.
-This wrapper sits in front of Django for the listed paths (``POST`` only):
+What it does and doesn't do: under daphne, Twisted buffers the whole request body before the ASGI
+app runs, so this wrapper does NOT limit how much the server receives. It stops Django from
+making its own copy of an oversized body (Django's ``ASGIHandler`` spools the body to a temporary
+file before any middleware or view) and gives a clean ``413 file_too_large`` in our error format.
+A real cap on what is received needs the edge (App Platform's request limits, a CDN or a proxy).
 
-- a ``Content-Length`` above the path's cap is answered with ``413 file_too_large`` at once, and
-  Django never runs;
-- otherwise the body is counted as it arrives; past the cap, Django is told the client went away
-  (it stops reading and sends nothing) and the wrapper answers ``413``. So at most the cap (plus
-  one chunk) is ever received for these paths, with or without a truthful ``Content-Length``.
+For the listed paths (``POST`` only):
+
+- a ``Content-Length`` above the path's cap is answered with ``413`` at once; Django never runs;
+- otherwise the body is counted as Django reads it; past the cap, Django is told the client went
+  away (it stops reading and sends nothing) and the wrapper answers ``413``. This also covers a
+  missing or untruthful ``Content-Length``.
 
 Other paths and methods pass through untouched. The cap is the largest file the endpoint accepts
 plus room for the multipart wrapping; the view still checks each file's own limit.

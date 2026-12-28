@@ -41,6 +41,9 @@ Meta refuses that message). Header files are cached per sending number in
 workers from before.
 
 Request size: `config/asgi.py` wraps the Django app in `common.upload_limits.UploadSizeLimit`,
-which refuses (413 `file_too_large`) bodies over the cap of `/api/v1/templates/media-samples/`
-(16 MB plus room for the form) and `/api/v1/inbox/media/` (100 MB plus room) before Django reads
-them, by `Content-Length` and by counting what arrives.
+which answers 413 `file_too_large` for bodies over the cap of `/api/v1/templates/media-samples/`
+(16 MB plus room for the form) and `/api/v1/inbox/media/` (100 MB plus room), by `Content-Length`
+and by counting the body, before Django copies it. Under daphne the server has already received
+the whole body by then, so this does not limit what is received: a real cap needs the edge
+(App Platform request limits, a CDN or a proxy). `POST /api/v1/inbox/media/` is also throttled
+per member.
