@@ -73,16 +73,16 @@ export type TemplateVariableSpec = {
   buttons: TemplateButtonVariable[]
 }
 
-/** Meta's limit is 15 (limited-time offers) or 20 (coupon templates); 15 fits both, like the builder's sample code. */
-export const OFFER_CODE_MAX_LENGTH = 15
-
-/** Meta's limit for the code sent with a coupon template (limited-time offers, capped at 15, can't be sent from UpChatz). */
-export const OFFER_CODE_SEND_MAX_LENGTH = 20
+/**
+ * Meta's limit for the offer code sent with a coupon template. Limited-time offer templates (15)
+ * can't be sent from UpChatz, so every copy-code template we send is a coupon template.
+ */
+export const OFFER_CODE_MAX_LENGTH = 20
 
 /** Why `value` can't be a copy-code button's offer code, or null. Mirrors the backend's `coupon_code_error`. */
-export function offerCodeError(value: string | null | undefined, maxLength: number = OFFER_CODE_MAX_LENGTH): string | null {
+export function offerCodeError(value: string | null | undefined): string | null {
   if (!value?.trim()) return 'Enter the offer code.'
-  if (value.length > maxLength) return `The offer code can have at most ${maxLength} characters.`
+  if (value.length > OFFER_CODE_MAX_LENGTH) return `The offer code can have at most ${OFFER_CODE_MAX_LENGTH} characters.`
   if (/\s/.test(value)) return "The offer code can't contain spaces."
   return null
 }

@@ -89,7 +89,7 @@ describe('TemplateVariableForm', () => {
     render(<OfferForm />)
 
     const code = screen.getByRole('textbox', { name: /^Offer code/ })
-    expect(code).toHaveAttribute('maxLength', '15')
+    expect(code).toHaveAttribute('maxLength', '20')
     expect(code).toHaveAttribute('placeholder', 'DIWALI26')
     await user.type(code, 'SAVE 10')
     expect(screen.getByText("The offer code can't contain spaces.")).toBeInTheDocument()

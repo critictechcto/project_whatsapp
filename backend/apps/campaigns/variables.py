@@ -143,7 +143,7 @@ def _offer_code_problem(source: Any) -> str | None:
     value = str(source.get("value") or "")
     if not value.strip():
         return None
-    return validators.coupon_code_error(value, max_length=validators.COUPON_CODE_SEND_MAX_LENGTH)
+    return validators.coupon_code_error(value)
 
 
 def blank_value_errors(mapping: Mapping[str, Any]) -> dict[str, list[str]]:

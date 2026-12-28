@@ -9,7 +9,7 @@ Action configs are validated against the request's workspace and stored normalis
   and which needs no text-header or URL-button parameters. ``body_params`` are VariableSources.
   A picture, video or document header needs ``header_media_id``: a file of this workspace from
   ``POST /api/v1/inbox/media/`` of the header's kind. A copy-code button needs ``coupon_code``,
-  one fixed offer code (at most 15 characters, no spaces).
+  one fixed offer code (at most 20 characters, no spaces).
 - ``add_tags {tag_ids}``: 1-50 tags of this workspace.
 - ``assign {user_id}``: a member of this workspace.
 - ``close_conversation {}``.

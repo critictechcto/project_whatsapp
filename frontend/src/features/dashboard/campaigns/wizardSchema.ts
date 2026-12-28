@@ -1,6 +1,6 @@
 import type { FieldPath } from 'react-hook-form'
 import { z } from 'zod'
-import { OFFER_CODE_SEND_MAX_LENGTH, offerCodeError } from '../../../components/app/whatsapp/template'
+import { offerCodeError } from '../../../components/app/whatsapp/template'
 import type { Campaign, CampaignWrite } from './api'
 import { contactFieldValues, mappingFromApi, mappingToApi } from './variables'
 
@@ -48,8 +48,7 @@ const mappingSchema = z.object({
         // A fixed code is checked here; a contact field or attribute (each contact's own code) is
         // checked for each recipient when it is sent.
         if (entry.kind !== 'copy_code' || entry.source.source !== 'static') return
-        // Meta's 20 for coupon templates, so campaigns saved with a 16-20 character code keep working.
-        const message = offerCodeError(entry.source.value, OFFER_CODE_SEND_MAX_LENGTH)
+        const message = offerCodeError(entry.source.value)
         if (message) ctx.addIssue({ code: 'custom', path: ['source', 'value'], message })
       }),
   ),

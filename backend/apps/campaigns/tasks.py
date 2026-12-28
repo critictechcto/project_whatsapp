@@ -202,8 +202,7 @@ def _offer_code_invalid(template: MessageTemplate, params) -> bool:
     if index is None:
         return False
     code = (params.get("buttons") or {}).get(str(index))
-    limit = template_validators.COUPON_CODE_SEND_MAX_LENGTH
-    return template_validators.coupon_code_error(code, max_length=limit) is not None
+    return template_validators.coupon_code_error(code) is not None
 
 
 def _send_one(campaign: Campaign, recipient: CampaignRecipient) -> Message | None:

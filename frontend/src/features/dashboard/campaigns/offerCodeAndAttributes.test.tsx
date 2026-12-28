@@ -58,8 +58,8 @@ describe('offer codes in campaigns', () => {
   it.each([
     ['DIWALI26', undefined],
     ['SAVE 10', "The offer code can't contain spaces."],
-    // Meta takes 20 for coupon templates, so campaigns saved with a 16-20 character code keep working.
-    ['A'.repeat(18), undefined],
+    // Meta takes up to 20 characters for coupon templates.
+    ['A'.repeat(20), undefined],
     ['A'.repeat(21), 'The offer code can have at most 20 characters.'],
   ])('checks the code %j', (code, message) => {
     const result = wizardSchema.shape.variable_mapping.safeParse({

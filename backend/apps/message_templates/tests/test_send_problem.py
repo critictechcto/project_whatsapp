@@ -116,11 +116,11 @@ def test_copy_code_index():
     ("code", "error"),
     [
         ("DIWALI26", None),
-        ("A" * 15, None),
+        ("A" * 20, None),
         ("", "Enter the offer code."),
         ("   ", "Enter the offer code."),
         (None, "Enter the offer code."),
-        ("A" * 16, "The offer code can have at most 15 characters."),
+        ("A" * 21, "The offer code can have at most 20 characters."),
         ("SAVE 10", "The offer code can't contain spaces."),
         ("SAVE\n10", "The offer code can't contain spaces."),
     ],
@@ -152,10 +152,3 @@ def test_build_send_components_checks_the_offer_code():
             "parameters": [{"type": "coupon_code", "coupon_code": "SAVE10"}],
         }
     ]
-
-
-def test_coupon_code_error_takes_the_send_limit():
-    assert validators.coupon_code_error("C" * 18) == (
-        "The offer code can have at most 15 characters."
-    )
-    assert validators.coupon_code_error("C" * 18, max_length=20) is None

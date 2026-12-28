@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Controller, useFormContext, useWatch } from 'react-hook-form'
 import {
   Field,
-  OFFER_CODE_SEND_MAX_LENGTH,
+  OFFER_CODE_MAX_LENGTH,
   Select,
   Skeleton,
   templatePreview,
@@ -142,7 +142,7 @@ export function PersonaliseStep() {
                     errors={toMessages(mappingErrors?.buttons?.[index]?.source)}
                   />
                   <p className="text-[13px] text-muted">
-                    {`Customers tap “${button.text}” to copy it. Fixed text sends everyone the same code (no spaces). A contact field or attribute sends each contact their own code; a contact whose code is over ${OFFER_CODE_SEND_MAX_LENGTH} characters or has spaces isn't sent.`}
+                    {`Customers tap “${button.text}” to copy it. Fixed text sends everyone the same code (no spaces). A contact field or attribute sends each contact their own code; a contact whose code is over ${OFFER_CODE_MAX_LENGTH} characters or has spaces isn't sent.`}
                   </p>
                 </div>
               ) : (
