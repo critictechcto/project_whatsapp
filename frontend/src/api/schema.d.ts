@@ -1531,7 +1531,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Uploaded media for outgoing messages. */
+        /** @description Uploaded media for outgoing messages and template header files. */
         post: operations["inbox_media_create"];
         delete?: never;
         options?: never;

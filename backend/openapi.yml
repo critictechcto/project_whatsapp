@@ -4093,7 +4093,7 @@ paths:
   /api/v1/inbox/media/:
     post:
       operationId: inbox_media_create
-      description: Uploaded media for outgoing messages.
+      description: Uploaded media for outgoing messages and template header files.
       parameters:
       - in: header
         name: X-Workspace-ID
