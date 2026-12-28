@@ -1,10 +1,12 @@
 """Contact and consent operations shared by the API, the import task and signal receivers."""
 
 import string
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -224,3 +226,44 @@ def add_tags(contact: Contact, tags) -> None:
 
 def remove_tags(contact: Contact, tags) -> None:
     contact.tags.remove(*_same_workspace_tags(contact, tags))
+
+
+# --- Attributes -------------------------------------------------------------------------------
+
+MAX_ATTRIBUTE_KEYS = 200
+
+
+def attribute_value(attributes: Any, key: str) -> Any:
+    """``attributes[key]``; without an exact match, the key that matches ignoring case and
+    surrounding spaces (CSV imports store headers in lower case, so ``City`` finds ``city``)."""
+    if not isinstance(attributes, Mapping):
+        return None
+    if key in attributes:
+        return attributes[key]
+    wanted = str(key).strip().casefold()
+    for name, value in attributes.items():
+        if str(name).strip().casefold() == wanted:
+            return value
+    return None
+
+
+def attribute_keys(workspace) -> list[str]:
+    """The attribute keys the workspace's contacts use, at most ``MAX_ATTRIBUTE_KEYS``, sorted
+    ignoring case."""
+    table = connection.ops.quote_name(Contact._meta.db_table)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            SELECT DISTINCT attribute_key
+            FROM {table} AS contact
+            CROSS JOIN LATERAL jsonb_object_keys(
+                CASE WHEN jsonb_typeof(contact.attributes) = 'object'
+                THEN contact.attributes ELSE '{{}}'::jsonb END
+            ) AS attribute_key
+            WHERE contact.workspace_id = %s
+            ORDER BY attribute_key COLLATE "C"
+            LIMIT %s
+            """,  # noqa: S608 - the table name comes from the model, values are parameters
+            [workspace.pk, MAX_ATTRIBUTE_KEYS],
+        )
+        return sorted((row[0] for row in cursor.fetchall()), key=str.casefold)

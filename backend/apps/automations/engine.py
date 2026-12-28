@@ -428,7 +428,7 @@ def resolve_variable(contact: Contact, source: Mapping[str, Any]) -> str:
     elif kind == "contact_field" and key in CONTACT_FIELDS:
         value = getattr(contact, key, "")
     elif kind == "attribute":
-        value = (contact.attributes or {}).get(key) if isinstance(contact.attributes, dict) else ""
+        value = contact_services.attribute_value(contact.attributes, key)
     text = "" if value is None else str(value).strip()
     return text or str(source.get("fallback") or "").strip()
 

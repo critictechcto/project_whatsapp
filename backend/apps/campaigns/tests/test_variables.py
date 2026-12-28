@@ -1,3 +1,5 @@
+import pytest
+
 from apps.campaigns import variables
 from apps.contacts.models import Contact
 from apps.message_templates.models import MessageTemplate
@@ -196,3 +198,61 @@ def test_template_content_passes_the_file():
 
     assert content.header_media is asset
     assert content.header_param is None
+
+
+def test_attribute_keys_match_without_regard_to_case():
+    # CSV imports store headers in lower case; campaigns saved "City" before the key picker.
+    contact = Contact(attributes={"city": "Pune"})
+
+    assert variables.resolve_value(source("City", "attribute", "your city"), contact) == "Pune"
+    assert variables.resolve_value(source(" CITY ", "attribute"), contact) == "Pune"
+
+
+COPY_CODE_TEMPLATE = [
+    {"type": "BODY", "text": "Our sale is live."},
+    {"type": "BUTTONS", "buttons": [{"type": "COPY_CODE", "example": "SAVE10"}]},
+]
+
+
+def test_template_slots_name_the_offer_code_button():
+    assert variables.template_slots(template(COPY_CODE_TEMPLATE)).copy_code == 0
+    assert variables.template_slots(template(BUTTON_TEMPLATE)).copy_code == 3
+
+
+@pytest.mark.parametrize(
+    ("code_source", "problem"),
+    [
+        (source("DIWALI26"), None),
+        (source(""), None),  # a draft may leave it blank; launching asks for it
+        (source("SAVE 10"), "The offer code can't contain spaces."),
+        (source("A" * 16), "The offer code can have at most 15 characters."),
+        (
+            source("coupon", "attribute"),
+            "Enter the offer code as fixed text: it's the same for everyone.",
+        ),
+    ],
+)
+def test_offer_code_is_one_fixed_valid_code(code_source, problem):
+    mapping = {"body": [], "header": None, "buttons": {"0": code_source}}
+
+    errors = variables.mapping_errors(template(COPY_CODE_TEMPLATE), mapping)
+
+    assert errors == ({"buttons": [problem]} if problem else {})
+
+
+def test_offer_code_is_sent_as_the_coupon_code():
+    params = variables.resolve_params(
+        {"body": [], "header": None, "buttons": {"0": source("DIWALI26")}}, Contact(attributes={})
+    )
+
+    content = variables.template_content(template(COPY_CODE_TEMPLATE), params)
+
+    assert content.button_params == {0: "DIWALI26"}
+
+
+def test_unsupported_header_names_the_reason():
+    product = template([{"type": "HEADER", "format": "PRODUCT"}, {"type": "BODY", "text": "Hi"}])
+
+    errors = variables.mapping_errors(product, {"body": [], "header": None, "buttons": {}})
+
+    assert errors["header"] == ["Templates with a product header can't be sent from UpChatz yet."]

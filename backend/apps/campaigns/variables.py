@@ -15,7 +15,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from apps.contacts import services as contact_services
 from apps.inbox.sending import TemplateContent
+from apps.message_templates import services as template_services
 from apps.message_templates import validators
 from apps.message_templates.models import MessageTemplate
 
@@ -34,6 +36,8 @@ class TemplateSlots:
     header: str | None = None
     # Button index -> whether a value is required. Buttons that take no parameter are absent.
     buttons: dict[int, bool] = field(default_factory=dict)
+    # The copy-code (offer code) button's index: one fixed code for every recipient.
+    copy_code: int | None = None
 
 
 def _components(template: MessageTemplate) -> dict[str, Mapping[str, Any]]:
@@ -62,6 +66,7 @@ def template_slots(template: MessageTemplate) -> TemplateSlots:
             header_kind = HEADER_UNSUPPORTED
 
     buttons: dict[int, bool] = {}
+    copy_code = None
     raw_buttons = (components.get("BUTTONS") or {}).get("buttons")
     for index, button in enumerate(raw_buttons if isinstance(raw_buttons, list) else []):
         if not isinstance(button, Mapping):
@@ -70,9 +75,11 @@ def template_slots(template: MessageTemplate) -> TemplateSlots:
         url_variable = button_type == "URL" and validators.variable_count(button.get("url"))
         if url_variable or button_type == "COPY_CODE":
             buttons[index] = True
+            if button_type == "COPY_CODE":
+                copy_code = index
         elif button_type in ("OTP", "QUICK_REPLY"):
             buttons[index] = False
-    return TemplateSlots(body=body_count, header=header_kind, buttons=buttons)
+    return TemplateSlots(body=body_count, header=header_kind, buttons=buttons, copy_code=copy_code)
 
 
 def mapping_errors(template: MessageTemplate, mapping: Mapping[str, Any]) -> dict[str, list[str]]:
@@ -89,7 +96,10 @@ def mapping_errors(template: MessageTemplate, mapping: Mapping[str, Any]) -> dic
 
     header = mapping.get("header")
     if slots.header == HEADER_UNSUPPORTED:
-        errors["header"] = ["Templates with a location header can't be used in campaigns yet."]
+        errors["header"] = [
+            template_services.send_problem(template)
+            or "This template's header can't be sent from UpChatz yet."
+        ]
     elif slots.header is None and header is not None:
         errors["header"] = ["This template's header has no variable."]
     elif slots.header == HEADER_TEXT and header is None:
@@ -111,9 +121,24 @@ def mapping_errors(template: MessageTemplate, mapping: Mapping[str, Any]) -> dic
     for index, required in slots.buttons.items():
         if required and str(index) not in buttons:
             button_errors.append(f"Map a value for button {index}.")
+    if slots.copy_code is not None and (
+        problem := _offer_code_problem(buttons.get(str(slots.copy_code)))
+    ):
+        button_errors.append(problem)
     if button_errors:
         errors["buttons"] = button_errors
     return errors
+
+
+def _offer_code_problem(source: Any) -> str | None:
+    """The offer code is one fixed code for every recipient (Meta caps its length). A blank code
+    is left to :func:`blank_value_errors`: drafts may hold one."""
+    if not isinstance(source, Mapping):
+        return None
+    if source.get("source") != "static":
+        return "Enter the offer code as fixed text: it's the same for everyone."
+    value = str(source.get("value") or "")
+    return validators.coupon_code_error(value) if value.strip() else None
 
 
 def blank_value_errors(mapping: Mapping[str, Any]) -> dict[str, list[str]]:
@@ -161,8 +186,8 @@ def resolve_value(source: Mapping[str, Any], contact) -> str:
     if kind == "contact_field" and value in CONTACT_FIELDS:
         raw = getattr(contact, value, "")
     elif kind == "attribute":
-        attributes = contact.attributes if isinstance(contact.attributes, Mapping) else {}
-        raw = attributes.get(value)
+        # Case-insensitive: CSV imports lower-case headers, and older campaigns saved "City".
+        raw = contact_services.attribute_value(contact.attributes, value)
     elif kind == "static":
         raw = value
     text = "" if raw is None or isinstance(raw, Mapping | list) else " ".join(str(raw).split())
