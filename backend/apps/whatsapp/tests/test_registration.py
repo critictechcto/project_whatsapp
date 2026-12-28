@@ -186,6 +186,42 @@ def test_signing_up_again_on_a_connected_account_does_not_register_live_numbers(
     assert waba.phone_numbers.get().registration_status == Registration.REGISTERED
 
 
+def test_reconnect_after_meta_refused_only_the_token_keeps_numbers_registered(
+    workspace, user, fake_graph, meta_signup, django_capture_on_commit_callbacks
+):
+    """``mark_reconnect_required`` leaves the numbers registered at Meta: no new attempt."""
+    with django_capture_on_commit_callbacks(execute=True):
+        first = signup(workspace, user)
+    services.mark_reconnect_required(first)
+    fake_graph.add_signup("signup-code-2", waba_id=WABA_ID)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        waba = signup(workspace, user, code="signup-code-2")
+
+    phone = waba.phone_numbers.get()
+    assert phone.registration_status == Registration.REGISTERED
+    assert len(fake_graph.calls_to("register_phone")) == 1
+    assert len(phone.registration_attempts) == 1
+
+
+def test_reconnect_after_metas_disconnect_event_registers_again(
+    workspace, user, fake_graph, meta_signup, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        signup(workspace, user)
+    emit(
+        account_updated,
+        AccountUpdate(workspace_id=workspace.pk, waba_id=WABA_ID, event="PARTNER_REMOVED"),
+    )
+    fake_graph.add_signup("signup-code-2", waba_id=WABA_ID)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        waba = signup(workspace, user, code="signup-code-2")
+
+    assert len(fake_graph.calls_to("register_phone")) == 2
+    assert waba.phone_numbers.get().registration_status == Registration.REGISTERED
+
+
 # --- Item 2: the seller's two-step PIN ---------------------------------------------------------
 
 
@@ -267,6 +303,24 @@ def test_sellers_pin_is_stored_encrypted_until_tried(auth_client, pin_refused, c
     assert raw_pin(pin_refused) != SELLER_PIN
     assert decrypt(raw_pin(pin_refused)) == SELLER_PIN
     assert SELLER_PIN not in caplog.text
+
+
+def test_a_pin_entered_while_an_older_attempt_fails_is_kept(pin_refused, fake_graph):
+    """A task loaded the number before the seller sent their PIN, and Meta refuses ours."""
+    stale = PhoneNumber.objects.get(pk=pin_refused.pk)
+    fresh = PhoneNumber.objects.get(pk=pin_refused.pk)
+    fresh.pending_pin = SELLER_PIN
+    fresh.save(update_fields=["pending_pin"])
+    fake_graph.fail("register_phone", PIN_ERROR)
+
+    with pytest.raises(errors.PhoneRegistrationError):
+        services.register_phone_number(stale, fake_graph)
+
+    assert pins_sent(fake_graph) == [OUR_PIN]
+    phone = PhoneNumber.objects.get(pk=pin_refused.pk)
+    assert phone.registration_status == Registration.FAILED
+    assert phone.pending_pin == SELLER_PIN  # still waiting to be tried
+    assert phone.pin == OUR_PIN
 
 
 def test_a_refused_sellers_pin_is_dropped_and_ours_kept(
@@ -383,6 +437,40 @@ def test_automatic_retries_stop_at_the_limit(waba, fake_graph):
     assert len(fake_graph.calls_to("register_phone")) == services.MAX_REGISTRATION_ATTEMPTS - 5
     assert phone.registration_status == Registration.FAILED
     assert "Try again in about" in phone.last_error
+
+
+# --- Item 3: good news written by earlier releases ---------------------------------------------
+
+
+@pytest.mark.parametrize("note", services.OLD_GOOD_NEWS_NOTES)
+def test_a_sync_clears_good_news_written_by_earlier_releases(waba, fake_graph, note):
+    WhatsAppBusinessAccount.objects.filter(pk=waba.pk).update(last_error=note)
+    phone = PhoneNumberFactory(waba=waba)
+    fake_graph.add_phone_number(waba.waba_id, phone.phone_number_id)
+
+    refresh_phone_number.delay(str(phone.pk))
+
+    waba.refresh_from_db()
+    assert waba.last_error == ""
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "Meta account update: ACCOUNT_VIOLATION (SCAM)",
+        "Meta account update: DISABLED_UPDATE (SCHEDULE_FOR_DISABLE)",
+        "Two-step verification PIN incorrect.",
+    ],
+)
+def test_a_sync_keeps_a_real_account_error(waba, fake_graph, error):
+    WhatsAppBusinessAccount.objects.filter(pk=waba.pk).update(last_error=error)
+    phone = PhoneNumberFactory(waba=waba)
+    fake_graph.add_phone_number(waba.waba_id, phone.phone_number_id)
+
+    refresh_phone_number.delay(str(phone.pk))
+
+    waba.refresh_from_db()
+    assert waba.last_error == error
 
 
 # --- Item 4: a good refresh clears a stale number error ----------------------------------------

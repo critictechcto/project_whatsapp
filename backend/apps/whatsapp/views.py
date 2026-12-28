@@ -156,7 +156,7 @@ class PhoneNumberViewSet(
         },
         description=(
             f"{RERUN_ONBOARDING_NOTE} Send `pin` when Meta refused the PIN "
-            "(`last_error_code` 133005): it is tried once and kept only if Meta accepts it."
+            "(`last_error_code` 133005): it is sent to Meta and kept only if Meta accepts it."
         ),
     )
     @action(detail=True, methods=["post"], url_path="retry-registration")

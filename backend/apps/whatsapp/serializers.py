@@ -67,7 +67,7 @@ class RetryRegistrationSerializer(serializers.Serializer):
         write_only=True,
         help_text=(
             "The number's six-digit two-step verification PIN, when Meta refused ours (error "
-            "133005). Tried once; kept only if Meta accepts it."
+            "133005). Sent to Meta; kept only if Meta accepts it."
         ),
         error_messages={"invalid": "Enter the six digits of the number's two-step PIN."},
     )
