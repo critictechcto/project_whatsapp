@@ -8,10 +8,10 @@ import {
   headerFileNouns,
   headerFileRule,
   rememberHeaderFile,
-  uploadedHeaderFile,
   type HeaderFileFormat,
 } from '../headerFile'
 import { trackHeaderUpload } from '../headerUploads'
+import { useHeaderFile } from '../useHeaderFile'
 
 type HeaderFileFieldProps = {
   format: HeaderFileFormat
@@ -32,7 +32,7 @@ type HeaderFileFieldProps = {
 export function HeaderFileField({ format, value, onChange, error, disabled, inputId, onBusyChange }: HeaderFileFieldProps) {
   const noun = headerFileNouns[format]
   const rule = headerFileRule(format)
-  const known = uploadedHeaderFile(value)
+  const known = useHeaderFile(value)
   // Counted once per field, and released when the field goes away mid-upload.
   const busyRef = useRef(false)
   const onBusyChangeRef = useRef(onBusyChange)
@@ -61,7 +61,7 @@ export function HeaderFileField({ format, value, onChange, error, disabled, inpu
       accept={rule.mimeTypes.join(',')}
       hint={`Sent at the top of the message. ${rule.label}.`}
       current={value ? { name: known?.name ?? `Header ${noun}`, size: known?.size, previewUrl: known?.url } : null}
-      currentNote={known ? undefined : 'File already added'}
+      currentNote={known?.missing ? 'This file is no longer available. Upload it again.' : known?.name ? undefined : 'File already added'}
       error={error}
       disabled={disabled}
       check={(file) => checkHeaderFile(format, file)}

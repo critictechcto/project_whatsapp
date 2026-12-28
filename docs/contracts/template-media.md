@@ -30,6 +30,14 @@ Two different files, never mixed up:
    the automation action or flow step (`header_file_missing`) or the order update (a
    `notification_failed` event).
 
+   Previews: rules, flows, campaigns, the inbox dialog and store settings keep only the file's id,
+   so the dashboard reads it back with `GET /api/v1/inbox/media/{id}/` (name, type, size; any
+   member, workspace-scoped, 404 otherwise) and, for pictures, `GET /api/v1/inbox/media/{id}/file/`
+   (the bytes, streamed with the access token like message media: inline only for images, video
+   and audio, `nosniff`, sandboxed, never SVG). The dashboard shows them through an object URL it
+   revokes when the preview closes (`inbox/useHeaderFile.ts`). There is no public or expiring
+   link, so nothing needs refreshing; a file uploaded in the same tab is shown from memory.
+
 Nothing deletes a `MediaAsset` automatically today (only workspace deletion and the Django
 admin). A clean-up of unreferenced files must check campaigns, rules, flows (draft and published
 graphs) and store settings first.

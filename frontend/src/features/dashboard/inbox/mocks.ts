@@ -412,6 +412,34 @@ export const handlers: AreaMockHandlers = [
     return response(201).json(asset)
   }),
 
+  http.get('/api/v1/inbox/media/{id}/', async ({ request, params, response }) => {
+    const ctx = authorize(request)
+    if (ctx instanceof Response) return response.untyped(ctx)
+    await mockDelay(150)
+    const upload = inboxState().uploads.get(params.id)
+    if (!upload || upload.workspaceId !== ctx.workspace.id) return response.untyped(notFound())
+    return response(200).json(upload.asset)
+  }),
+
+  http.get('/api/v1/inbox/media/{id}/file/', async ({ request, params, response }) => {
+    const ctx = authorize(request)
+    if (ctx instanceof Response) return response.untyped(ctx)
+    await mockDelay(300)
+    const upload = inboxState().uploads.get(params.id)
+    if (!upload || upload.workspaceId !== ctx.workspace.id) return response.untyped(notFound())
+    const { mime_type, file_name } = upload.asset
+    const inline = /^(image|video|audio)\//.test(mime_type)
+    return response.untyped(
+      new HttpResponse(upload.blob, {
+        status: 200,
+        headers: {
+          'Content-Type': upload.blob.type || 'application/octet-stream',
+          'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${file_name}"`,
+        },
+      }),
+    )
+  }),
+
   http.get('/api/v1/inbox/messages/{id}/media/', async ({ request, params, response }) => {
     const ctx = authorize(request)
     if (ctx instanceof Response) return response.untyped(ctx)

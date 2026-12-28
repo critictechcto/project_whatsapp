@@ -14,7 +14,8 @@ import { VariableSourceFields } from '../../../../campaigns/components/VariableS
 import { defaultBodySource } from '../../../../campaigns/variables'
 import { useTemplate } from '../../../../campaigns/wizard/queries'
 import { HeaderFileField } from '../../../../inbox/components/HeaderFileField'
-import { headerFileFormat } from '../../../../inbox/headerFile'
+import { headerFileFormat, headerPreviewOf } from '../../../../inbox/headerFile'
+import { useHeaderFile } from '../../../../inbox/useHeaderFile'
 import { nextOptionId } from '../ids'
 import { DEFAULT_NO_LABEL, DEFAULT_YES_LABEL, MAX_CAPTION } from '../nodeTypes'
 import { MediaField } from './MediaField'
@@ -35,9 +36,11 @@ const str = (value: unknown) => (typeof value === 'string' ? value : '')
 
 export function SendMessageForm({ variables, readOnly }: FormProps) {
   const { control } = useFormContext<FieldValues>()
-  const [text, mediaId, mediaType] = useWatch({ control, name: ['text', 'media_id', 'media_type'] }) as [unknown, unknown, unknown]
+  const [text, mediaId, mediaType, mediaName] = useWatch({ control, name: ['text', 'media_id', 'media_type', 'media_name'] }) as [unknown, unknown, unknown, unknown]
   const hasMedia = Boolean(str(mediaId))
   const format = mediaType === 'video' ? 'VIDEO' : mediaType === 'document' ? 'DOCUMENT' : 'IMAGE'
+  const file = useHeaderFile(hasMedia ? str(mediaId) : null)
+  const header = hasMedia ? { format, ...headerPreviewOf(file), fileName: file?.name || str(mediaName) || null } : undefined
   return (
     <>
       <Section title="Message">
@@ -55,7 +58,7 @@ export function SendMessageForm({ variables, readOnly }: FormProps) {
         <MediaField readOnly={readOnly} />
       </Section>
       <Preview>
-        <WhatsAppMessagePreview message={{ body: str(text) || (hasMedia ? '' : 'Your message appears here.'), header: hasMedia ? { format } : undefined }} />
+        <WhatsAppMessagePreview message={{ body: str(text) || (hasMedia ? '' : 'Your message appears here.'), header }} />
       </Preview>
     </>
   )
@@ -207,12 +210,15 @@ export function SendTemplateForm({ readOnly }: FormProps) {
   const errors = useFormContext().formState.errors
   const names = template.data ? templateVariables(template.data).body.names : []
   const fileFormat = headerFileFormat(template.data)
+  const headerMediaId = str(useWatch({ control, name: 'header_media_id' }))
+  const headerFile = useHeaderFile(fileFormat ? headerMediaId : null)
   return (
     <Section title="Template">
       <Field label="Template" hint="Approved templates reach the customer even after the 24-hour window." error={errorAt(errors, 'template_id')} required>
         <TemplatePicker
           value={templateId || null}
           disabled={readOnly}
+          headerPreview={headerPreviewOf(headerFile)}
           onChange={(selected) => {
             setValue('template_id', selected?.id ?? '', { shouldDirty: true, shouldValidate: true })
             setValue('header_media_id', '', { shouldDirty: true })

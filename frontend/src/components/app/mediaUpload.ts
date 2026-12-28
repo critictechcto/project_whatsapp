@@ -7,9 +7,9 @@ export function formatFileSize(bytes: number): string {
   return `${bytes} B`
 }
 
-/** An object URL for an image file (for a local preview), revoked when the file changes or on unmount. */
-export function useObjectUrl(file: File | null | undefined): string | null {
-  const [entry, setEntry] = useState<{ file: File; url: string } | null>(null)
+/** An object URL for an image file or blob (for a preview), revoked when it changes or on unmount. */
+export function useObjectUrl(file: Blob | null | undefined): string | null {
+  const [entry, setEntry] = useState<{ file: Blob; url: string } | null>(null)
   useEffect(() => {
     if (!file || !file.type.startsWith('image/') || typeof URL.createObjectURL !== 'function') return
     const url = URL.createObjectURL(file)

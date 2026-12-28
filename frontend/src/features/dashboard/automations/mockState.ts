@@ -4,7 +4,7 @@
  */
 import type { Schemas } from '../../../api/types'
 import { db, type Mutable } from '../../../mocks/db'
-import { ids, indianMobile, indianName, seedTags, seedTemplates } from '../../../mocks/seed'
+import { ids, indianMobile, indianName, seedMediaFiles, seedTags, seedTemplates } from '../../../mocks/seed'
 
 export type MockRule = Mutable<Schemas['AutomationRule']>
 export type RuleRecord = { workspaceId: string; rule: MockRule }
@@ -135,14 +135,26 @@ function leadCaptureV1(): MockFlowGraph {
   }
 }
 
+/** A draft with a template step (a header picture), a video and a document, as saved files. */
 function giftBoxGraph(): MockFlowGraph {
   return {
     nodes: [
       { id: 'start', type: 'start', position: { x: 0, y: 0 }, config: { trigger: 'keyword', keywords: ['gift box', 'diwali'], keyword_match: 'contains' } },
       {
+        id: 'unboxing',
+        type: 'send_message',
+        position: { x: 360, y: 0 },
+        config: {
+          text: 'This year’s Diwali gift box, packed fresh in Jaipur.',
+          media_id: seedMediaFiles.video.id,
+          media_type: 'video',
+          media_name: seedMediaFiles.video.file_name,
+        },
+      },
+      {
         id: 'box_size',
         type: 'send_list',
-        position: { x: 360, y: 0 },
+        position: { x: 720, y: 0 },
         config: {
           text: 'Our Diwali gift boxes come in three sizes. Which one suits you?',
           header: 'Diwali gift boxes',
@@ -156,11 +168,34 @@ function giftBoxGraph(): MockFlowGraph {
           no_reply_minutes: null,
         },
       },
-      { id: 'end', type: 'end', position: { x: 720, y: 0 }, config: {} },
+      {
+        id: 'price_list',
+        type: 'send_message',
+        position: { x: 1080, y: -160 },
+        config: { text: 'Here is our full Diwali price list.', media_id: seedMediaFiles.document.id, media_type: 'document', media_name: seedMediaFiles.document.file_name },
+      },
+      {
+        id: 'early_access',
+        type: 'send_template',
+        position: { x: 1080, y: 160 },
+        config: {
+          template_id: seedTemplates[1].id,
+          header_media_id: seedMediaFiles.picture.id,
+          body_params: [
+            { source: 'contact_field', value: 'name', fallback: 'there' },
+            { source: 'static', value: '20 Oct', fallback: '' },
+          ],
+        },
+      },
+      { id: 'end', type: 'end', position: { x: 1440, y: 0 }, config: {} },
     ],
     edges: [
-      { id: 'e_start', source: 'start', source_handle: 'next', target: 'box_size' },
-      { id: 'e_small', source: 'box_size', source_handle: 'row:small', target: 'end' },
+      { id: 'e_start', source: 'start', source_handle: 'next', target: 'unboxing' },
+      { id: 'e_unboxing', source: 'unboxing', source_handle: 'next', target: 'box_size' },
+      { id: 'e_small', source: 'box_size', source_handle: 'row:small', target: 'price_list' },
+      { id: 'e_large', source: 'box_size', source_handle: 'row:large', target: 'early_access' },
+      { id: 'e_price_list', source: 'price_list', source_handle: 'next', target: 'end' },
+      { id: 'e_early_access', source: 'early_access', source_handle: 'next', target: 'end' },
     ],
   }
 }
@@ -460,6 +495,7 @@ function build() {
           type: 'send_template',
           config: {
             template_id: seedTemplates[1].id,
+            header_media_id: seedMediaFiles.picture.id,
             body_params: [
               { source: 'contact_field', value: 'name', fallback: 'there' },
               { source: 'static', value: '20 Oct', fallback: '' },
