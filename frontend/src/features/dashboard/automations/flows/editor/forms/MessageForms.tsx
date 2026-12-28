@@ -16,6 +16,8 @@ import { useTemplate } from '../../../../campaigns/wizard/queries'
 import { HeaderFileField } from '../../../../inbox/components/HeaderFileField'
 import { headerFileFormat, headerPreviewOf } from '../../../../inbox/headerFile'
 import { useHeaderFile } from '../../../../inbox/useHeaderFile'
+import { automationTemplateProblem, offerCodeButton } from '../../../components/offerCode'
+import { OfferCodeField } from '../../../components/OfferCodeField'
 import { nextOptionId } from '../ids'
 import { DEFAULT_NO_LABEL, DEFAULT_YES_LABEL, MAX_CAPTION } from '../nodeTypes'
 import { MediaField } from './MediaField'
@@ -203,7 +205,7 @@ export function OptInForm({ readOnly }: FormProps) {
 }
 
 export function SendTemplateForm({ readOnly }: FormProps) {
-  const { control, setValue } = useFormContext<FieldValues>()
+  const { control, setValue, register } = useFormContext<FieldValues>()
   const { workspaceId } = useWorkspace()
   const templateId = str(useWatch({ control, name: 'template_id' }))
   const template = useTemplate(workspaceId, templateId || undefined)
@@ -212,16 +214,19 @@ export function SendTemplateForm({ readOnly }: FormProps) {
   const fileFormat = headerFileFormat(template.data)
   const headerMediaId = str(useWatch({ control, name: 'header_media_id' }))
   const headerFile = useHeaderFile(fileFormat ? headerMediaId : null)
+  const offerCode = template.data ? offerCodeButton(template.data) : undefined
   return (
     <Section title="Template">
       <Field label="Template" hint="Approved templates reach the customer even after the 24-hour window." error={errorAt(errors, 'template_id')} required>
         <TemplatePicker
           value={templateId || null}
           disabled={readOnly}
+          problemFor={automationTemplateProblem}
           headerPreview={headerPreviewOf(headerFile)}
           onChange={(selected) => {
             setValue('template_id', selected?.id ?? '', { shouldDirty: true, shouldValidate: true })
             setValue('header_media_id', '', { shouldDirty: true })
+            setValue('coupon_code', '', { shouldDirty: true })
             setValue('body_params', selected ? templateVariables(selected).body.names.map((_, position) => defaultBodySource(position)) : [], {
               shouldDirty: true,
             })
@@ -242,6 +247,15 @@ export function SendTemplateForm({ readOnly }: FormProps) {
               templateSample={template.data?.sample_media}
             />
           )}
+        />
+      )}
+      {offerCode && (
+        <OfferCodeField
+          buttonText={offerCode.text}
+          example={offerCode.example}
+          error={errorAt(errors, 'coupon_code')}
+          disabled={readOnly}
+          {...register('coupon_code')}
         />
       )}
       {names.map((name, position) => (

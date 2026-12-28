@@ -12,7 +12,7 @@ from apps.inbox.serializers import (
 )
 from apps.payments.schema_enums import PAYMENT_LINK_STATUSES
 
-from . import services
+from . import services, store_setup
 from .models import StoreSettings
 from .schema_enums import (
     ORDER_EVENT_ACTORS,
@@ -323,6 +323,13 @@ class StoreSettingsSerializer(serializers.Serializer):
     )
     store_link = serializers.SerializerMethodField()
     notification_templates = OrderNotificationTemplatesSerializer(required=False)
+    notification_template_problems = serializers.SerializerMethodField(
+        help_text=(
+            "Mapped updates (keyed like notification_templates, plus booking_confirmed, "
+            "booking_cancelled, booking_reminder) whose template the store can't send, with what "
+            "to do. Read when the settings are read, so a template changed at Meta shows here."
+        )
+    )
     notification_header_media = serializers.DictField(
         child=serializers.UUIDField(allow_null=True),
         required=False,
@@ -366,6 +373,10 @@ class StoreSettingsSerializer(serializers.Serializer):
     @extend_schema_field(serializers.URLField(allow_null=True, read_only=True))
     def get_store_link(self, store_settings) -> str | None:
         return services.store_link(store_settings)
+
+    @extend_schema_field(serializers.DictField(child=serializers.CharField(), read_only=True))
+    def get_notification_template_problems(self, store_settings) -> dict[str, str]:
+        return store_setup.notification_template_problems(store_settings)
 
     def validate_notification_header_media(self, value: dict) -> dict:
         unknown = sorted(set(value) - set(StoreSettings.HEADER_MEDIA_NOTIFICATIONS))

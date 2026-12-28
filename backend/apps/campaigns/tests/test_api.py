@@ -628,3 +628,23 @@ def test_recipients_list(auth_client, launched, make_contact):
     assert item["message_id"] is None
 
     assert client.get(url(campaign, "recipients/"), {"status": "bogus"}).status_code == 400
+
+
+def test_templates_upchatz_cant_send_are_refused(auth_client, number, tag):
+    carousel = MessageTemplateFactory(
+        waba=number.waba,
+        status=MessageTemplate.Status.APPROVED,
+        category=MessageTemplate.Category.MARKETING,
+        components=[
+            {"type": "BODY", "text": "New arrivals."},
+            {"type": "CAROUSEL", "cards": []},
+        ],
+    )
+    empty = {"body": [], "header": None, "buttons": {}}
+
+    response = auth_client().post(url(), body(carousel, tag, variable_mapping=empty), format="json")
+
+    assert response.status_code == 400, response.content
+    assert error(response)["details"]["template_id"] == [
+        "Carousel templates can't be sent from UpChatz yet."
+    ]

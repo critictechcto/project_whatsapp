@@ -29,3 +29,13 @@ export function useContactOptions(workspaceId: string, search: string) {
     staleTime: 30_000,
   })
 }
+
+/** Attribute keys the workspace's contacts use, for the attribute key picker. */
+export function useAttributeKeys(workspaceId: string, enabled = true) {
+  return useQuery({
+    queryKey: campaignKeys.custom(workspaceId, 'attribute-keys'),
+    queryFn: async ({ signal }) => (await unwrap(api.GET('/api/v1/contacts/attribute-keys/', { signal }))).keys,
+    enabled,
+    staleTime: 60_000,
+  })
+}

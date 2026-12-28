@@ -189,9 +189,43 @@ const extraSeeds: Seed[] = [
       { type: 'FOOTER', text: 'Reply STOP to opt out' },
     ],
   },
+  {
+    // Made in WhatsApp Manager and synced: UpChatz can't send carousels yet.
+    id: templateId('5c'),
+    name: 'new_arrivals_carousel',
+    language: 'en',
+    category: 'MARKETING',
+    status: 'APPROVED',
+    quality: 'GREEN',
+    age: 9,
+    components: [
+      { type: 'BODY', text: 'New this week at Sharma Sweets. Swipe to see them.' },
+      {
+        type: 'CAROUSEL',
+        cards: [
+          { components: [{ type: 'HEADER', format: 'IMAGE' }, { type: 'BODY', text: 'Kesar peda' }] },
+          { components: [{ type: 'HEADER', format: 'IMAGE' }, { type: 'BODY', text: 'Badam barfi' }] },
+        ],
+      },
+    ],
+  },
+  {
+    // A location header: it opens and shows, but can't be sent from UpChatz.
+    id: templateId('5d'),
+    name: 'shop_location',
+    language: 'en',
+    category: 'UTILITY',
+    status: 'APPROVED',
+    quality: 'GREEN',
+    age: 15,
+    components: [
+      { type: 'HEADER', format: 'LOCATION' },
+      { type: 'BODY', text: 'Hi {{1}}, your order is ready to pick up at our shop.', example: { body_text: [['Meera']] } },
+    ],
+  },
 ]
 
-function sharedSeeds(): Seed[] {
+function sharedSeeds)(): Seed[] {
   return seedTemplates.map((template, index) => ({
     ...(JSON.parse(JSON.stringify(template)) as Omit<Seed, 'age'>),
     quality: template.status === 'APPROVED' ? 'GREEN' : 'UNKNOWN',
@@ -240,6 +274,11 @@ function templatesOf(workspaceId: string): MockTemplate[] {
   const all = state()
   if (!all.has(workspaceId)) all.set(workspaceId, [])
   return all.get(workspaceId)!
+}
+
+/** A workspace's mock template by id, for other areas' mocks (the store checks mapped templates). */
+export function mockTemplate(workspaceId: string, id: string): Schemas['MessageTemplate'] | undefined {
+  return templatesOf(workspaceId).find((template) => template.id === id)
 }
 
 /** Seeded WABAs: only Sharma Sweets is connected (matches the shared WhatsApp fallbacks). */

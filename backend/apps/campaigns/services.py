@@ -27,6 +27,7 @@ from apps.billing import entitlements
 from apps.contacts.models import Contact, Tag
 from apps.inbox import sending
 from apps.inbox.models import MediaAsset
+from apps.message_templates import services as template_services
 from apps.message_templates.models import MessageTemplate
 from apps.whatsapp.models import PhoneNumber
 from common import realtime
@@ -422,6 +423,8 @@ def _clean(workspace, data: Mapping[str, Any], *, changed: set[str]) -> dict[str
     )
     if template is None:
         errors["template_id"] = ["No template with this id in this workspace."]
+    elif problem := template_services.send_problem(template):
+        errors["template_id"] = [problem]
 
     phone_number_id = data.get("phone_number_id")
     numbers = PhoneNumber.objects.select_related("waba").filter(workspace=workspace)
@@ -563,6 +566,8 @@ def _check_sendable(campaign: Campaign) -> MessageTemplate:
     template = campaign.template
     if template is None or template.status != MessageTemplate.Status.APPROVED:
         raise sending.TemplateNotApproved()
+    if problem := template_services.send_problem(template):
+        raise ValidationError({"template_id": [problem]})
     sending.check_phone_number(campaign.phone_number)
     mapping = campaign.variable_mapping or {}
     if problems := variables.mapping_errors(template, mapping) or variables.blank_value_errors(

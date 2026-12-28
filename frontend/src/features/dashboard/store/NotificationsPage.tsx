@@ -22,6 +22,7 @@ import {
   type StoreSettingsPatch,
 } from './api'
 import { StoreFrame } from './components/StoreNav'
+import { storeTemplateProblem } from './templateProblem'
 
 type RowKey = NotificationKey | BookingTemplateField
 type TemplateMap = Record<RowKey, string | null>
@@ -178,6 +179,7 @@ function TemplatesEditor({ settings }: { settings: StoreSettings }) {
         files={files}
         savedFiles={savedFiles}
         setFiles={setFiles}
+        problems={settings.notification_template_problems ?? {}}
         toPatch={(map) => ({
           notification_templates: Object.fromEntries(orderRows.map(({ key }) => [key, map[key]])) as Record<NotificationKey, string | null>,
         })}
@@ -196,6 +198,7 @@ function TemplatesEditor({ settings }: { settings: StoreSettings }) {
         files={files}
         savedFiles={savedFiles}
         setFiles={setFiles}
+        problems={settings.notification_template_problems ?? {}}
         toPatch={(map) => Object.fromEntries(bookingRows.map(({ key }) => [key, map[key]])) as StoreSettingsPatch}
       />
     </div>
@@ -215,6 +218,8 @@ type TemplateRowsCardProps = {
   files: TemplateMap
   savedFiles: TemplateMap
   setFiles: Dispatch<SetStateAction<TemplateMap>>
+  /** Saved mappings the store can't send, keyed like the API (`booking_reminder`…), with what to do. */
+  problems: Record<string, string>
   toPatch: (map: TemplateMap) => StoreSettingsPatch
 }
 
@@ -232,6 +237,7 @@ function TemplateRowsCard({
   files,
   savedFiles,
   setFiles,
+  problems,
   toPatch,
 }: TemplateRowsCardProps) {
   const { workspaceId } = useWorkspace()
@@ -298,11 +304,18 @@ function TemplateRowsCard({
                   category="UTILITY"
                   showPreview={false}
                   value={templates[key]}
+                  problemFor={(template) => storeTemplateProblem(template, apiKey(key))}
+                  showSelectedProblem={false}
                   onChange={(template) => {
                     setTemplates((current) => ({ ...current, [key]: template?.id ?? null }))
                     setFiles((current) => ({ ...current, [key]: null }))
                   }}
                 />
+                {templates[key] && templates[key] === saved[key] && problems[apiKey(key)] && (
+                  <p role="alert" className="mt-2 rounded-md border border-signal/30 bg-signal-soft px-3 py-2 text-[13px] text-ink">
+                    {`This update can't be sent. ${problems[apiKey(key)]}`}
+                  </p>
+                )}
                 <RowHeaderFile
                   templateId={templates[key]}
                   label={label}

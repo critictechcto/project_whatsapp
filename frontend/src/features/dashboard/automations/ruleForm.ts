@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { offerCodeError } from '../../../components/app/whatsapp/template'
 import type { VariableSource } from '../campaigns/api'
 import { variableSourceSchema } from '../campaigns/wizardSchema'
 import type { AutomationActionType, AutomationRule, RuleWrite } from './api'
@@ -22,6 +23,8 @@ const actionSchema = z
     body_params: z.array(variableSourceSchema),
     /** The uploaded file for a picture, video or document header (inbox media id). */
     header_media_id: z.string(),
+    /** The offer code for a template with a copy-code button: one fixed code. */
+    coupon_code: z.string(),
     tag_ids: z.array(z.string()),
     user_id: z.string(),
     collection_id: z.string(),
@@ -38,6 +41,10 @@ const actionSchema = z
       else if (action.text.length > 4096) issue('text', 'WhatsApp text messages can be up to 4,096 characters.')
     }
     if (action.type === 'send_template' && !action.template_id) issue('template_id', 'Choose an approved template.')
+    if (action.type === 'send_template' && action.coupon_code.trim()) {
+      const problem = offerCodeError(action.coupon_code.trim())
+      if (problem) issue('coupon_code', problem)
+    }
     if (action.type === 'add_tags' && !action.tag_ids.length) issue('tag_ids', 'Choose at least one tag.')
     if (action.type === 'assign' && !action.user_id) issue('user_id', 'Choose a team member.')
     if (action.type === 'send_collection' && !action.collection_id) issue('collection_id', 'Choose a collection.')
@@ -88,6 +95,7 @@ export function emptyAction(type: AutomationActionType = 'send_text'): ActionFor
     template_id: '',
     body_params: [],
     header_media_id: '',
+    coupon_code: '',
     tag_ids: [],
     user_id: '',
     collection_id: '',
@@ -125,6 +133,7 @@ export function ruleToForm(rule: AutomationRule | null): RuleFormValues {
           template_id: text(action.config?.template_id),
           body_params: sources(action.config?.body_params),
           header_media_id: text(action.config?.header_media_id),
+          coupon_code: text(action.config?.coupon_code),
           tag_ids: strings(action.config?.tag_ids),
           user_id: text(action.config?.user_id),
           collection_id: text(action.config?.collection_id),
@@ -149,6 +158,7 @@ export function actionConfig(action: ActionFormValues): Record<string, unknown> 
         template_id: action.template_id,
         body_params: action.body_params,
         ...(action.header_media_id ? { header_media_id: action.header_media_id } : {}),
+        ...(action.coupon_code.trim() ? { coupon_code: action.coupon_code.trim() } : {}),
       }
     case 'add_tags':
       return { tag_ids: action.tag_ids }

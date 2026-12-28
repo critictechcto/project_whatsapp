@@ -13,6 +13,7 @@ import {
   Select,
   StatusBadge,
   Table,
+  templateSendProblem,
   type Column,
 } from '../../../components/app'
 import { formatRelative } from '../../../lib/datetime'
@@ -84,6 +85,7 @@ export function TemplatesListPage() {
             {languageLabel(template.language)} · <StatusBadge status={template.status} />
           </span>
           {template.status === 'REJECTED' && <RejectionNotice reason={template.rejected_reason} compact />}
+          {templateSendProblem(template) && <span className="text-[12px] text-amber">{templateSendProblem(template)}</span>}
         </div>
       ),
     },

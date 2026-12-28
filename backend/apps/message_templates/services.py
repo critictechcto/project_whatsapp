@@ -509,6 +509,59 @@ def _is_authentication(template: MessageTemplate) -> bool:
     return template.category == MessageTemplate.Category.AUTHENTICATION
 
 
+# Template kinds Meta offers that UpChatz can't send (yet). Synced from Meta, they keep Meta's
+# components as they are: a CAROUSEL or LIMITED_TIME_OFFER component, or MPM, SPM or CATALOG
+# buttons. Each needs send parameters we don't build: carousel cards, the offer's expiry time,
+# product sections or a product, and a connected catalog.
+UNSUPPORTED_COMPONENTS = {
+    "CAROUSEL": "Carousel templates can't be sent from UpChatz yet.",
+    "LIMITED_TIME_OFFER": "Limited-time offer templates can't be sent from UpChatz yet.",
+}
+UNSUPPORTED_BUTTONS = {
+    "MPM": "Multi-product templates can't be sent from UpChatz yet.",
+    "SPM": "Product templates can't be sent from UpChatz yet.",
+    "CATALOG": "Catalog templates can't be sent from UpChatz yet.",
+}
+SENDABLE_HEADER_FORMATS = ("TEXT", "IMAGE", "VIDEO", "DOCUMENT")
+LOCATION_HEADER_PROBLEM = "Templates with a location header can't be sent from UpChatz yet."
+
+
+def send_problem(template: MessageTemplate) -> str | None:
+    """Why ``template`` can't be sent from UpChatz, whatever its status, or None when it can.
+
+    The one check every sender uses (campaigns, the inbox, rules, flows and the store), at save
+    and again at send. The dashboard's ``templateSendProblem`` mirrors it."""
+    for component in template.components or ():
+        if not isinstance(component, Mapping):
+            continue
+        kind = str(component.get("type", "")).upper()
+        if kind in UNSUPPORTED_COMPONENTS:
+            return UNSUPPORTED_COMPONENTS[kind]
+        if kind == "HEADER" and not _is_authentication(template):
+            header_format = str(component.get("format") or validators.TEXT_HEADER).upper()
+            if header_format == "LOCATION":
+                return LOCATION_HEADER_PROBLEM
+            if header_format not in SENDABLE_HEADER_FORMATS:
+                return (
+                    f"Templates with a {header_format.lower()} header can't be sent from "
+                    "UpChatz yet."
+                )
+        if kind == "BUTTONS":
+            for button in _buttons({"BUTTONS": component}):
+                button_type = str(button.get("type", "")).upper()
+                if button_type in UNSUPPORTED_BUTTONS:
+                    return UNSUPPORTED_BUTTONS[button_type]
+    return None
+
+
+def copy_code_index(template: MessageTemplate) -> int | None:
+    """The index of the template's copy-code (offer code) button, or None without one."""
+    for index, button in enumerate(_buttons(_components_by_type(template))):
+        if str(button.get("type", "")).upper() == "COPY_CODE":
+            return index
+    return None
+
+
 def _substitute(text: str, values: Sequence[str], samples: Sequence[str]) -> str:
     def replace(match):
         inner = match.group(1)
@@ -647,6 +700,8 @@ def build_send_components(
             f"Template {template.name} ({template.language}) is {template.status.lower()}; "
             "only approved templates can be sent."
         )
+    if problem := send_problem(template):
+        raise ValidationError({"template_id": [problem]})
     components = _components_by_type(template)
     button_params = dict(button_params or {})
     errors: dict[str, list[str]] = {}
@@ -757,6 +812,9 @@ def _button_parameters(
     if button_type == "COPY_CODE":
         if not value:
             require("the copy code button needs a coupon code.")
+            return None
+        if problem := validators.coupon_code_error(str(value)):
+            require(problem)
             return None
         return component("copy_code", {"type": "coupon_code", "coupon_code": str(value)})
     if button_type == "OTP":

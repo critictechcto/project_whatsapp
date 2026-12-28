@@ -311,6 +311,17 @@ def notify_buyer(
         return _failed(
             order, notification, actor, user, f"The template {template.name} is not approved."
         )
+    # The template may have changed at Meta since it was mapped: say why instead of failing
+    # inside the send.
+    mapping_key = store_setup.NOTIFICATION_BY_FIELD.get(field) if field else None
+    if mapping_key and (problem := store_setup.template_problem(template, mapping_key)):
+        return _failed(
+            order,
+            notification,
+            actor,
+            user,
+            f"The template {template.name} can't be sent. {problem}",
+        )
     header_media = None
     if sending.template_header_format(template) in sending.HEADER_MEDIA_KINDS:
         media_id = store_settings.header_media_id(field) if field else None

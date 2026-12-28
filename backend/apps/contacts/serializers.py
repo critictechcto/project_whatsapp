@@ -214,6 +214,13 @@ class BulkTagResultSerializer(serializers.Serializer):
     removed = serializers.IntegerField(help_text="Tag links removed.")
 
 
+class ContactAttributeKeysSerializer(serializers.Serializer):
+    keys = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Attribute keys the workspace's contacts use, sorted; at most 200.",
+    )
+
+
 class ImportRowErrorSerializer(serializers.Serializer):
     row = serializers.IntegerField(allow_null=True, help_text="1-based CSV line; null if global.")
     error = serializers.CharField()

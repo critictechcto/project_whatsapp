@@ -207,7 +207,7 @@ export function Composer({ conversation, now, send, onOpenTemplate }: ComposerPr
                 aria-pressed={mode === value}
                 onClick={() => setMode(value)}
                 className={cn(
-                  'rounded px-2.5 py-1 font-medium transition-colors',
+                  'touch-target rounded px-2.5 py-1 font-medium transition-colors',
                   mode === value ? (value === 'note' ? 'bg-amber-soft text-amber' : 'bg-card text-ink shadow-sm') : 'text-muted hover:text-ink',
                 )}
               >

@@ -5,7 +5,9 @@ import { Dialog } from '../../../../components/app/Dialog'
 import { Field } from '../../../../components/app/Field'
 import {
   emptyVariableValues,
+  offerCodeProblem,
   templatePreview,
+  templateSendProblem,
   toSendParams,
   variablesComplete,
   type TemplateVariableValues,
@@ -55,8 +57,17 @@ export function TemplateDialog({ open, onOpenChange, conversation, onSend }: Tem
       setError(`Add the header ${headerFileNouns[fileFormat]} before sending.`)
       return
     }
+    if (templateSendProblem(template)) {
+      setError(`${templateSendProblem(template)} Choose another template.`)
+      return
+    }
     if (!variablesComplete(template, values)) {
       setError('Fill in every variable before sending.')
+      return
+    }
+    const codeProblem = offerCodeProblem(template, values)
+    if (codeProblem) {
+      setError(codeProblem)
       return
     }
     onSend(

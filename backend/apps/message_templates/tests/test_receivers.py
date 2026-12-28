@@ -129,3 +129,52 @@ def test_quality_update(template, other_workspace):
     )
     template.refresh_from_db()
     assert template.quality_score == "RED"
+
+
+AUTH_TEXT = "*{{1}}* is your verification code. For your security, do not share this code."
+
+
+def test_approved_authentication_template_syncs_metas_text(
+    waba, fake_graph, django_capture_on_commit_callbacks
+):
+    template = MessageTemplateFactory(
+        waba=waba,
+        meta_template_id="555",
+        status=Status.PENDING,
+        category="AUTHENTICATION",
+        components=[
+            {"type": "BODY", "add_security_recommendation": True},
+            {"type": "BUTTONS", "buttons": [{"type": "OTP", "otp_type": "COPY_CODE"}]},
+        ],
+    )
+    fake_graph.add_template(
+        waba.waba_id,
+        id="555",
+        name=template.name,
+        language=template.language,
+        category="AUTHENTICATION",
+        status="APPROVED",
+        components=[
+            {"type": "BODY", "text": AUTH_TEXT, "add_security_recommendation": True},
+            {"type": "BUTTONS", "buttons": [{"type": "OTP", "otp_type": "COPY_CODE"}]},
+        ],
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        emit(template_status_updated, status_event(template, "APPROVED"))
+
+    template.refresh_from_db()
+    assert template.status == Status.APPROVED
+    assert template.components[0]["text"] == AUTH_TEXT
+    assert len(fake_graph.calls_to("list_templates")) == 1
+
+
+def test_approval_of_a_template_with_its_text_does_not_sync(
+    template, fake_graph, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        emit(template_status_updated, status_event(template, "APPROVED"))
+
+    template.refresh_from_db()
+    assert template.status == Status.APPROVED
+    assert fake_graph.calls_to("list_templates") == []

@@ -25,6 +25,7 @@ from .serializers import (
     ConsentEventSerializer,
     ConsentKeywordsSerializer,
     ConsentRequestSerializer,
+    ContactAttributeKeysSerializer,
     ContactImportCreateSerializer,
     ContactImportSerializer,
     ContactSerializer,
@@ -81,6 +82,7 @@ class ContactViewSet(UniqueConflictMixin, WorkspaceScopedViewSet):
         "opt_in": Role.AGENT,
         "opt_out": Role.AGENT,
         "bulk_tag": Role.AGENT,
+        "attribute_keys": Role.VIEWER,
     }
     filterset_class = ContactFilter
     search_fields = ("name", "phone_e164", "email")
@@ -128,6 +130,19 @@ class ContactViewSet(UniqueConflictMixin, WorkspaceScopedViewSet):
             evidence=body.validated_data.get("evidence", "").strip(),
         )
         return Response(self.get_serializer(contact).data)
+
+    @extend_schema(responses=ContactAttributeKeysSerializer)
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="attribute-keys",
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def attribute_keys(self, request):
+        """Attribute keys in use, for pickers (campaign variables)."""
+        keys = services.attribute_keys(self.workspace)
+        return Response(ContactAttributeKeysSerializer({"keys": keys}).data)
 
     @extend_schema(request=BulkTagSerializer, responses=BulkTagResultSerializer)
     @action(detail=False, methods=["post"], url_path="bulk-tag", filter_backends=[])

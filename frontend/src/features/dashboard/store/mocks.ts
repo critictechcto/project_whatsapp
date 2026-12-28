@@ -2,6 +2,7 @@ import type { Schemas } from '../../../api/types'
 import { ids, seedPhoneNumber } from '../../../mocks/seed'
 import { mockRealtime } from '../../../mocks/realtime'
 import { authorize, errorResponse, http, mockDelay, notFound, nowIso, paginate, uuid, validationError } from '../../../mocks/utils'
+import { mockTemplate } from '../templates/mocks'
 import type { AreaMockHandlers } from '../registry/types'
 import type { StoreSettings, StoreSettingsPatch } from './api'
 import {
@@ -15,6 +16,7 @@ import {
   type MockRecipient,
   type WorkspaceStore,
 } from './mockState'
+import { storeTemplateProblem } from './templateProblem'
 
 /**
  * Mock handlers for `/api/v1/store/`, `/api/v1/payments/` and `/api/v1/seller-alerts/`, with the
@@ -42,7 +44,45 @@ function isMoney(value: unknown) {
 }
 
 
-function settingsResponse(store: WorkspaceStore): Schemas['StoreSettings'] {
+/** Mapped updates whose template the store can't send, worked out on each read like the backend. */
+function templateProblems(workspaceId: string, settings: WorkspaceStore['settings']): Record<string, string> {
+  const mapped: Record<string, string | null | undefined> = {
+    ...settings.notification_templates,
+    booking_confirmed: settings.booking_confirmed_template_id,
+    booking_cancelled: settings.booking_cancelled_template_id,
+    booking_reminder: settings.booking_reminder_template_id,
+  }
+  const problems: Record<string, string> = {}
+  for (const [key, id] of Object.entries(mapped)) {
+    const template = id ? mockTemplate(workspaceId, id) : undefined
+    const problem = template ? storeTemplateProblem(template, key) : null
+    if (problem) problems[key] = problem
+  }
+  return problems
+}
+
+/** A newly mapped template the store can't fill is refused, as the backend does. */
+function mappingErrors(workspaceId: string, current: WorkspaceStore['settings'], body: StoreSettingsPatch): Record<string, unknown> {
+  const errors: Record<string, unknown> = {}
+  const orderErrors: Record<string, string[]> = {}
+  const saved: Record<string, string | null | undefined> = current.notification_templates
+  for (const [key, id] of Object.entries(body.notification_templates ?? {})) {
+    // A mapping saved before doesn't block saving the others (it shows in notification_template_problems).
+    const template = id && id !== saved[key] ? mockTemplate(workspaceId, id) : undefined
+    const problem = template ? storeTemplateProblem(template, key) : null
+    if (problem) orderErrors[key] = [problem]
+  }
+  if (Object.keys(orderErrors).length) errors.notification_templates = orderErrors
+  for (const field of BOOKING_TEMPLATE_FIELDS) {
+    const id = body[field]
+    const template = id && id !== current[field] ? mockTemplate(workspaceId, id) : undefined
+    const problem = template ? storeTemplateProblem(template, field.replace(/_template_id$/, '')) : null
+    if (problem) errors[field] = [problem]
+  }
+  return errors
+}
+
+function settingsResponse(store: WorkspaceStore, workspaceId: string): Schemas['StoreSettings'] {
   const { settings } = store
   const body: StoreSettings = {
     ...settings,
@@ -50,6 +90,7 @@ function settingsResponse(store: WorkspaceStore): Schemas['StoreSettings'] {
     serviceable_pincodes: [...(settings.serviceable_pincodes ?? [])],
     notification_templates: { ...settings.notification_templates },
     notification_header_media: { ...(settings.notification_header_media ?? {}) },
+    notification_template_problems: templateProblems(workspaceId, settings),
     booking_days: [...settings.booking_days],
     booking_windows: settings.booking_windows.map((window) => ({ ...window })),
   }
@@ -206,7 +247,7 @@ export const handlers: AreaMockHandlers = [
   http.get('/api/v1/store/settings/', ({ request, response }) => {
     const ctx = authorize(request)
     if (ctx instanceof Response) return response.untyped(ctx)
-    return response(200).json(settingsResponse(storeState(ctx.workspace.id)))
+    return response(200).json(settingsResponse(storeState(ctx.workspace.id), ctx.workspace.id))
   }),
 
   http.patch('/api/v1/store/settings/', async ({ request, response }) => {
@@ -215,7 +256,7 @@ export const handlers: AreaMockHandlers = [
     if (ctx instanceof Response) return response.untyped(ctx)
     const store = storeState(ctx.workspace.id)
     const body = (await request.json()) as StoreSettingsPatch
-    const errors = { ...settingsErrors(ctx.workspace.id, body), ...bookingErrors(body) }
+    const errors = { ...settingsErrors(ctx.workspace.id, body), ...bookingErrors(body), ...mappingErrors(ctx.workspace.id, store.settings, body) }
     if (Object.keys(errors).length) return response.untyped(validationError(errors))
 
     if (body.shop_mode === 'native_catalog' && store.settings.shop_mode !== 'native_catalog') {
@@ -248,7 +289,7 @@ export const handlers: AreaMockHandlers = [
       store.settings.notification_header_media = merged
     }
     store.settings.updated_at = nowIso()
-    return response(200).json(settingsResponse(store))
+    return response(200).json(settingsResponse(store, ctx.workspace.id))
   }),
 
   http.get('/api/v1/store/checklist/', ({ request, response }) => {

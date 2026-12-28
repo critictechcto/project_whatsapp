@@ -5,17 +5,19 @@ export type TemplateComponent = {
   type: string
   format?: string
   text?: string
+  add_security_recommendation?: boolean
   buttons?: TemplateButton[]
   example?: { body_text?: string[][]; header_text?: string[]; header_handle?: string[] }
 }
 
-export type TemplateButton = { type: string; text: string; url?: string; phone_number?: string; example?: string[] }
+/** `example` is a list for URL buttons and a plain string (the sample code) for COPY_CODE. */
+export type TemplateButton = { type: string; text: string; url?: string; phone_number?: string; example?: string[] | string }
 
 /** Values for a template's variables, in the order the placeholders first appear. */
 export type TemplateVariableValues = {
   header: string[]
   body: string[]
-  /** Button index (as string) → value for its single URL variable. */
+  /** Button index (as string) → value for its single URL variable, or the offer code of a copy-code button. */
   buttons: Record<string, string>
 }
 
@@ -56,10 +58,46 @@ export function fillVariables(text: string, values: readonly string[]): string {
   })
 }
 
+/** A button that takes a value when sending: a URL button's variable, or a copy-code button's offer code. */
+export type TemplateButtonVariable = {
+  index: number
+  kind: 'url' | 'copy_code'
+  text: string
+  names: string[]
+  example?: string
+}
+
 export type TemplateVariableSpec = {
   header: { names: string[]; examples: string[] }
   body: { names: string[]; examples: string[] }
-  buttons: { index: number; text: string; names: string[]; example?: string }[]
+  buttons: TemplateButtonVariable[]
+}
+
+/** Meta's limit is 15 (limited-time offers) or 20 (coupon templates); 15 fits both, like the builder's sample code. */
+export const OFFER_CODE_MAX_LENGTH = 15
+
+/** Why `value` can't be a copy-code button's offer code, or null. Mirrors the backend's `coupon_code_error`. */
+export function offerCodeError(value: string | null | undefined): string | null {
+  if (!value?.trim()) return 'Enter the offer code.'
+  if (value.length > OFFER_CODE_MAX_LENGTH) return `The offer code can have at most ${OFFER_CODE_MAX_LENGTH} characters.`
+  if (/\s/.test(value)) return "The offer code can't contain spaces."
+  return null
+}
+
+function buttonType(button: { type?: unknown }): string {
+  return typeof button.type === 'string' ? button.type.toUpperCase() : ''
+}
+
+function firstExample(example: TemplateButton['example']): string | undefined {
+  return typeof example === 'string' ? example : example?.[0]
+}
+
+/**
+ * An authentication template made in UpChatz has no body text until Meta writes it at approval,
+ * but always takes one value: the code.
+ */
+function isAuthenticationTemplate(template: Pick<MessageTemplate, 'components'>): boolean {
+  return (findComponent(template, 'BUTTONS')?.buttons ?? []).some((button) => buttonType(button) === 'OTP')
 }
 
 /** Which variables a template needs, with Meta's sample values when present. */
@@ -67,17 +105,60 @@ export function templateVariables(template: Pick<MessageTemplate, 'components'>)
   const header = findComponent(template, 'HEADER')
   const body = findComponent(template, 'BODY')
   const buttons = findComponent(template, 'BUTTONS')?.buttons ?? []
+  const bodyNames = extractVariables(body?.text)
 
   return {
     header: {
-      names: header?.format === 'TEXT' || !header?.format ? extractVariables(header?.text) : [],
+      names: header?.format?.toUpperCase() === 'TEXT' || !header?.format ? extractVariables(header?.text) : [],
       examples: header?.example?.header_text ?? [],
     },
-    body: { names: extractVariables(body?.text), examples: body?.example?.body_text?.[0] ?? [] },
-    buttons: buttons
-      .map((button, index) => ({ index, text: button.text, names: extractVariables(button.url), example: button.example?.[0] }))
-      .filter((button) => button.names.length > 0),
+    body: {
+      names: bodyNames.length === 0 && isAuthenticationTemplate(template) ? ['1'] : bodyNames,
+      examples: body?.example?.body_text?.[0] ?? [],
+    },
+    buttons: buttons.flatMap((button, index): TemplateButtonVariable[] => {
+      if (buttonType(button) === 'COPY_CODE') {
+        return [{ index, kind: 'copy_code', text: button.text || 'Copy offer code', names: [], example: firstExample(button.example) }]
+      }
+      const names = extractVariables(button.url)
+      return names.length ? [{ index, kind: 'url', text: button.text, names, example: firstExample(button.example) }] : []
+    }),
   }
+}
+
+const UNSUPPORTED_COMPONENTS: Record<string, string> = {
+  CAROUSEL: "Carousel templates can't be sent from UpChatz yet.",
+  LIMITED_TIME_OFFER: "Limited-time offer templates can't be sent from UpChatz yet.",
+}
+const UNSUPPORTED_BUTTONS: Record<string, string> = {
+  MPM: "Multi-product templates can't be sent from UpChatz yet.",
+  SPM: "Product templates can't be sent from UpChatz yet.",
+  CATALOG: "Catalog templates can't be sent from UpChatz yet.",
+}
+const SENDABLE_HEADER_FORMATS = ['TEXT', 'IMAGE', 'VIDEO', 'DOCUMENT']
+
+/**
+ * Why a template can't be sent from UpChatz (synced carousel, limited-time offer, multi-product,
+ * product or catalog templates, or a location header), or null when it can. Mirrors the backend's
+ * `message_templates.services.send_problem`, which every sender checks again.
+ */
+export function templateSendProblem(template: Pick<MessageTemplate, 'components'> & { category?: string }): string | null {
+  for (const component of templateComponents(template)) {
+    const type = component.type.toUpperCase()
+    if (UNSUPPORTED_COMPONENTS[type]) return UNSUPPORTED_COMPONENTS[type]
+    if (type === 'HEADER' && template.category !== 'AUTHENTICATION') {
+      const format = (component.format || 'TEXT').toUpperCase()
+      if (format === 'LOCATION') return "Templates with a location header can't be sent from UpChatz yet."
+      if (!SENDABLE_HEADER_FORMATS.includes(format)) return `Templates with a ${format.toLowerCase()} header can't be sent from UpChatz yet.`
+    }
+    if (type === 'BUTTONS') {
+      for (const button of component.buttons ?? []) {
+        const message = isRecord(button) ? UNSUPPORTED_BUTTONS[buttonType(button)] : undefined
+        if (message) return message
+      }
+    }
+  }
+  return null
 }
 
 export function countVariables(spec: TemplateVariableSpec): number {
@@ -133,6 +214,21 @@ export type PreviewMessage = {
   buttons?: { type: string; text: string }[]
 }
 
+/** Meta's preset text for an authentication template whose body text isn't synced yet. */
+function bodyText(template: Pick<MessageTemplate, 'components'>, body: TemplateComponent | undefined): string {
+  if (body?.text) return body.text
+  if (!isAuthenticationTemplate(template)) return ''
+  return body?.add_security_recommendation
+    ? '*{{1}}* is your verification code. For your security, do not share this code.'
+    : '*{{1}}* is your verification code.'
+}
+
+/** The offer code problem of a template's copy-code button, if it has one (null when fine or absent). */
+export function offerCodeProblem(template: Pick<MessageTemplate, 'components'>, values: TemplateVariableValues): string | null {
+  const button = templateVariables(template).buttons.find((entry) => entry.kind === 'copy_code')
+  return button ? offerCodeError(values.buttons[String(button.index)]) : null
+}
+
 /** Builds preview content from a template and (partial) values. */
 export function templatePreview(template: Pick<MessageTemplate, 'components'>, values: TemplateVariableValues = emptyVariableValues): PreviewMessage {
   const header = findComponent(template, 'HEADER')
@@ -142,7 +238,7 @@ export function templatePreview(template: Pick<MessageTemplate, 'components'>, v
 
   return {
     header: header ? { format: header.format ?? 'TEXT', text: header.text ? fillVariables(header.text, values.header) : null } : undefined,
-    body: body?.text ? fillVariables(body.text, values.body) : '',
+    body: fillVariables(bodyText(template, body), values.body),
     footer: footer?.text ?? null,
     buttons: buttons.map((button) => ({ type: button.type, text: button.text })),
   }

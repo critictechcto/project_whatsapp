@@ -56,6 +56,7 @@ from apps.contacts.models import Contact, Tag
 from apps.inbox import sending
 from apps.inbox import services as inbox_services
 from apps.inbox.models import Conversation, MediaAsset, Message
+from apps.message_templates import services as template_services
 from apps.message_templates.models import MessageTemplate
 from apps.tenants.models import Membership
 
@@ -428,9 +429,19 @@ def resolve_variable(contact: Contact, source: Mapping[str, Any]) -> str:
     elif kind == "contact_field" and key in CONTACT_FIELDS:
         value = getattr(contact, key, "")
     elif kind == "attribute":
-        value = (contact.attributes or {}).get(key) if isinstance(contact.attributes, dict) else ""
+        value = contact_services.attribute_value(contact.attributes, key)
     text = "" if value is None else str(value).strip()
     return text or str(source.get("fallback") or "").strip()
+
+
+def offer_code_params(
+    template: MessageTemplate, config: Mapping[str, Any]
+) -> dict[int, str] | None:
+    """The saved offer code for the template's copy-code button. A button added at Meta after
+    the action was saved has no code: the send then fails saying the code is missing."""
+    index = template_services.copy_code_index(template)
+    code = str(config.get("coupon_code") or "").strip()
+    return {index: code} if index is not None and code else None
 
 
 ActionHandler = Callable[..., dict[str, Any]]
@@ -483,7 +494,12 @@ def _send_template(*, rule, message, conversation, config, index) -> dict[str, A
     sent = sending.send_message(
         workspace=message.workspace,
         contact=conversation.contact,
-        content=sending.TemplateContent(template, body_params=params, header_media=header_media),
+        content=sending.TemplateContent(
+            template,
+            body_params=params,
+            header_media=header_media,
+            button_params=offer_code_params(template, config),
+        ),
         conversation=conversation,
         source=Message.Source.AUTOMATION,
         source_ref=str(rule.pk),
