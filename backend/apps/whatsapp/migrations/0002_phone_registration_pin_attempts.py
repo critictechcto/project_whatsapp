@@ -1,5 +1,6 @@
-import common.fields
 from django.db import migrations, models
+
+import common.fields
 
 
 class Migration(migrations.Migration):

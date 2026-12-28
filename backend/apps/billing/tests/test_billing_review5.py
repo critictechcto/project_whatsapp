@@ -255,9 +255,7 @@ def test_an_older_tab_paid_during_a_retry_is_refunded_not_granted(
     )
 
 
-def test_an_abandoned_older_tab_is_cancelled_again_until_razorpay_confirms(
-    retrying, fake_razorpay
-):
+def test_an_abandoned_older_tab_is_cancelled_again_until_razorpay_confirms(retrying, fake_razorpay):
     """The cancel of a dropped tab is retried by the reconcile task (before the fix a
     ``created`` tab with no problem was never retried)."""
     from apps.billing.razorpay import RazorpayError
