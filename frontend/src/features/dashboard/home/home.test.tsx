@@ -311,7 +311,7 @@ describe('Meta payment method step', () => {
     // No payment issue reported, yet the step stays to do: that isn't proof of a payment method.
     expect(within(item).getByLabelText('Not done')).toBeInTheDocument()
     expect(within(item).getByText(/Meta bills its charges to your own WhatsApp Business Account/)).toBeInTheDocument()
-    expect(within(item).getByText(/Meta stops delivering messages/)).toBeInTheDocument()
+    expect(within(item).getByText(/Meta may stop delivering your messages, and under some of Meta’s rules replies too/)).toBeInTheDocument()
     expect(within(item).getByText(/Indian accounts must be billed in INR from 1 January 2027/)).toBeInTheDocument()
     const link = within(item).getByRole('link', { name: /Open WhatsApp Manager/ })
     expect(link).toHaveAttribute('href', 'https://business.facebook.com/wa/manage/')

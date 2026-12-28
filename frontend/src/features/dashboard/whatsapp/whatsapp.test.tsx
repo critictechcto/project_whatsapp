@@ -80,7 +80,7 @@ describe('WhatsApp', () => {
     expect(await dialog.findByText('WhatsApp is connected', {}, { timeout: 10_000 })).toBeInTheDocument()
     expect(dialog.getByText(new RegExp(chosen.display_phone_number.replace('+', '\\+')))).toBeInTheDocument()
     expect(dialog.queryByText(/90000 00001/)).not.toBeInTheDocument()
-    expect(dialog.getByText(/Without a payment method there, Meta stops delivering messages/)).toBeInTheDocument()
+    expect(dialog.getByText(/Without a working payment method there, Meta may stop delivering your messages/)).toBeInTheDocument()
     expect(dialog.getByRole('link', { name: /Open WhatsApp Manager/ })).toHaveAttribute('href', 'https://business.facebook.com/wa/manage/')
   })
 
