@@ -3,6 +3,8 @@
 
 import json
 import logging
+import re
+import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -13,6 +15,7 @@ from django.dispatch import Signal
 from django.utils import timezone
 from rest_framework.exceptions import APIException, ValidationError
 
+from apps.inbox.models import MediaAsset
 from apps.whatsapp.client import get_client
 from apps.whatsapp.client.errors import GraphAPIError, InvalidParameterError, TemplateError
 from apps.whatsapp.models import WhatsAppBusinessAccount
@@ -112,11 +115,35 @@ receiver returns the ids among them that it uses (campaigns, rules, flows and th
 store settings, sent messages). A receiver that fails stops the clean-up for that workspace."""
 
 
+# A UUID in any form senders accept (``uuid.UUID(str(value))``): any case, with or without
+# hyphens, in braces or after urn:uuid:. Longer hex runs may match too, which only keeps more files.
+_UUID_TOKEN = re.compile(
+    r"[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}", re.IGNORECASE
+)
+
+
+def _canonical_uuid(value: Any) -> str | None:
+    try:
+        return str(uuid.UUID(str(value)))
+    except ValueError:
+        return None
+
+
 def ids_mentioned(values: Iterable[Any], asset_ids: Iterable[str]) -> set[str]:
-    """The ids found anywhere in ``values`` (JSON data). For ``media_in_use`` receivers: a
-    conservative check that needs no knowledge of where in the data a file id is kept."""
-    text = json.dumps(list(values), default=str)
-    return {asset_id for asset_id in asset_ids if asset_id and asset_id in text}
+    """The ids found anywhere in ``values`` (JSON data), in any form a sender would accept. For
+    ``media_in_use`` receivers: a conservative check that needs no knowledge of where in the data a
+    file id is kept. Reads one value at a time and stops once every id is found."""
+    wanted = {canonical for canonical in map(_canonical_uuid, asset_ids) if canonical}
+    found: set[str] = set()
+    for value in values:
+        if found == wanted:
+            break
+        text = value if isinstance(value, str) else json.dumps(value, default=str)
+        for token in _UUID_TOKEN.findall(text):
+            canonical = _canonical_uuid(token)
+            if canonical in wanted:
+                found.add(canonical)
+    return found
 
 
 def media_ids_in_use(workspace_id, asset_ids: Iterable[str]) -> set[str] | None:
@@ -178,6 +205,22 @@ def _set_sample(template: MessageTemplate, sample, *, given: bool) -> None:
         template.sample_media = None
 
 
+NAME_LANGUAGE_CONSTRAINT = "message_templates_unique_waba_name_language"
+
+
+def _lock_sample(template: MessageTemplate) -> None:
+    """Inside the save's transaction: lock the linked file's row, so the clean-up can't delete it
+    while it is being linked; a file deleted meanwhile (or not in the workspace) is unlinked."""
+    if not template.sample_media_id:
+        return
+    locked = (
+        MediaAsset.objects.select_for_update()
+        .filter(pk=template.sample_media_id, workspace_id=template.workspace_id)
+        .first()
+    )
+    template.sample_media = locked
+
+
 def _save(template: MessageTemplate) -> MessageTemplate:
     try:
         template.full_clean(
@@ -188,8 +231,11 @@ def _save(template: MessageTemplate) -> MessageTemplate:
     _check_unique(template)
     try:
         with transaction.atomic():
+            _lock_sample(template)
             template.save()
     except IntegrityError as exc:
+        if NAME_LANGUAGE_CONSTRAINT not in str(exc):
+            raise
         raise ValidationError(
             {"name": ["A template with this name and language already exists for this account."]}
         ) from exc

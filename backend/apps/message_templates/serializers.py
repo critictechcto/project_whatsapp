@@ -36,14 +36,13 @@ class MessageTemplateSerializer(serializers.ModelSerializer):
         help_text="The kept copy of the review sample, or null (synced from Meta, made before "
         "samples were kept, or no picture, video or document header).",
     )
-    sample_media_id = serializers.PrimaryKeyRelatedField(
-        source="sample_media",
-        queryset=MediaAsset.objects.none(),
+    sample_media_id = serializers.UUIDField(
         write_only=True,
         required=False,
         allow_null=True,
         help_text="The media_id from POST /api/v1/templates/media-samples/ to keep with the "
-        "template; null unlinks it (the file itself is kept).",
+        "template; null unlinks it (the file itself is kept). An id that isn't a file of this "
+        "workspace (deleted meanwhile, or another workspace's) also unlinks: it never links.",
     )
 
     class Meta:
@@ -89,9 +88,20 @@ class MessageTemplateSerializer(serializers.ModelSerializer):
         workspace = self.context.get("workspace")
         if workspace is not None:
             fields["waba"].queryset = WhatsAppBusinessAccount.objects.filter(workspace=workspace)
-            # Only this workspace's files: another workspace's id is "not found".
-            fields["sample_media_id"].queryset = MediaAsset.objects.filter(workspace=workspace)
         return fields
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if "sample_media_id" in attrs:
+            # Looked up in this workspace only; anything else resolves to no file (unlink).
+            asset_id = attrs.pop("sample_media_id")
+            workspace = self.context.get("workspace")
+            attrs["sample_media"] = (
+                MediaAsset.objects.filter(workspace=workspace, pk=asset_id).first()
+                if asset_id and workspace is not None
+                else None
+            )
+        return attrs
 
 
 class PreviewRequestSerializer(serializers.Serializer):

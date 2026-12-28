@@ -4240,7 +4240,7 @@ export interface components {
             }[];
             /**
              * Format: uuid
-             * @description The media_id from POST /api/v1/templates/media-samples/ to keep with the template; null unlinks it (the file itself is kept).
+             * @description The media_id from POST /api/v1/templates/media-samples/ to keep with the template; null unlinks it (the file itself is kept). An id that isn't a file of this workspace (deleted meanwhile, or another workspace's) also unlinks: it never links.
              */
             sample_media_id?: string | null;
         };
@@ -5377,7 +5377,7 @@ export interface components {
             }[];
             /**
              * Format: uuid
-             * @description The media_id from POST /api/v1/templates/media-samples/ to keep with the template; null unlinks it (the file itself is kept).
+             * @description The media_id from POST /api/v1/templates/media-samples/ to keep with the template; null unlinks it (the file itself is kept). An id that isn't a file of this workspace (deleted meanwhile, or another workspace's) also unlinks: it never links.
              */
             sample_media_id?: string | null;
         };

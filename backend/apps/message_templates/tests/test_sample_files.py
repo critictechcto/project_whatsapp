@@ -4,6 +4,7 @@ Covers keeping the copy at upload, linking it to a template (draft, edit, replac
 duplicate, delete, sync), tenant isolation, sendability and the clean-up of unused copies.
 """
 
+import uuid
 from datetime import timedelta
 
 import pytest
@@ -157,14 +158,64 @@ def test_templates_without_a_kept_sample_show_null(auth_client, waba):
     assert response.json()["sample_media"] is None
 
 
-def test_another_workspaces_file_is_refused(auth_client, waba, other_workspace):
+def test_another_workspaces_file_never_links(auth_client, waba, other_workspace):
     foreign = stored(other_workspace)
 
     response = create_template(auth_client(Role.ADMIN), waba, sample_id=foreign.pk)
 
-    assert response.status_code == 400, response.content
-    assert "sample_media_id" in response.json()["error"]["details"]
-    assert not MessageTemplate.objects.exists()
+    # The id resolves to no file of this workspace, which is the same as no sample.
+    assert response.status_code == 201, response.content
+    assert response.json()["sample_media"] is None
+    assert MessageTemplate.objects.get(pk=response.json()["id"]).sample_media is None
+
+
+def test_a_file_deleted_meanwhile_unlinks_instead_of_failing(auth_client, waba, workspace):
+    client = auth_client(Role.ADMIN)
+    asset = stored(workspace)
+    template_id = create_template(client, waba, sample_id=asset.pk).json()["id"]
+    gone_id = stored(workspace).pk
+    MediaAsset.objects.filter(pk=gone_id).delete()
+
+    response = client.patch(
+        reverse("message_templates:template-detail", args=[template_id]),
+        {"sample_media_id": str(gone_id)},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["sample_media"] is None
+
+
+def test_save_unlinks_a_file_deleted_after_it_was_checked(waba, workspace):
+    asset = stored(workspace)
+    template = MessageTemplateFactory(waba=waba, components=image_components())
+    MediaAsset.objects.filter(pk=asset.pk).delete()  # the clean-up won the race
+
+    services.update_template(template, sample_media=asset)
+
+    template.refresh_from_db()
+    assert template.sample_media is None
+
+
+def test_only_the_name_constraint_becomes_already_exists(waba, monkeypatch):
+    from django.db import IntegrityError
+    from rest_framework.exceptions import ValidationError
+
+    template = MessageTemplateFactory(waba=waba)
+
+    def clash(*args, **kwargs):
+        raise IntegrityError(f'duplicate key violates "{services.NAME_LANGUAGE_CONSTRAINT}"')
+
+    monkeypatch.setattr(MessageTemplate, "save", clash)
+    with pytest.raises(ValidationError):
+        services._save(template)
+
+    def other(*args, **kwargs):
+        raise IntegrityError('violates foreign key constraint "some_other_fk"')
+
+    monkeypatch.setattr(MessageTemplate, "save", other)
+    with pytest.raises(IntegrityError):
+        services._save(template)
 
 
 def test_a_file_of_the_wrong_kind_is_refused(auth_client, waba, workspace):
@@ -329,6 +380,12 @@ def test_every_kept_sample_type_can_be_sent(
 # --- Clean-up -------------------------------------------------------------------------------------
 
 
+@pytest.fixture
+def commit(django_capture_on_commit_callbacks):
+    """``with commit():`` runs on_commit callbacks (the storage deletes) when the block exits."""
+    return lambda: django_capture_on_commit_callbacks(execute=True)
+
+
 def sweep():
     return sample_files.sweep_unused(now=timezone.now() + LATER)
 
@@ -337,7 +394,7 @@ def gone(asset) -> bool:
     return not MediaAsset.objects.filter(pk=asset.pk).exists()
 
 
-def test_sweep_deletes_old_unsaved_samples_only(workspace):
+def test_sweep_deletes_old_unsaved_samples_only(workspace, commit):
     unsaved = stored(workspace)
     linked = stored(workspace)
     MessageTemplateFactory(
@@ -346,7 +403,8 @@ def test_sweep_deletes_old_unsaved_samples_only(workspace):
     plain_upload = stored(workspace, sample=False)  # an inbox upload, not a sample
     name = unsaved.file.name
 
-    assert sweep() == 1
+    with commit():
+        assert sweep() == 1
 
     assert gone(unsaved)
     assert not SampleFile.objects.filter(asset_id=unsaved.pk).exists()
@@ -435,3 +493,96 @@ def test_sweep_task_and_daily_schedule(workspace):
     assert tasks.sweep_unused_samples.delay().get() == 0  # nothing is a week old yet
     entry = BEAT_SCHEDULE["message_templates.sweep_unused_samples"]
     assert entry["task"] == tasks.sweep_unused_samples.name
+
+
+def test_stored_files_are_deleted_only_after_commit(workspace, django_capture_on_commit_callbacks):
+    asset = stored(workspace)
+    name = asset.file.name
+
+    with django_capture_on_commit_callbacks(execute=False) as callbacks:
+        assert sweep() == 1
+        assert asset.file.storage.exists(name)  # the row is gone, the file waits for the commit
+
+    assert len(callbacks) == 1
+    callbacks[0]()
+    assert not asset.file.storage.exists(name)
+
+
+@pytest.mark.parametrize("form", ["upper", "hex", "braces", "urn"])
+def test_ids_in_any_form_a_sender_accepts_count_as_used(form):
+    asset_id = "9c4f2a10-6b3d-4e8a-9f21-5d7e0c1b2a01"
+    written = {
+        "upper": asset_id.upper(),
+        "hex": uuid.UUID(asset_id).hex,
+        "braces": "{" + asset_id + "}",
+        "urn": f"urn:uuid:{asset_id}",
+    }[form]
+
+    assert services.ids_mentioned([{"config": {"media_id": written}}], {asset_id}) == {asset_id}
+    assert services.ids_mentioned([{"config": {"media_id": "not-a-file"}}], {asset_id}) == set()
+
+
+def test_sweep_keeps_files_written_in_another_form(workspace):
+    in_flow, in_campaign = stored(workspace), stored(workspace)
+    graph = {
+        "nodes": [
+            {
+                "id": "t",
+                "type": "send_template",
+                "config": {"header_media_id": str(in_flow.pk).upper()},
+            }
+        ],
+        "edges": [],
+    }
+    FlowFactory(workspace=workspace, draft_graph=graph)
+    CampaignFactory(
+        phone_number__waba__workspace=workspace,
+        variable_mapping={"header": {"source": "media", "value": in_campaign.pk.hex}},
+    )
+
+    assert sweep() == 0
+    assert not gone(in_flow)
+    assert not gone(in_campaign)
+
+
+def test_sweep_works_in_batches_and_files_in_use_do_not_block(workspace, monkeypatch):
+    monkeypatch.setattr(sample_files, "SWEEP_BATCH", 1)
+    monkeypatch.setattr(sample_files, "SWEEP_MAX_BATCHES", 2)
+    in_use = stored(workspace)
+    AutomationRuleFactory(
+        workspace=workspace,
+        actions=[{"type": "send_template", "config": {"header_media_id": str(in_use.pk)}}],
+    )
+    first, second = stored(workspace), stored(workspace)
+    SampleFile.objects.filter(asset=in_use).update(created_at=timezone.now() - timedelta(hours=3))
+    SampleFile.objects.filter(asset=first).update(created_at=timezone.now() - timedelta(hours=2))
+    SampleFile.objects.filter(asset=second).update(created_at=timezone.now() - timedelta(hours=1))
+
+    assert sweep() == 1  # two batches: the file in use, then the first unused one
+    assert not gone(in_use)
+    assert gone(first)
+    assert not gone(second)
+
+    assert sweep() == 1
+    assert gone(second)
+
+
+def test_a_workspace_keeps_a_limited_number_of_unsaved_copies(
+    auth_client, waba, workspace, fake_graph, monkeypatch
+):
+    monkeypatch.setattr(sample_files, "MAX_UNSAVED_SAMPLES", 2)
+    client = auth_client(Role.ADMIN)
+    old = stored(workspace)
+    SampleFile.objects.filter(asset=old).update(created_at=timezone.now() - LATER)
+    linked = stored(workspace)
+    MessageTemplateFactory(waba=waba, components=image_components(), sample_media=linked)
+
+    # Old and linked copies don't count: two more may be kept.
+    kept = [upload_sample(client, waba).json()["media_id"] for _ in range(2)]
+    over = upload_sample(client, waba)
+
+    assert all(kept)
+    assert over.status_code == 201, over.content
+    assert over.json()["media_id"] is None  # Meta still got the sample; senders show no button
+    assert over.json()["header_handle"]
+    assert sample_files.unsaved_count(workspace) == 2

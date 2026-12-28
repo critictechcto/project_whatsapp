@@ -51,8 +51,9 @@ field with that id. Nothing is sent by default.
 - **Linking:** templates send `sample_media_id` on create/update; responses carry
   `sample_media: {id, file_name, mime_type, size} | null` (`MessageTemplate.sample_media`, an
   additive nullable FK, `SET_NULL`). Omitted keeps the link; null unlinks it.
-- **Tenant isolation:** at save, `sample_media_id` is looked up in the workspace only (another
-  workspace's id is "does not exist"), and the service checks the workspace again. At send, the
+- **Tenant isolation:** at save, `sample_media_id` is looked up in the workspace only; any other
+  id (another workspace's, or a file deleted meanwhile) resolves to no file and unlinks, so it
+  never links. The service checks the workspace again and locks the file's row while saving. At send, the
   header file is checked as every header file is (`apps.inbox.sending.check_header_media`).
 - **Kind:** the file must fit the header (JPG/PNG for IMAGE, MP4 for VIDEO, PDF for DOCUMENT). A
   header that changes kind or stops being a media header unlinks the sample, also on Meta's sync.
@@ -63,11 +64,14 @@ field with that id. Nothing is sent by default.
 - **Synced or older templates:** `sample_media` is null, so senders show no button. Nothing is
   ever downloaded from Meta's sample link.
 - **Clean-up:** the daily `message_templates.sweep_unused_samples` deletes sample copies older than
-  7 days that no template links and no app reports in use. Apps answer the
+  7 days that no template links and no app reports in use, oldest first in batches of 500 (20 a
+  run). It locks each file's row and checks the link again; storage is deleted after the commit. Apps answer the
   `apps.message_templates.services.media_in_use` signal (inbox messages, campaign mappings, rule
-  actions, flow drafts and every flow version, store settings); if any check fails, that
-  workspace's files are kept. Uploads stay throttled per member and per workspace, so unsaved
-  copies can't pile up faster than that between sweeps.
+  actions, flow drafts and every flow version, store settings), matching an id in any form a
+  sender accepts (any case, with or without hyphens); if any check fails, that workspace's files
+  are kept.
+- **Cap:** a workspace keeps at most 50 recent copies no template links; past that an upload
+  still reaches Meta but keeps no copy (`media_id` null), so senders show no button.
 - **Limits:** sample caps (5 MB pictures, 16 MB videos and PDFs) are within the sending caps (5, 16
   and 100 MB) and the sample types are header types, so every stored sample can be sent.
 

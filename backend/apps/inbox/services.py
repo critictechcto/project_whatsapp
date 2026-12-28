@@ -9,6 +9,7 @@ import logging
 import mimetypes
 import uuid
 from datetime import datetime
+from functools import partial
 
 from django.db import transaction
 from django.db.models import F
@@ -210,12 +211,18 @@ def store_media_file(*, workspace, upload, mime_type: str, file_name: str, uploa
 
 
 def delete_media_file(asset: MediaAsset) -> None:
-    """Delete a stored file and its row. Callers check first that nothing refers to it."""
+    """Delete a file's row, and the stored file once that commits (a rolled-back deletion keeps
+    it). Callers check first that nothing refers to it."""
     name = asset.file.name
+    storage = asset.file.storage
     asset.delete()
     if name:
-        try:
-            asset.file.storage.delete(name)
-        except Exception:
-            # The row is gone; a leftover file in storage is harmless.
-            logger.warning("Could not delete stored file %s", name, exc_info=True)
+        transaction.on_commit(partial(_delete_stored_file, storage, name))
+
+
+def _delete_stored_file(storage, name: str) -> None:
+    try:
+        storage.delete(name)
+    except Exception:
+        # The row is gone; a leftover file in storage is harmless.
+        logger.warning("Could not delete stored file %s", name, exc_info=True)

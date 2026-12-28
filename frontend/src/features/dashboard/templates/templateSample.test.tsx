@@ -216,7 +216,9 @@ describe('template header sample upload', () => {
     await openBuilder(`${base}/new?from=${diwaliId}`)
 
     const group = await screen.findByRole('group', { name: /^Sample image/ })
-    expect(within(group).getByText('Sample already added')).toBeInTheDocument()
+    // diwali_offer_2026 keeps its sample: the note follows the kept file's size ("178 KB · Sample already added").
+    expect(await within(group).findByText(seedMediaFiles.picture.file_name, {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(within(group).getByText(/Sample already added/)).toBeInTheDocument()
     expect(within(group).getByLabelText(/^Replace /)).toBeInTheDocument()
     expect(document.body.textContent).not.toContain('ARbDiwaliHamper2026')
     expect(document.body.textContent).not.toMatch(/handle/i)
@@ -228,7 +230,7 @@ describe('template header sample upload', () => {
 
     const group = await screen.findByRole('group', { name: /^Sample image/ })
     expect(within(group).getByText(/Choose a file/)).toBeInTheDocument()
-    expect(within(group).queryByText('Sample already added')).not.toBeInTheDocument()
+    expect(within(group).queryByText(/Sample already added/)).not.toBeInTheDocument()
   })
 
   it('keeps touch targets at 44 px and wraps on a 360 px phone', async () => {
