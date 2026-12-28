@@ -130,6 +130,27 @@ def _change_scheduled(ctx):
     ctx.sub_id = sub_id
 
 
+def _short_month(ctx):
+    """A full-price plan confirmed at Checkout's return on our 30-day estimate, then
+    Razorpay's charge for that payment says the cycle is 28 days (February)."""
+    sub_id = start_plan(ctx.workspace)["subscription_id"]
+    ctx.fake.authenticate_subscription(sub_id, status="active", payment_id="pay_first")
+    verify(api(ctx.owner, ctx.workspace), sub_id, "pay_first")
+    start = timezone.now().replace(microsecond=0)
+    body = subscription_event(
+        "subscription.charged",
+        sub_id,
+        plan_id=ctx.fake.subscriptions[sub_id]["plan_id"],
+        current_start=ts(start),
+        current_end=ts(start + timedelta(days=28)),
+        payment=charge_payment("pay_first", 199_900, sub_id),
+    )
+    body["payload"]["subscription"]["entity"]["paid_count"] = 1
+    post_webhook(ctx.client, body, event_id="setup-charged")
+    ctx.sub_id = sub_id
+    assert ctx.row().current_period_end == start + timedelta(days=28)
+
+
 def setup_state(name, ctx):
     workspace = ctx.workspace
     if name == "awaiting":
@@ -171,6 +192,15 @@ def setup_state(name, ctx):
         # Its first full charge is due now (the discounted month has just ended).
         Subscription.objects.filter(workspace=workspace).update(
             current_period_end=timezone.now() - timedelta(minutes=30)
+        )
+    elif name == "active_short_month":
+        _short_month(ctx)
+    elif name == "active_no_end":
+        _legacy(ctx)
+        Subscription.objects.filter(workspace=workspace).update(current_period_end=None)
+        start = timezone.now() - timedelta(days=3)
+        ctx.fake.subscriptions[ctx.sub_id].update(
+            current_start=ts(start), current_end=ts(start + timedelta(days=30))
         )
     elif name == "active_cancelling":
         _legacy(ctx, cancel_at_period_end=True)
@@ -268,6 +298,17 @@ def run_event(name, ctx):
         with contextlib.suppress(Exception):
             buy_trial(ctx.workspace, ctx.fake, payment_id=f"pay_t_{ctx.counter}")
         ctx.counter += 1
+    elif name == "older_tab_paid":
+        # Two checkout tabs during a retry; the older one is paid anyway (run once).
+        first = start_plan(ctx.workspace, plan="seller")["subscription_id"]
+        start_plan(ctx.workspace, plan="marketer")
+        ctx.sub_id = first
+        payment_id = _payment(ctx)["id"]
+        ctx.fake.authenticate_subscription(first, status="active", payment_id=payment_id)
+        _webhook(ctx, "subscription.charged", status="active", paid_count=1, payment=_payment(ctx))
+    elif name == "change_charged_early":
+        _charge_change_early(ctx)
+        autopay.end_cancelled_autopay(now=ctx.starts_at + timedelta(minutes=1))
     elif name == "trial_paid_again":
         _pay_a_second_trial_order(ctx)
     elif name == "safety_net":
@@ -297,6 +338,44 @@ def run_event(name, ctx):
         autopay.end_cancelled_autopay(now=ctx.starts_at + timedelta(minutes=1))
     else:
         raise AssertionError(name)
+
+
+def _charge_change_early(ctx):
+    """Razorpay takes the approved change's first charge now, long before its start."""
+    checkout = AutopayCheckout.objects.get(razorpay_subscription_id=ctx.change_id)
+    amount = checkout.recurring_charge_paise
+    payment_id = f"pay_early_{ctx.workspace.pk.hex[:8]}"
+    end = ctx.starts_at + timedelta(days=365)
+    ctx.fake.subscriptions[ctx.change_id].update(
+        status="active", paid_count=1, current_start=ts(ctx.starts_at), current_end=ts(end)
+    )
+    ctx.fake.invoices[ctx.change_id] = [
+        {
+            "id": "inv_early",
+            "status": "paid",
+            "amount_paid": amount,
+            "payment_id": payment_id,
+            "paid_at": ts(timezone.now()),
+            "billing_start": ts(ctx.starts_at),
+            "billing_end": ts(end),
+        }
+    ]
+    ctx.fake.payment_by_id[payment_id] = {
+        "id": payment_id,
+        "amount": amount,
+        "status": "captured",
+        "amount_refunded": 0,
+    }
+    body = subscription_event(
+        "subscription.charged",
+        ctx.change_id,
+        plan_id=ctx.fake.subscriptions[ctx.change_id]["plan_id"],
+        current_start=ts(ctx.starts_at),
+        current_end=ts(end),
+        payment=charge_payment(payment_id, amount, ctx.change_id),
+    )
+    body["payload"]["subscription"]["entity"]["paid_count"] = 1
+    post_webhook(ctx.client, body, event_id=ctx.event_id())
 
 
 def _pay_a_second_trial_order(ctx):
@@ -379,6 +458,8 @@ TABLE = [
     ("retry", "owner_cancel_now", "cancelled", 0, "none"),
     ("retry", "owner_cancel_end", "cancelled", 0, "none"),
     ("retry", "grace_expiry", "halted", 0, "none"),
+    # An older tab paid during the retry is refunded (L1), never granted.
+    ("retry", "older_tab_paid", "pending", 0, "same", 1),
     ("change_pending", "activated", "pending", 0, "same"),
     ("change_pending", "charged", "active", 1, "none"),
     ("change_pending", "pending", "pending", 0, "same"),
@@ -386,6 +467,7 @@ TABLE = [
     ("change_pending", "cancelled", "cancelled", 0, "none"),
     ("change_pending", "checkout_started", "pending", 0, "same"),
     ("change_pending", "grace_expiry", "halted", 0, "none"),
+    ("change_pending", "completed", "cancelled", 0, "none"),
     ("active_autopay", "authenticated", "active", 0, "none"),
     ("active_autopay", "activated", "active", 0, "none"),
     ("active_autopay", "charged", "active", 1, "none"),
@@ -405,6 +487,13 @@ TABLE = [
     ("active_due", "halted", "halted", 0, "none"),
     ("active_due", "charged", "active", 1, "none"),
     ("active_due", "safety_net", "pending", 0, "set"),
+    ("active_due", "cancelled", "expired", 0, "none"),
+    ("active_due", "completed", "expired", 0, "none"),
+    # Our 30-day estimate replaced by Razorpay's 28-day cycle for the same payment (L5).
+    ("active_short_month", "cancelled", "active", 0, "none"),
+    ("active_short_month", "pending", "active", 0, "none"),
+    # An active row with no period end gets Razorpay's paid period (L6), never ended.
+    ("active_no_end", "safety_net", "active", 0, "none"),
     ("active_unpaid", "cancelled", "cancelled", 0, "none"),
     ("active_unpaid", "halted", "halted", 0, "none"),
     ("active_prepaid", "checkout_started", "active", 0, "none"),
@@ -425,15 +514,22 @@ TABLE = [
     ("offer_month_due", "halted", "halted", 0, "none"),
     ("offer_month_due", "charged", "active", 1, "none"),
     ("offer_month_due", "safety_net", "pending", 0, "set"),
+    ("offer_month_due", "cancelled", "expired", 0, "none"),
     ("active_cancelling", "halted", "active", 0, "none"),
     ("active_cancelling", "pending", "active", 0, "none"),
     ("active_cancelling", "cancelled", "active", 0, "none"),
     ("active_cancelling", "checkout_started", "active", 0, "none"),
     ("active_cancelling", "period_end", "cancelled", 0, "none"),
+    ("active_cancelling", "charged", "active", 1, "none"),
     ("active_with_change", "cancelled", "active", 0, "none"),
     ("active_with_change", "change_due_paid", "active", 0, "none"),
     ("active_with_change", "change_due_unpaid", "pending", 0, "set"),
     ("active_with_change", "change_due_ended", "cancelled", 0, "none"),
+    ("active_with_change", "charged", "active", 1, "none"),
+    ("active_with_change", "pending", "active", 0, "none"),
+    ("active_with_change", "halted", "active", 0, "none"),
+    # The change's first charge taken long before its start, invoiced once at it (L2).
+    ("active_with_change", "change_charged_early", "active", 1, "none"),
     ("halted", "authenticated", "halted", 0, "none"),
     ("halted", "activated", "halted", 0, "none"),
     ("halted", "pending", "halted", 0, "none"),
@@ -442,6 +538,7 @@ TABLE = [
     ("halted", "checkout_started", "halted", 0, "none"),
     ("halted", "checkout_then_pending", "halted", 0, "none"),
     ("halted", "owner_cancel_now", "cancelled", 0, "none"),
+    ("halted", "completed", "expired", 0, "none"),
     ("cancelled", "activated", "cancelled", 0, "none"),
     ("cancelled", "pending", "cancelled", 0, "none"),
     ("cancelled", "halted", "cancelled", 0, "none"),
@@ -479,7 +576,7 @@ def test_state_machine(
 
     with django_capture_on_commit_callbacks(execute=True):
         run_event(event, ctx)
-    if event not in ("checkout_then_pending", "trial_paid_again"):
+    if event not in ("checkout_then_pending", "trial_paid_again", "older_tab_paid"):
         with django_capture_on_commit_callbacks(execute=True):
             run_event(event, ctx)  # delivered (or run) twice
     assert len(fake_razorpay.calls_to("refund_payment")) - refunds_before == refunds
@@ -538,6 +635,8 @@ def test_the_table_covers_every_state_and_event_of_the_contract():
         "offer_month_due",
         "active_cancelling",
         "active_with_change",
+        "active_short_month",
+        "active_no_end",
         "halted",
         "cancelled",
         "expired",
@@ -566,4 +665,6 @@ def test_the_table_covers_every_state_and_event_of_the_contract():
         "trial_order_paid",
         "trial_paid_again",
         "safety_net",
+        "older_tab_paid",
+        "change_charged_early",
     }

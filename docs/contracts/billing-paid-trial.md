@@ -474,8 +474,10 @@ first charge: `pending` with a grace), `active_autopay` (a paid period still run
 `active` row with no captured payment for its period), `active_prepaid`, `offer_month` (the
 discounted month running), `offer_month_due` (it has just ended: the first full charge is
 due), `active_cancelling` (paid, cancelled at period end), `active_with_change` (paid, cancelled
-at period end, with an approved plan change), `halted`, `cancelled`, `expired` (these three
-after their period ended).
+at period end, with an approved plan change), `active_short_month` (a full-price plan confirmed
+on our 30-day estimate, then Razorpay's `charged` for that payment gave a 28-day cycle),
+`active_no_end` (an `active` auto-pay row with no period end, Razorpay showing a paid period
+running), `halted`, `cancelled`, `expired` (these three after their period ended).
 
 Events: Razorpay webhooks `authenticated`, `activated`, `charged` (captured / not captured),
 `pending`, `halted`, `cancelled`, `completed`; `checkout_started`; `abandoned` (reconcile, 24 h
@@ -483,7 +485,10 @@ without a payment); `verify_paid` (Checkout's return, payment captured); `owner_
 `owner_cancel_end`; `trial_order_paid`; `trial_paid_again` (a second trial order paid); the
 hourly task at a plan change's start (`change_due_paid` / `_unpaid` / `_ended` at Razorpay),
 at a grace's end (`grace_expiry`), at a cancelled plan's period end (`period_end`), and 3 hours
-after a period ended with nothing recorded (`safety_net`); `trial_expiry`; `prepaid_expiry`.
+after a period ended with nothing recorded (`safety_net`); `trial_expiry`; `prepaid_expiry`;
+`older_tab_paid` (two checkout tabs opened during a retry, the older one paid anyway);
+`change_charged_early` (a plan change's first charge captured long before its start, then the
+hourly task at its start).
 
 | State | Event | Status after | Invoice | Grace after | Refund | Sending after |
 |---|---|---|---|---|---|---|
@@ -509,10 +514,11 @@ after a period ended with nothing recorded (`safety_net`); `trial_expiry`; `prep
 | retry | halted; grace_expiry | halted | no | none | no | no (`plan_ended`) |
 | retry | cancelled (at Razorpay) | expired | no | none | no | no (`plan_ended`) |
 | retry | owner_cancel_now/end | cancelled | no | none | no | no (`plan_ended`) |
+| retry | older_tab_paid | pending | no | unchanged | yes (the older tab's payment) | yes |
 | change_pending | activated; pending; checkout_started | pending | no | unchanged | no | yes |
 | change_pending | charged (captured) | active | yes | none | no | yes |
 | change_pending | halted; grace_expiry | halted | no | none | no | no (`plan_ended`) |
-| change_pending | cancelled (at Razorpay) | cancelled | no | none | no | no (`plan_ended`) |
+| change_pending | cancelled, completed (at Razorpay) | cancelled | no | none | no | no (`plan_ended`) |
 | active_autopay | authenticated, activated; charged (not captured) | active (period unchanged) | no | none | no | yes |
 | active_autopay | charged (captured, renewal) | active (period moved on) | yes | none | no | yes |
 | active_autopay | pending, halted (period paid and running: stale) | active | no | none | no | yes |
@@ -523,6 +529,10 @@ after a period ended with nothing recorded (`safety_net`); `trial_expiry`; `prep
 | active_due | pending; safety_net | pending | no | set | no | yes |
 | active_due | halted | halted | no | none | no | no (`plan_ended`) |
 | active_due | charged (captured) | active | yes | none | no | yes |
+| active_due | cancelled, completed (no dates) | expired | no | none | no | no (`plan_ended`) |
+| active_short_month | cancelled (no dates) | active, cancel at period end (Razorpay's end) | no | none | no | yes |
+| active_short_month | pending (paid, ignored) | active | no | none | no | yes |
+| active_no_end | safety_net | active (Razorpay's paid period recorded) | no | none | no | yes |
 | active_unpaid | cancelled | cancelled | no | none | no | no (`plan_ended`) |
 | active_unpaid | halted | halted | no | none | no | no (`plan_ended`) |
 | active_prepaid | checkout_started | active (a plan change from its period end) | no | none | no | yes |
@@ -537,16 +547,21 @@ after a period ended with nothing recorded (`safety_net`); `trial_expiry`; `prep
 | offer_month_due | pending (first full charge failed); safety_net | pending | no | set | no | yes |
 | offer_month_due | halted | halted | no | none | no | no (`plan_ended`) |
 | offer_month_due | charged (first full charge) | active | yes | none | no | yes |
+| offer_month_due | cancelled (no dates) | expired | no | none | no | no (`plan_ended`) |
 | active_cancelling | pending, halted, cancelled (paid, ignored) | active | no | none | no | yes |
 | active_cancelling | checkout_started | active (a plan change from its period end) | no | none | no | yes |
 | active_cancelling | period_end | cancelled | no | none | no | no (`plan_ended`) |
+| active_cancelling | charged (captured) | active, still cancel at period end (period moved on) | yes | none | no | yes |
 | active_with_change | cancelled (old subscription) | active | no | none | no | yes |
 | active_with_change | change_due_paid | active (new plan, its period) | no | none | no | yes |
 | active_with_change | change_due_unpaid | pending (new plan, grace from its start) | no | set | no | yes |
 | active_with_change | change_due_ended (new halted/ended) | cancelled (change dropped) | no | none | no | no (`plan_ended`) |
+| active_with_change | charged (captured, old subscription) | active (period moved on) | yes | none | no | yes |
+| active_with_change | pending, halted (old subscription, paid: ignored) | active | no | none | no | yes |
+| active_with_change | change_charged_early | active (new plan from its start) | yes (once) | none | no | yes |
 | halted | authenticated, activated, pending; checkout_started; then pending for that checkout | halted | no | none | no | no (`plan_ended`) |
 | halted | charged (captured) | active | yes | none | no | yes |
-| halted | cancelled (at Razorpay) | expired | no | none | no | no (`plan_ended`) |
+| halted | cancelled, completed (at Razorpay) | expired | no | none | no | no (`plan_ended`) |
 | halted | owner_cancel_now | cancelled | no | none | no | no (`plan_ended`) |
 | cancelled / expired | activated, pending, halted; checkout_started; trial_expiry | unchanged | no | none | no | no (`plan_ended`) |
 | cancelled / expired | charged (captured, delayed) | active until Razorpay's period end, no renewal | yes | none | no | yes |
