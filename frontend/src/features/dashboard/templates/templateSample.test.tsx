@@ -56,6 +56,7 @@ describe('template header sample upload', () => {
     expect(fileInput().accept).toContain('image/png')
     expect(within(group).getByText(/Meta looks at this sample when it reviews the template/)).toBeInTheDocument()
     expect(within(group).getByText(/you choose the real image each time you send/)).toBeInTheDocument()
+    expect(within(group).getByText(/Best shape: wide, about 1\.91:1/)).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/handle/i)
     expect(screen.queryByRole('textbox', { name: /media/i })).not.toBeInTheDocument()
   })

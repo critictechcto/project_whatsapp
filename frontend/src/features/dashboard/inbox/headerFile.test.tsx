@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../../../mocks/node'
 import { http } from '../../../mocks/utils'
 import { signIn } from '../../../test/render'
+import { workspaceWrapper } from '../../../test/workspace'
 import { HeaderFileField } from './components/HeaderFileField'
 import { forgetHeaderFile, MAX_REMEMBERED_HEADER_FILES, rememberHeaderFile, uploadedHeaderFile } from './headerFile'
 import { useHeaderUploadsBusy } from './headerUploads'
@@ -64,7 +65,7 @@ describe('header file uploads and the form buttons', () => {
     const gate = gatedUpload()
     signIn()
     const user = userEvent.setup()
-    render(<Form />)
+    render(<Form />, { wrapper: workspaceWrapper() })
 
     await user.upload(screen.getByLabelText('Header picture: choose a file'), jpeg())
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled())
@@ -78,7 +79,7 @@ describe('header file uploads and the form buttons', () => {
     gatedUpload() // never answered
     signIn()
     const user = userEvent.setup()
-    const view = render(<Form />)
+    const view = render(<Form />, { wrapper: workspaceWrapper() })
 
     await user.upload(screen.getByLabelText('Header picture: choose a file'), jpeg())
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled())
@@ -91,7 +92,7 @@ describe('header file uploads and the form buttons', () => {
     gatedUpload() // never answered
     signIn()
     const user = userEvent.setup()
-    const view = render(<ParentForm />)
+    const view = render(<ParentForm />, { wrapper: workspaceWrapper() })
 
     await user.upload(screen.getByLabelText('Header picture: choose a file'), jpeg())
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled())
@@ -104,7 +105,7 @@ describe('header file uploads and the form buttons', () => {
     gatedUpload()
     signIn()
     const user = userEvent.setup()
-    render(<Form />)
+    render(<Form />, { wrapper: workspaceWrapper() })
 
     await user.upload(screen.getByLabelText('Header picture: choose a file'), jpeg())
     await user.click(await screen.findByRole('button', { name: 'Cancel' }))
@@ -134,5 +135,18 @@ describe('remembered header file previews', () => {
     expect(uploadedHeaderFile(`id-${MAX_REMEMBERED_HEADER_FILES + 2}`)).toBeDefined()
     expect(revoked).toHaveLength(2 + 3)
     for (let i = 0; i < MAX_REMEMBERED_HEADER_FILES + 3; i++) forgetHeaderFile(`id-${i}`)
+  })
+})
+
+describe('header picture size tip', () => {
+  it('shows the size tip under picture headers only', () => {
+    signIn()
+    const view = render(<HeaderFileField format="IMAGE" value={null} onChange={() => {}} />, { wrapper: workspaceWrapper() })
+    expect(screen.getByText(/Best shape: wide, about 1\.91:1/)).toBeInTheDocument()
+
+    view.rerender(<HeaderFileField format="VIDEO" value={null} onChange={() => {}} />)
+    expect(screen.queryByText(/Best shape/)).not.toBeInTheDocument()
+    view.rerender(<HeaderFileField format="DOCUMENT" value={null} onChange={() => {}} />)
+    expect(screen.queryByText(/Best shape/)).not.toBeInTheDocument()
   })
 })

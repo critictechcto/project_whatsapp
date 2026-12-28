@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { MediaUploadField } from '../../../../components/app'
+import { HEADER_IMAGE_TIP, headerImageShapeNote } from '../../../../components/app/whatsapp/headerImage'
 import { toSendError, uploadMedia } from '../api'
 import {
   checkHeaderFile,
@@ -59,7 +60,8 @@ export function HeaderFileField({ format, value, onChange, error, disabled, inpu
       inputId={inputId}
       kind={headerFileKind(format)}
       accept={rule.mimeTypes.join(',')}
-      hint={`Sent at the top of the message. ${rule.label}.`}
+      hint={`Sent at the top of the message. ${rule.label}.${format === 'IMAGE' ? ` ${HEADER_IMAGE_TIP}` : ''}`}
+      imageNote={format === 'IMAGE' ? headerImageShapeNote : undefined}
       current={value ? { name: known?.name ?? `Header ${noun}`, size: known?.size, previewUrl: known?.url } : null}
       currentNote={known?.missing ? 'This file is no longer available. Upload it again.' : known?.name ? undefined : 'File already added'}
       error={error}

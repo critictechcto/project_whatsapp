@@ -42,6 +42,7 @@ import {
 import { categoryOptions, EDITABLE_STATUSES, languageOptions } from './lib/constants'
 import { applyTemplateApiError } from './lib/errorPaths'
 import { errorAt, orderedIssues } from './lib/formErrors'
+import { HEADER_IMAGE_TIP, headerImageShapeNote } from '../../../components/app/whatsapp/headerImage'
 import { checkSampleFile, isSampleFormat, sampleAccept, sampleErrorMessage, sampleRules, uploadTemplateSample } from './lib/sample'
 import { BODY_MAX_LENGTH, FOOTER_MAX_LENGTH, HEADER_TEXT_MAX_LENGTH, textLength, variableNumbers } from './lib/validate'
 
@@ -455,8 +456,10 @@ function BuilderForm({ initial, accounts, editing }: BuilderFormProps) {
                         <>
                           Meta looks at this sample when it reviews the template. Customers don&apos;t get it: you choose the real{' '}
                           {sampleRules[sampleFormat].noun} each time you send. {sampleRules[sampleFormat].types}.
+                          {sampleFormat === 'IMAGE' && ` ${HEADER_IMAGE_TIP}`}
                         </>
                       }
+                      imageNote={sampleFormat === 'IMAGE' ? headerImageShapeNote : undefined}
                       current={
                         values.headerHandle
                           ? { name: sampleFile?.name ?? `Sample ${sampleRules[sampleFormat].noun}`, size: sampleFile?.size, previewUrl: samplePreviewUrl }

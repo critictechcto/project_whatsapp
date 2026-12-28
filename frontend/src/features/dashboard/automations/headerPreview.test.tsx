@@ -3,17 +3,16 @@
  * flow step or store update opened later (only the file's id is stored; its details and picture
  * are read again from the inbox media endpoints).
  */
-import { screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { FormProvider, useForm } from 'react-hook-form'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { setActiveWorkspaceId } from '../../../api/client'
-import type { Workspace } from '../../../api/types'
-import { WorkspaceContext, workspaceContextValue } from '../../../lib/workspace'
 import { db } from '../../../mocks/db'
 import { server } from '../../../mocks/node'
 import { ids, seedMediaFiles, seedTemplates } from '../../../mocks/seed'
 import { http } from '../../../mocks/utils'
-import { renderDashboard, renderWithProviders, signIn } from '../../../test/render'
+import { renderDashboard, signIn } from '../../../test/render'
+import { workspaceWrapper } from '../../../test/workspace'
 import { storeState } from '../store/mockState'
 import { SendMessageForm, SendTemplateForm } from './flows/editor/forms/MessageForms'
 import { ruleIds } from './mockState'
@@ -43,26 +42,20 @@ afterEach(() => {
   URL.revokeObjectURL = original.revoke
 })
 
-function workspace(role: Workspace['my_role'] = 'owner'): Workspace {
-  return { id: ids.sharmaSweets, name: 'Sharma Sweets', slug: 'sharma-sweets', time_zone: 'Asia/Kolkata', my_role: role, created_at: '2026-01-01T00:00:00Z' }
-}
-
 /** A flow step's form, as the inspector renders it, with its saved config. */
 function StepForm({ kind, values, readOnly = false }: { kind: 'template' | 'message'; values: Record<string, unknown>; readOnly?: boolean }) {
   const methods = useForm({ defaultValues: values })
   return (
-    <WorkspaceContext.Provider value={workspaceContextValue(workspace(readOnly ? 'viewer' : 'owner'))}>
-      <FormProvider {...methods}>
-        {kind === 'template' ? <SendTemplateForm variables={[]} readOnly={readOnly} /> : <SendMessageForm variables={[]} readOnly={readOnly} />}
-      </FormProvider>
-    </WorkspaceContext.Provider>
+    <FormProvider {...methods}>
+      {kind === 'template' ? <SendTemplateForm variables={[]} readOnly={readOnly} /> : <SendMessageForm variables={[]} readOnly={readOnly} />}
+    </FormProvider>
   )
 }
 
 function renderStep(kind: 'template' | 'message', values: Record<string, unknown>, readOnly = false) {
   signIn()
-  setActiveWorkspaceId(ids.sharmaSweets)
-  return renderWithProviders(<StepForm kind={kind} values={values} readOnly={readOnly} />)
+  const user = userEvent.setup()
+  return { user, ...render(<StepForm kind={kind} values={values} readOnly={readOnly} />, { wrapper: workspaceWrapper(readOnly ? 'viewer' : 'owner') }) }
 }
 
 describe('flow send template step', () => {

@@ -64,7 +64,8 @@ const buttonIcons: Record<string, ReactNode> = {
   QUICK_REPLY: <CornerUpLeft className="size-3.5" aria-hidden="true" />,
 }
 
-const MEDIA_FRAME = 'm-1 mb-0 block aspect-[16/9] w-[calc(100%-0.5rem)] rounded-md'
+// Header pictures are cropped to the shape we recommend (`HEADER_IMAGE_RATIO`, 1.91:1).
+const MEDIA_FRAME = 'm-1 mb-0 block aspect-[1.91/1] w-[calc(100%-0.5rem)] rounded-md'
 
 /** "PDF" from "price-list.pdf"; documents without a usable extension are labelled as PDFs. */
 function documentKind(fileName: string | null | undefined) {
