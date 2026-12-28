@@ -409,7 +409,9 @@ Every change of `Subscription.status` goes through `apps/billing/transitions.py`
   `pending`/`halted` for a checkout in progress change nothing. `forget_checkout` drops it. A
   checkout started while a plan is retrying a failed charge doesn't touch that plan: the
   retrying subscription stays the workspace's (its grace runs on) and is cancelled only when
-  the new checkout is paid (`replaces_razorpay_subscription_id`).
+  the new checkout is paid (`replaces_razorpay_subscription_id`). Only the newest such tab
+  counts: an earlier one is abandoned and cancelled at Razorpay when the next opens, so a
+  payment that still lands on it is refunded as a stray payment, never granted.
 - **Ending clears what kept access.** `end_access` sets `halted`, `cancelled` or `expired` and
   clears `cancel_at_period_end` and the grace.
 - **A paying customer keeps what was paid.** A cancellation (by the owner, at Razorpay, by the
