@@ -201,6 +201,7 @@ export const seedPhoneNumber = {
   is_default: true,
   last_synced_at: daysAgo(1),
   last_error: '',
+  last_error_code: null,
   created_at: daysAgo(100),
   updated_at: daysAgo(1),
 } as const

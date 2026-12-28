@@ -2304,7 +2304,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Runs onboarding again for the whole account: webhooks, then every number that isn't registered yet. Needs a confirmed email only while the account or one of its numbers hasn't finished connecting. */
+        /** @description Runs onboarding again for the whole account: webhooks, then every number that isn't registered yet. Needs a confirmed email only while the account or one of its numbers hasn't finished connecting. Send `pin` when Meta refused the PIN (`last_error_code` 133005): it is tried once and kept only if Meta accepts it. */
         post: operations["whatsapp_phone_numbers_retry_registration_create"];
         delete?: never;
         options?: never;
@@ -5596,6 +5596,7 @@ export interface components {
             /** Format: date-time */
             readonly last_synced_at: string | null;
             readonly last_error: string;
+            readonly last_error_code: number | null;
             /** Format: date-time */
             readonly created_at: string;
             /** Format: date-time */
@@ -5876,6 +5877,11 @@ export interface components {
         ReorderRequest: {
             /** @description The full ordering; positions are rewritten 0..n. */
             ids: string[];
+        };
+        /** @description The PIN is write-only: stored encrypted, never returned or logged. */
+        RetryRegistrationRequest: {
+            /** @description The number's six-digit two-step verification PIN, when Meta refused ours (error 133005). Tried once; kept only if Meta accepts it. */
+            pin?: string;
         };
         /**
          * @description * `owner` - Owner
@@ -11214,7 +11220,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RetryRegistrationRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["RetryRegistrationRequest"];
+                "multipart/form-data": components["schemas"]["RetryRegistrationRequest"];
+            };
+        };
         responses: {
             202: {
                 headers: {
@@ -11226,6 +11238,13 @@ export interface operations {
             };
             /** @description `insufficient_role`, or `email_not_verified`: the signed-in user must confirm their email first (`User.email_verification_required`) */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `registration_attempts_exceeded`: this number had 8 registration attempts in 72 hours (Meta blocks a number after 10). The message says when to try again. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
