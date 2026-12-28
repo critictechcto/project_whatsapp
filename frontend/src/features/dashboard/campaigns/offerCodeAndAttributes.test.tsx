@@ -24,28 +24,43 @@ const offerTemplate = {
 }
 
 describe('offer codes in campaigns', () => {
-  it('marks the copy-code button and keeps only a fixed code for it', () => {
+  it('marks the copy-code button and keeps a saved per-contact code source', () => {
     const mapping = normaliseMapping(offerTemplate, {
       header: null,
       body: [],
-      buttons: [{ index: '1', source: { source: 'attribute', value: 'coupon', fallback: 'X' } }],
+      buttons: [{ index: '1', source: { source: 'attribute', value: 'coupon', fallback: 'WELCOME10' } }],
     })
 
     expect(mapping.buttons).toEqual([
       { index: '0', kind: 'url', source: { source: 'static', value: '', fallback: '' } },
-      { index: '1', kind: 'copy_code', source: { source: 'static', value: '', fallback: '' } },
+      { index: '1', kind: 'copy_code', source: { source: 'attribute', value: 'coupon', fallback: 'WELCOME10' } },
     ])
     // The kind is the form's own; the API gets the sources by index.
     expect(mappingToApi(mapping).buttons).toEqual({
       '0': { source: 'static', value: '', fallback: '' },
-      '1': { source: 'static', value: '', fallback: '' },
+      '1': { source: 'attribute', value: 'coupon', fallback: 'WELCOME10' },
     })
+  })
+
+  it('defaults a new copy-code button to fixed text', () => {
+    expect(normaliseMapping(offerTemplate).buttons[1]).toEqual({ index: '1', kind: 'copy_code', source: { source: 'static', value: '', fallback: '' } })
+  })
+
+  it("leaves each contact's own code to the send", () => {
+    const result = wizardSchema.shape.variable_mapping.safeParse({
+      header: null,
+      body: [],
+      buttons: [{ index: '0', kind: 'copy_code', source: { source: 'attribute', value: 'coupon', fallback: 'WELCOME10' } }],
+    })
+    expect(result.success).toBe(true)
   })
 
   it.each([
     ['DIWALI26', undefined],
     ['SAVE 10', "The offer code can't contain spaces."],
-    ['A'.repeat(16), 'The offer code can have at most 15 characters.'],
+    // Meta takes 20 for coupon templates, so campaigns saved with a 16-20 character code keep working.
+    ['A'.repeat(18), undefined],
+    ['A'.repeat(21), 'The offer code can have at most 20 characters.'],
   ])('checks the code %j', (code, message) => {
     const result = wizardSchema.shape.variable_mapping.safeParse({
       header: null,

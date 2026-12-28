@@ -135,11 +135,14 @@ def test_build_send_components_checks_the_offer_code():
     )
 
     with pytest.raises(ValidationError) as exc_info:
-        services.build_send_components(template, button_params={0: "WAY-TOO-LONG-CODE"})
+        services.build_send_components(template, button_params={0: "C" * 21})
 
+    # Meta's coupon templates take up to 20 characters: a contact's own stored code may be longer
+    # than the 15 a seller can type.
     assert flatten(exc_info.value.detail) == [
-        "Button 0: The offer code can have at most 15 characters."
+        "Button 0: The offer code can have at most 20 characters."
     ]
+    assert services.build_send_components(template, button_params={0: "C" * 20})
     payload = services.build_send_components(template, button_params={0: "SAVE10"})
     assert payload["components"] == [
         {
@@ -149,3 +152,10 @@ def test_build_send_components_checks_the_offer_code():
             "parameters": [{"type": "coupon_code", "coupon_code": "SAVE10"}],
         }
     ]
+
+
+def test_coupon_code_error_takes_the_send_limit():
+    assert validators.coupon_code_error("C" * 18) == (
+        "The offer code can have at most 15 characters."
+    )
+    assert validators.coupon_code_error("C" * 18, max_length=20) is None

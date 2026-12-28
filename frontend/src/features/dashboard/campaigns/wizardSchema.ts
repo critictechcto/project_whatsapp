@@ -1,6 +1,6 @@
 import type { FieldPath } from 'react-hook-form'
 import { z } from 'zod'
-import { offerCodeError } from '../../../components/app/whatsapp/template'
+import { OFFER_CODE_SEND_MAX_LENGTH, offerCodeError } from '../../../components/app/whatsapp/template'
 import type { Campaign, CampaignWrite } from './api'
 import { contactFieldValues, mappingFromApi, mappingToApi } from './variables'
 
@@ -45,10 +45,11 @@ const mappingSchema = z.object({
     z
       .object({ index: z.string(), kind: z.enum(['url', 'copy_code']).optional(), source: variableSourceSchema })
       .superRefine((entry, ctx) => {
-        if (entry.kind !== 'copy_code') return
-        // One fixed code for every recipient, within Meta's length limit.
-        const message =
-          entry.source.source === 'static' ? offerCodeError(entry.source.value) : "Enter the offer code as fixed text: it's the same for everyone."
+        // A fixed code is checked here; a contact field or attribute (each contact's own code) is
+        // checked for each recipient when it is sent.
+        if (entry.kind !== 'copy_code' || entry.source.source !== 'static') return
+        // Meta's 20 for coupon templates, so campaigns saved with a 16-20 character code keep working.
+        const message = offerCodeError(entry.source.value, OFFER_CODE_SEND_MAX_LENGTH)
         if (message) ctx.addIssue({ code: 'custom', path: ['source', 'value'], message })
       }),
   ),

@@ -19,6 +19,8 @@ export const errorCodeText: Record<string, string> = {
   network_unknown: 'Delivery status is unknown after a network error. It was not retried automatically, to avoid sending twice.',
   header_file_missing: 'Not sent: the header file was deleted. Upload it again and relaunch the campaign.',
   media_unavailable: 'Not sent: the header file was deleted. Upload it again and relaunch the campaign.',
+  invalid_offer_code: "Not sent: this contact's offer code is empty, longer than 20 characters or has spaces. Fix the contact's code or the fallback.",
+  invalid_parameters: "Not sent: a value for this contact's message didn't fit the template.",
 }
 
 /** Skip reason or error in plain language; empty when there is nothing to explain. */

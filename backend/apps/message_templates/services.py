@@ -813,7 +813,9 @@ def _button_parameters(
         if not value:
             require("the copy code button needs a coupon code.")
             return None
-        if problem := validators.coupon_code_error(str(value)):
+        if problem := validators.coupon_code_error(
+            str(value), max_length=validators.COUPON_CODE_SEND_MAX_LENGTH
+        ):
             require(problem)
             return None
         return component("copy_code", {"type": "coupon_code", "coupon_code": str(value)})

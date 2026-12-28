@@ -20,6 +20,8 @@ from rest_framework.exceptions import ValidationError
 
 from apps.inbox import sending
 from apps.inbox.models import Message
+from apps.message_templates import services as template_services
+from apps.message_templates import validators as template_validators
 from apps.message_templates.models import MessageTemplate
 
 from . import services, variables
@@ -177,6 +179,9 @@ def _send_batch(campaign_id: str) -> tuple[int | None, bool]:
 # Recipient error code for a header file that can't be sent (kept for recipients failed by
 # earlier code; a deleted file now pauses the campaign instead).
 HEADER_FILE_MISSING = "header_file_missing"
+# Recipient error code for a contact's own offer code (a contact field or attribute, or the
+# fallback) that Meta won't take: blank, longer than 20 characters or with spaces.
+INVALID_OFFER_CODE = "invalid_offer_code"
 
 
 def _skip(recipient: CampaignRecipient, reason: str) -> None:
@@ -188,6 +193,17 @@ def _fail(recipient: CampaignRecipient, code: str) -> None:
     recipient.status = RecipientStatus.FAILED
     recipient.error_code = code[:64]
     recipient.failed_at = timezone.now()
+
+
+def _offer_code_invalid(template: MessageTemplate, params) -> bool:
+    """Whether this recipient's offer code can't be sent. Checked per recipient: a code from a
+    contact field or attribute differs for each contact, and only that recipient fails."""
+    index = template_services.copy_code_index(template)
+    if index is None:
+        return False
+    code = (params.get("buttons") or {}).get(str(index))
+    limit = template_validators.COUPON_CODE_SEND_MAX_LENGTH
+    return template_validators.coupon_code_error(code, max_length=limit) is not None
 
 
 def _send_one(campaign: Campaign, recipient: CampaignRecipient) -> Message | None:
@@ -206,6 +222,9 @@ def _send_one(campaign: Campaign, recipient: CampaignRecipient) -> Message | Non
         header_media = campaign._header_media
         if header_media is None:  # deleted while this batch was running
             raise _Paused(services.HEADER_FILE_MISSING_PAUSED)
+    if _offer_code_invalid(template, recipient.params or {}):
+        _fail(recipient, INVALID_OFFER_CODE)
+        return None
     try:
         message = sending.send_message(
             workspace=campaign.workspace,

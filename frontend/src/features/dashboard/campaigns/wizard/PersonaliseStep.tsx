@@ -2,8 +2,7 @@ import { useState } from 'react'
 import { Controller, useFormContext, useWatch } from 'react-hook-form'
 import {
   Field,
-  Input,
-  OFFER_CODE_MAX_LENGTH,
+  OFFER_CODE_SEND_MAX_LENGTH,
   Select,
   Skeleton,
   templatePreview,
@@ -134,21 +133,18 @@ export function PersonaliseStep() {
             name={`variable_mapping.buttons.${index}.source`}
             render={({ field }) =>
               button.kind === 'copy_code' ? (
-                <Field
-                  label="Offer code"
-                  hint={`The same code for everyone. Customers tap “${button.text}” to copy it. Up to ${OFFER_CODE_MAX_LENGTH} characters, no spaces.`}
-                  error={mappingErrors?.buttons?.[index]?.source?.value?.message}
-                  required
-                >
-                  <Input
-                    value={field.value?.source === 'static' ? field.value.value : ''}
-                    placeholder={button.example}
-                    maxLength={OFFER_CODE_MAX_LENGTH}
-                    autoCapitalize="characters"
-                    spellCheck={false}
-                    onChange={(event) => field.onChange({ source: 'static', value: event.target.value, fallback: '' })}
+                <div className="flex flex-col gap-1.5">
+                  <VariableSourceFields
+                    label="Offer code"
+                    value={field.value}
+                    onChange={field.onChange}
+                    example={button.example}
+                    errors={toMessages(mappingErrors?.buttons?.[index]?.source)}
                   />
-                </Field>
+                  <p className="text-[13px] text-muted">
+                    {`Customers tap “${button.text}” to copy it. Fixed text sends everyone the same code (no spaces). A contact field or attribute sends each contact their own code; a contact whose code is over ${OFFER_CODE_SEND_MAX_LENGTH} characters or has spaces isn't sent.`}
+                  </p>
+                </div>
               ) : (
                 <VariableSourceFields
                   label={`Button “${button.text}” {{${button.names[0] ?? '1'}}}`}

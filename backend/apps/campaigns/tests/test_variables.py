@@ -225,14 +225,14 @@ def test_template_slots_name_the_offer_code_button():
         (source("DIWALI26"), None),
         (source(""), None),  # a draft may leave it blank; launching asks for it
         (source("SAVE 10"), "The offer code can't contain spaces."),
-        (source("A" * 16), "The offer code can have at most 15 characters."),
-        (
-            source("coupon", "attribute"),
-            "Enter the offer code as fixed text: it's the same for everyone.",
-        ),
+        (source("A" * 16), None),  # Meta takes up to 20; the wizard caps typing at 15
+        (source("A" * 21), "The offer code can have at most 20 characters."),
+        # Each contact's own code, checked per recipient when sent.
+        (source("coupon", "attribute", "WELCOME10"), None),
+        (source("email", "contact_field", "WELCOME10"), None),
     ],
 )
-def test_offer_code_is_one_fixed_valid_code(code_source, problem):
+def test_offer_code_is_checked_when_fixed(code_source, problem):
     mapping = {"body": [], "header": None, "buttons": {"0": code_source}}
 
     errors = variables.mapping_errors(template(COPY_CODE_TEMPLATE), mapping)
