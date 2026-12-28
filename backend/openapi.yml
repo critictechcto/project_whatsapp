@@ -6231,7 +6231,7 @@ paths:
       description: 'Runs onboarding again for the whole account: webhooks, then every
         number that isn''t registered yet. Needs a confirmed email only while the
         account or one of its numbers hasn''t finished connecting. Send `pin` when
-        Meta refused the PIN (`last_error_code` 133005): it is tried once and kept
+        Meta refused the PIN (`last_error_code` 133005): it is sent to Meta and kept
         only if Meta accepts it.'
       parameters:
       - in: header
@@ -14536,7 +14536,7 @@ components:
         pin:
           writeOnly: true
           description: The number's six-digit two-step verification PIN, when Meta
-            refused ours (error 133005). Tried once; kept only if Meta accepts it.
+            refused ours (error 133005). Sent to Meta; kept only if Meta accepts it.
           oneOf:
           - type: string
             pattern: ^\d{6}$

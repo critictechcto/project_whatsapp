@@ -48,6 +48,14 @@ PIN_MISMATCH_CODE = 133005
 LIVE_NUMBER = Q(is_coexistence=True) | Q(
     registration_status=PhoneNumber.RegistrationStatus.REGISTERED
 )
+# Good news that earlier releases wrote to the account's ``last_error``, where the dashboard shows
+# it as a problem. Exact texts only, so a real error is never cleared; a number sync clears them.
+OLD_GOOD_NEWS_NOTES = (
+    "Meta account update: VERIFIED_ACCOUNT",
+    "Meta account update: BUSINESS_VERIFICATION_STATUS_UPDATE",
+    "Meta account update: DISABLED_UPDATE (REINSTATE)",
+    "Meta account update: ACCOUNT_RESTRICTION lifted",
+)
 # The fields a sync copies from Meta (``apply_phone_data``).
 SYNCED_FIELDS = (
     "display_phone_number",
@@ -254,9 +262,7 @@ def complete_embedded_signup(
             )
         _check_number_quota(workspace, number_ids)
 
-        was_disconnected = (
-            waba is not None and waba.status == WhatsAppBusinessAccount.Status.DISCONNECTED
-        )
+        registration_dropped = waba is not None and disconnect_dropped_registration(waba)
         waba = waba or WhatsAppBusinessAccount(workspace=workspace, waba_id=waba_id)
         waba.business_id = owner_business_id(waba_data) or business_id or waba.business_id
         waba.name = _clip(waba_data.get("name"), 255)
@@ -271,9 +277,8 @@ def complete_embedded_signup(
         waba.last_error = ""
         waba.connected_by = user
         waba.save()
-        if was_disconnected:
-            # Disconnecting resets them too. This also covers accounts disconnected before it did,
-            # and ones Meta stopped accepting the token for (``mark_reconnect_required``).
+        if registration_dropped:
+            # Disconnecting resets them too; this covers accounts disconnected before it did.
             reset_registration(waba)
 
         existing = {
@@ -337,20 +342,24 @@ def is_live(phone: PhoneNumber) -> bool:
 
 
 def mark_registration_failed(phone: PhoneNumber, exc: GraphAPIError) -> None:
-    """The seller's PIN (if any) is dropped: we keep ours unless Meta accepts theirs."""
+    """The seller's PIN this attempt sent (``phone.pending_pin``) is dropped: we keep ours unless
+    Meta accepts theirs. A PIN the seller entered after ``phone`` was loaded stays to be tried."""
     phone.registration_status = PhoneNumber.RegistrationStatus.FAILED
     phone.last_error = exc.message or type(exc).__name__
     phone.last_error_code = exc.code
-    phone.pending_pin = ""
-    phone.save(
-        update_fields=[
-            "registration_status",
-            "last_error",
-            "last_error_code",
-            "pending_pin",
-            "updated_at",
-        ]
-    )
+    fields = ["registration_status", "last_error", "last_error_code", "updated_at"]
+    with transaction.atomic():
+        waiting = (
+            PhoneNumber.objects.select_for_update()
+            .values_list("pending_pin", flat=True)
+            .filter(pk=phone.pk)
+            .first()
+        )
+        if phone.pending_pin and waiting == phone.pending_pin:
+            waiting = ""
+            fields.append("pending_pin")
+        phone.pending_pin = waiting or ""
+        phone.save(update_fields=fields)
 
 
 def _recent_attempts(stored: Any, now: datetime) -> list[datetime]:
@@ -461,6 +470,9 @@ def sync_phone_number(phone: PhoneNumber, client: GraphClient | None = None) -> 
     )
     if cleared:
         phone.last_error, phone.last_error_code = "", None
+    WhatsAppBusinessAccount.objects.filter(
+        pk=phone.waba_id, last_error__in=OLD_GOOD_NEWS_NOTES
+    ).update(last_error="", updated_at=timezone.now())
     return phone
 
 
@@ -506,6 +518,16 @@ def is_irrelevant_disconnect(waba: WhatsAppBusinessAccount, event: AccountUpdate
     if app_id and settings.META_APP_ID and str(app_id) != str(settings.META_APP_ID):
         return True
     return bool(event.occurred_at and waba.subscribed_at and event.occurred_at < waba.subscribed_at)
+
+
+def disconnect_dropped_registration(waba: WhatsAppBusinessAccount) -> bool:
+    """Whether reconnecting ``waba`` has to register its numbers again: it was disconnected (by
+    us or Meta's disconnect webhook), not only marked by ``mark_reconnect_required`` because Meta
+    refused the token, which leaves the numbers registered at Meta."""
+    return (
+        waba.status == WhatsAppBusinessAccount.Status.DISCONNECTED
+        and waba.last_error != RECONNECT_REQUIRED
+    )
 
 
 def mark_reconnect_required(waba: WhatsAppBusinessAccount) -> None:
@@ -562,7 +584,7 @@ def resync_waba(waba: WhatsAppBusinessAccount) -> WhatsAppBusinessAccount:
 
 def retry_registration(phone: PhoneNumber, pin: str | None = None) -> PhoneNumber:
     """Queue another registration. ``pin`` is the number's two-step verification PIN when it
-    isn't ours (Meta error 133005); it is tried once and kept only if Meta accepts it."""
+    isn't ours (Meta error 133005); it is sent to Meta and kept only if Meta accepts it."""
     ensure_connected(phone.waba)
     if phone.is_coexistence:
         raise Conflict(

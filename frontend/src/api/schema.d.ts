@@ -2355,7 +2355,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Runs onboarding again for the whole account: webhooks, then every number that isn't registered yet. Needs a confirmed email only while the account or one of its numbers hasn't finished connecting. Send `pin` when Meta refused the PIN (`last_error_code` 133005): it is tried once and kept only if Meta accepts it. */
+        /** @description Runs onboarding again for the whole account: webhooks, then every number that isn't registered yet. Needs a confirmed email only while the account or one of its numbers hasn't finished connecting. Send `pin` when Meta refused the PIN (`last_error_code` 133005): it is sent to Meta and kept only if Meta accepts it. */
         post: operations["whatsapp_phone_numbers_retry_registration_create"];
         delete?: never;
         options?: never;
@@ -5953,7 +5953,7 @@ export interface components {
         };
         /** @description The PIN is write-only: stored encrypted, never returned or logged. */
         RetryRegistrationRequest: {
-            /** @description The number's six-digit two-step verification PIN, when Meta refused ours (error 133005). Tried once; kept only if Meta accepts it. */
+            /** @description The number's six-digit two-step verification PIN, when Meta refused ours (error 133005). Sent to Meta; kept only if Meta accepts it. */
             pin?: string;
         };
         /**
