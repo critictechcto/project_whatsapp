@@ -54,6 +54,21 @@ _LEADING_PLACEHOLDER_RE = re.compile(r"^\{\{[^{}]*\}\}")
 _TRAILING_PLACEHOLDER_RE = re.compile(r"\{\{[^{}]*\}\}$")
 
 
+def coupon_code_error(value: Any) -> str | None:
+    """Why ``value`` can't be the offer code of a copy-code button, or None when it can.
+
+    Meta's coupon template docs allow up to 20 characters and its limited-time offer docs up to
+    15; we use 15 for both, as the builder does for the sample code. Meta names no allowed
+    characters; we refuse spaces and line breaks, which a code to copy shouldn't have."""
+    if not isinstance(value, str) or not value.strip():
+        return "Enter the offer code."
+    if len(value) > COPY_CODE_MAX_LENGTH:
+        return f"The offer code can have at most {COPY_CODE_MAX_LENGTH} characters."
+    if any(character.isspace() for character in value):
+        return "The offer code can't contain spaces."
+    return None
+
+
 def variable_numbers(text: str | None) -> list[int]:
     """Positional variable numbers in ``text`` in order of appearance; ignores anything else."""
     if not isinstance(text, str):

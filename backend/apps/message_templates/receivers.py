@@ -1,7 +1,9 @@
 """React to template webhooks (parsed by the webhooks app). All handlers are idempotent."""
 
 import logging
+from collections.abc import Mapping
 
+from django.db import transaction
 from django.dispatch import receiver
 
 from apps.whatsapp.models import WhatsAppBusinessAccount
@@ -57,6 +59,21 @@ def on_template_status_updated(sender, event: TemplateStatusUpdate, **kwargs) ->
     template.status = status
     template.rejected_reason = reason
     template.save(update_fields=["status", "rejected_reason", "updated_at"])
+    if status == Status.APPROVED and _needs_meta_text(template):
+        waba_pk = str(template.waba_id)
+        transaction.on_commit(lambda: sync_waba.delay(waba_pk))
+
+
+def _needs_meta_text(template: MessageTemplate) -> bool:
+    """An authentication template made here stores no body text: Meta writes it (in the
+    template's language) at approval. Sync it then, so senders show the code field and the
+    real text without waiting for the hourly sync."""
+    if template.category != MessageTemplate.Category.AUTHENTICATION:
+        return False
+    for component in template.components or ():
+        if isinstance(component, Mapping) and str(component.get("type", "")).upper() == "BODY":
+            return not component.get("text")
+    return True
 
 
 @receiver(template_category_updated, dispatch_uid="message_templates.category_updated")
