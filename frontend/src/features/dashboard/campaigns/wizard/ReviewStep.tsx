@@ -45,7 +45,10 @@ export function ReviewStep({ campaignId }: { campaignId: string | undefined }) {
     ...(mapping.header?.source === 'media' ? [{ label: 'Header file', source: mapping.header }] : []),
     ...(mapping.header && mapping.header.source !== 'media' && spec?.header.names.length ? [{ label: `Header {{${spec.header.names[0]}}}`, source: mapping.header }] : []),
     ...mapping.body.map((source, index) => ({ label: `Body {{${spec?.body.names[index] ?? index + 1}}}`, source })),
-    ...mapping.buttons.map((entry, index) => ({ label: `Button ${spec?.buttons[index]?.text ?? Number(entry.index) + 1}`, source: entry.source })),
+    ...mapping.buttons.map((entry, index) => ({
+      label: spec?.buttons[index]?.kind === 'copy_code' ? 'Offer code' : `Button ${spec?.buttons[index]?.text ?? Number(entry.index) + 1}`,
+      source: entry.source,
+    })),
   ]
   const estimate = campaign.data?.estimated_cost
 

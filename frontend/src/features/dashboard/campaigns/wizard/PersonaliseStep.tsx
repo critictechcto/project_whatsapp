@@ -1,6 +1,15 @@
 import { useState } from 'react'
 import { Controller, useFormContext, useWatch } from 'react-hook-form'
-import { Field, Select, Skeleton, templatePreview, templateVariables, WhatsAppMessagePreview } from '../../../../components/app'
+import {
+  Field,
+  Input,
+  OFFER_CODE_MAX_LENGTH,
+  Select,
+  Skeleton,
+  templatePreview,
+  templateVariables,
+  WhatsAppMessagePreview,
+} from '../../../../components/app'
 import { errorMessage } from '../../../../api/errors'
 import { useWorkspace } from '../../../../lib/workspace'
 import { Notice } from '../components/Notice'
@@ -123,15 +132,33 @@ export function PersonaliseStep() {
             key={`button-${button.index}`}
             control={control}
             name={`variable_mapping.buttons.${index}.source`}
-            render={({ field }) => (
-              <VariableSourceFields
-                label={`Button “${button.text}” {{${button.names[0] ?? '1'}}}`}
-                value={field.value}
-                onChange={field.onChange}
-                example={button.example}
-                errors={toMessages(mappingErrors?.buttons?.[index]?.source)}
-              />
-            )}
+            render={({ field }) =>
+              button.kind === 'copy_code' ? (
+                <Field
+                  label="Offer code"
+                  hint={`The same code for everyone. Customers tap “${button.text}” to copy it. Up to ${OFFER_CODE_MAX_LENGTH} characters, no spaces.`}
+                  error={mappingErrors?.buttons?.[index]?.source?.value?.message}
+                  required
+                >
+                  <Input
+                    value={field.value?.source === 'static' ? field.value.value : ''}
+                    placeholder={button.example}
+                    maxLength={OFFER_CODE_MAX_LENGTH}
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    onChange={(event) => field.onChange({ source: 'static', value: event.target.value, fallback: '' })}
+                  />
+                </Field>
+              ) : (
+                <VariableSourceFields
+                  label={`Button “${button.text}” {{${button.names[0] ?? '1'}}}`}
+                  value={field.value}
+                  onChange={field.onChange}
+                  example={button.example}
+                  errors={toMessages(mappingErrors?.buttons?.[index]?.source)}
+                />
+              )
+            }
           />
         ))}
       </div>

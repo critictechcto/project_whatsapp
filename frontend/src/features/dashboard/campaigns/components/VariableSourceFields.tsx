@@ -1,6 +1,9 @@
+import { useId } from 'react'
 import { Field, Input, Select } from '../../../../components/app'
+import { useWorkspace } from '../../../../lib/workspace'
 import type { VariableSource, VariableSourceType } from '../api'
 import { contactFieldOptions, sourceTypeOptions } from '../variables'
+import { useAttributeKeys } from '../wizard/queries'
 
 type VariableSourceFieldsProps = {
   /** Legend, e.g. "Body {{1}}". */
@@ -43,9 +46,7 @@ export function VariableSourceFields({ label, value, onChange, errors = {}, exam
           </Field>
         )}
         {current.source === 'attribute' && (
-          <Field label="Attribute key" error={errors.value} required>
-            <Input value={current.value} placeholder="city" onChange={(event) => onChange({ ...current, value: event.target.value })} />
-          </Field>
+          <AttributeKeyField value={current.value} error={errors.value} onChange={(key) => onChange({ ...current, value: key })} />
         )}
         {current.source === 'static' && (
           <Field label="Text" error={errors.value} required className="sm:col-span-2">
@@ -64,5 +65,36 @@ export function VariableSourceFields({ label, value, onChange, errors = {}, exam
         )}
       </div>
     </fieldset>
+  )
+}
+
+/**
+ * The attribute key, picked from the keys the workspace's contacts use (a typed key still works).
+ * Keys match without regard to case, as they do when sending.
+ */
+function AttributeKeyField({ value, error, onChange }: { value: string; error?: string; onChange: (key: string) => void }) {
+  const { workspaceId } = useWorkspace()
+  const listId = useId()
+  const keys = useAttributeKeys(workspaceId)
+  const known = keys.data ?? []
+  const typed = value.trim().toLowerCase()
+  const unknown = Boolean(typed) && keys.isSuccess && !known.some((key) => key.trim().toLowerCase() === typed)
+  const hint = keys.isSuccess
+    ? known.length === 0
+      ? 'No contact has attributes yet. Import contacts with extra columns to add some.'
+      : unknown
+        ? 'No contact has this attribute yet, so everyone gets the fallback.'
+        : 'Pick a key your contacts have, or type one.'
+    : undefined
+
+  return (
+    <Field label="Attribute key" error={error} hint={hint} required>
+      <Input value={value} placeholder={known[0] ?? 'city'} list={listId} autoComplete="off" onChange={(event) => onChange(event.target.value)} />
+      <datalist id={listId}>
+        {known.map((key) => (
+          <option key={key} value={key} />
+        ))}
+      </datalist>
+    </Field>
   )
 }

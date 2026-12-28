@@ -41,7 +41,7 @@ export function RadioCards<V extends string>({
             <label
               key={option.value}
               className={cn(
-                'flex cursor-pointer items-start gap-2.5 rounded-lg border bg-card px-3.5 py-3 transition-colors',
+                'flex cursor-pointer items-start gap-2.5 rounded-lg border bg-card px-3.5 py-3 transition-colors pointer-coarse:min-h-11',
                 checked ? 'border-accent ring-1 ring-accent/30' : 'border-line hover:border-ink/30',
                 (disabled || option.disabled) && 'cursor-not-allowed opacity-60',
               )}

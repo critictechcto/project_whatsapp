@@ -294,6 +294,17 @@ export const handlers: AreaMockHandlers = [
     return response(201).json(toContact(contact))
   }),
 
+  http.get('/api/v1/contacts/attribute-keys/', ({ request, response }) => {
+    const ctx = authorize(request, 'viewer')
+    if (ctx instanceof Response) return response.untyped(ctx)
+    const keys = new Set<string>()
+    for (const contact of contactsMock().contacts) {
+      if (contact.workspace_id === ctx.workspace.id) for (const key of Object.keys(contact.attributes ?? {})) keys.add(key)
+    }
+    const sorted = [...keys].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })).slice(0, 200)
+    return response(200).json({ keys: sorted })
+  }),
+
   http.post('/api/v1/contacts/bulk-tag/', async ({ request, response }) => {
     await mockDelay()
     const ctx = authorize(request, 'agent')

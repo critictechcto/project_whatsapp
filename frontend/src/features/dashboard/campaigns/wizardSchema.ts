@@ -1,5 +1,6 @@
 import type { FieldPath } from 'react-hook-form'
 import { z } from 'zod'
+import { offerCodeError } from '../../../components/app/whatsapp/template'
 import type { Campaign, CampaignWrite } from './api'
 import { contactFieldValues, mappingFromApi, mappingToApi } from './variables'
 
@@ -40,7 +41,17 @@ export const headerSourceSchema = z
 const mappingSchema = z.object({
   header: headerSourceSchema.nullable(),
   body: z.array(variableSourceSchema),
-  buttons: z.array(z.object({ index: z.string(), source: variableSourceSchema })),
+  buttons: z.array(
+    z
+      .object({ index: z.string(), kind: z.enum(['url', 'copy_code']).optional(), source: variableSourceSchema })
+      .superRefine((entry, ctx) => {
+        if (entry.kind !== 'copy_code') return
+        // One fixed code for every recipient, within Meta's length limit.
+        const message =
+          entry.source.source === 'static' ? offerCodeError(entry.source.value) : "Enter the offer code as fixed text: it's the same for everyone."
+        if (message) ctx.addIssue({ code: 'custom', path: ['source', 'value'], message })
+      }),
+  ),
 })
 
 export const wizardSchema = z.object({

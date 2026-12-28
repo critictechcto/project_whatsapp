@@ -22,7 +22,8 @@ export type MappingForm = {
   /** A text header's variable, or for a picture, video or document header `{ source: 'media', value: <file id> }`. */
   header: HeaderSource | null
   body: VariableSource[]
-  buttons: { index: string; source: VariableSource }[]
+  /** `kind` comes from the template (set by `normaliseMapping`): a copy-code button takes one fixed offer code. */
+  buttons: { index: string; kind?: 'url' | 'copy_code'; source: VariableSource }[]
 }
 
 export type SampleContact = {
@@ -56,7 +57,9 @@ export function normaliseMapping(template: Pick<MessageTemplate, 'components'>, 
     body: spec.body.names.map((_, i) => current?.body[i] ?? defaultBodySource(i)),
     buttons: spec.buttons.map((button) => {
       const index = String(button.index)
-      return current?.buttons.find((entry) => entry.index === index) ?? { index, source: staticSource() }
+      const existing = current?.buttons.find((entry) => entry.index === index)
+      const source = existing && (button.kind !== 'copy_code' || existing.source.source === 'static') ? existing.source : staticSource()
+      return { index, kind: button.kind, source }
     }),
   }
 }
@@ -77,6 +80,15 @@ export function mappingToApi(mapping: MappingForm): Schemas['VariableMappingRequ
   }
 }
 
+/** An attribute by key; without an exact match, ignoring case (CSV imports store keys in lower case), as the backend does. */
+export function attributeValue(attributes: Record<string, unknown> | undefined, key: string): unknown {
+  if (!attributes) return undefined
+  if (key in attributes) return attributes[key]
+  const wanted = key.trim().toLowerCase()
+  const match = Object.keys(attributes).find((name) => name.trim().toLowerCase() === wanted)
+  return match === undefined ? undefined : attributes[match]
+}
+
 /** The value a source produces for a contact, falling back when it's blank. */
 export function resolveSource(source: VariableSource | HeaderSource, contact: SampleContact | null): string {
   if (source.source === 'media') return ''
@@ -88,7 +100,7 @@ export function resolveSource(source: VariableSource | HeaderSource, contact: Sa
       const fields: Record<string, string | undefined> = { name: contact.name, phone_e164: contact.phone_e164, email: contact.email }
       value = fields[source.value] ?? ''
     } else {
-      const raw = contact.attributes?.[source.value.trim()]
+      const raw = attributeValue(contact.attributes, source.value)
       value = raw === undefined || raw === null ? '' : String(raw)
     }
   }
