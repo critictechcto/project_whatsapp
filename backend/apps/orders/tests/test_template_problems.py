@@ -116,3 +116,23 @@ def test_a_bad_mapping_fails_the_send_with_a_clear_note(workspace, number):
         "a variable the store can't fill. Pick another template."
     )
     assert not Message.objects.exists()
+
+
+def test_a_saved_bad_mapping_does_not_block_saving_other_updates(auth_client, workspace, number):
+    bad = packed_template(number, buttons(URL_BUTTON))
+    StoreSettingsFactory(workspace=workspace, packed_template=bad)
+    good = MessageTemplateFactory(
+        waba=number.waba,
+        status=MessageTemplate.Status.APPROVED,
+        components=standard_components("Hi {{1}}, order {{2}} was delivered."),
+    )
+
+    response = auth_client(Role.ADMIN).patch(
+        STORE_SETTINGS,
+        {"notification_templates": {"packed": str(bad.pk), "delivered": str(good.pk)}},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["notification_templates"]["delivered"] == str(good.pk)
+    assert set(response.json()["notification_template_problems"]) == {"packed"}

@@ -384,7 +384,10 @@ def _apply_templates(
                 "Choose a template from the store number's WhatsApp Business Account."
             ]
             continue
-        if problem := template_problem(template, notification):
+        # A mapping saved before (shown in notification_template_problems) doesn't block saving
+        # the other updates: the dashboard sends every row on each save.
+        unchanged = getattr(store_settings, f"{field}_id") == template.pk
+        if not unchanged and (problem := template_problem(template, notification)):
             errors[notification] = [problem]
             continue
         setattr(store_settings, field, template)
