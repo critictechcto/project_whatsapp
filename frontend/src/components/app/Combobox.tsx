@@ -206,7 +206,7 @@ export function Combobox(rawProps: ComboboxProps) {
                   remove(value)
                 }}
                 aria-label={`Remove ${labelFor(value)}`}
-                className="grid size-5 place-items-center rounded text-muted hover:bg-ink/10 hover:text-ink"
+                className="touch-target grid size-5 place-items-center rounded text-muted hover:bg-ink/10 hover:text-ink"
               >
                 <X className="size-3" aria-hidden="true" />
               </button>
@@ -270,7 +270,8 @@ export function Combobox(rawProps: ComboboxProps) {
                   onMouseEnter={() => setActiveIndex(index)}
                   onClick={() => choose(option, { close: true })}
                   className={cn(
-                    'flex cursor-pointer items-start gap-2 rounded-md px-2.5 py-2 text-sm',
+                    // 36 px rows; 44 px on a coarse pointer (padding, so a one-line row stays centred).
+                    'flex cursor-pointer items-start gap-2 rounded-md px-2.5 py-2 text-sm pointer-coarse:py-3',
                     index === activeIndex && 'bg-ink/5',
                     option.disabled && 'cursor-not-allowed opacity-40',
                   )}

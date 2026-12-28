@@ -171,9 +171,12 @@ export const metaFees = {
   /** Meta's service window rule for India (from 1 October 2026). */
   serviceWindow:
     'Under Meta’s current pricing, replies inside the 24-hour customer service window are free for the first 1,000 per number each month, then charged per message.',
-  /** Who bills Meta's charges, and what happens without a payment method. */
+  /**
+   * Who bills Meta's charges, and what may happen without a payment method. Hedged like the help
+   * centre's "Meta payment method" guide: Meta's pages don't promise a single outcome.
+   */
   billedByMeta:
-    'Meta bills its charges to your own WhatsApp Business Account. Without a payment method there, Meta stops delivering messages, replies included.',
+    'Meta bills its charges to your own WhatsApp Business Account. Without a working payment method there, Meta may stop delivering your messages, and under some of Meta’s rules replies too.',
   ratesChange: 'Meta sets these rates and may change them.',
 } as const
 

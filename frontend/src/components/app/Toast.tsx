@@ -76,7 +76,7 @@ function ToastCard({ toast, onDismiss }: { toast: ToastItem; onDismiss: (id: str
         type="button"
         onClick={() => onDismiss(toast.id)}
         aria-label="Dismiss notification"
-        className="grid size-6 place-items-center rounded text-muted hover:bg-ink/5 hover:text-ink"
+        className="touch-target grid size-6 place-items-center rounded text-muted hover:bg-ink/5 hover:text-ink"
       >
         <X className="size-3.5" aria-hidden="true" />
       </button>

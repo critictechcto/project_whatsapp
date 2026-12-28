@@ -1,5 +1,6 @@
 import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { cn } from '../../lib/cn'
+import { tabClasses } from './styles'
 
 export type TabOption<V extends string> = { value: V; label: ReactNode; count?: number; disabled?: boolean }
 
@@ -55,11 +56,7 @@ export function Tabs<V extends string>({ label, items, value, onValueChange, chi
               tabIndex={selected ? 0 : -1}
               disabled={item.disabled}
               onClick={() => onValueChange(item.value)}
-              className={cn(
-                'relative inline-flex h-10 shrink-0 items-center gap-2 px-3 text-sm font-medium transition-colors disabled:opacity-40',
-                'after:absolute after:inset-x-2 after:bottom-[-1px] after:h-0.5',
-                selected ? 'text-ink after:bg-ink' : 'text-muted after:bg-transparent hover:text-ink',
-              )}
+              className={cn(tabClasses(selected), 'disabled:opacity-40')}
             >
               {item.label}
               {item.count !== undefined && (
