@@ -223,8 +223,12 @@ def _lock_sample(template: MessageTemplate) -> None:
 
 def _save(template: MessageTemplate) -> MessageTemplate:
     try:
+        # The sample link is checked by _lock_sample inside the save's transaction: a file
+        # deleted since it was chosen unlinks there instead of failing here.
         template.full_clean(
-            exclude=["components"], validate_unique=False, validate_constraints=False
+            exclude=["components", "sample_media"],
+            validate_unique=False,
+            validate_constraints=False,
         )
     except DjangoValidationError as exc:
         raise ValidationError(exc.message_dict) from exc
