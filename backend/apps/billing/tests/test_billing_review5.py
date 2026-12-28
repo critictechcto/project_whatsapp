@@ -409,3 +409,87 @@ def test_a_change_taken_over_by_its_activation_invoices_an_early_charge(
         row.current_period_end,
     )
     assert services.period_paid(row)
+
+
+# --- L6: an active auto-pay row without a period end gets Razorpay's paid period -----------
+
+
+def active_without_end(fake, workspace, **remote):
+    razorpay_id = f"sub_noend_{workspace.pk.hex[:8]}"
+    subscription = make_active(workspace, razorpay_id=razorpay_id)
+    Subscription.objects.filter(pk=subscription.pk).update(
+        provider="razorpay", current_period_end=None
+    )
+    fake.subscriptions[razorpay_id] = {
+        "id": razorpay_id,
+        "status": "active",
+        "plan_id": "plan_test_complete_monthly",
+        "paid_count": 1,
+        **remote,
+    }
+    fake.invoices[razorpay_id] = []
+    return razorpay_id
+
+
+def test_a_missing_period_end_is_recorded_from_razorpays_paid_period(fake_razorpay):
+    workspace, _ = new_business()
+    start = timezone.now().replace(microsecond=0) - timedelta(days=3)
+    end = start + timedelta(days=30)
+    razorpay_id = active_without_end(
+        fake_razorpay, workspace, current_start=ts(start), current_end=ts(end)
+    )
+
+    counts = autopay.end_cancelled_autopay()
+
+    assert counts["period_recorded"] == 1
+    row = subscription_row(workspace)
+    # Before the fix the row kept no end, so no renewal check ever applied to it.
+    assert (row.status, row.current_period_start, row.current_period_end) == ("active", start, end)
+    assert autopay.end_cancelled_autopay()["period_recorded"] == 0
+
+    # From now on the usual safety net covers it: nothing paid after its end starts the grace.
+    fake_razorpay.subscriptions[razorpay_id]["status"] = "pending"
+    autopay.end_cancelled_autopay(now=end + timedelta(hours=3))
+    row = subscription_row(workspace)
+    assert (row.status, row.payment_grace_ends_at is not None) == ("pending", True)
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        {"status": "halted"},
+        {"status": "active", "paid_count": 0},
+        {"status": "active"},  # no current_end
+        {"status": "cancelled", "current_end": 1_700_000_000},  # ended in the past
+    ],
+    ids=["halted", "unpaid", "no-dates", "ended"],
+)
+def test_a_missing_period_end_never_ends_access(fake_razorpay, remote):
+    """Guard: rows Razorpay shows no paid running period for are only logged, never ended
+    (ending them needs the owner's approval first)."""
+    workspace, _ = new_business()
+    active_without_end(fake_razorpay, workspace, **remote)
+
+    for hours in (0, 3, 24 * 40):
+        counts = autopay.end_cancelled_autopay(now=timezone.now() + timedelta(hours=hours))
+        assert counts["period_unknown"] == 1
+
+    row = subscription_row(workspace)
+    assert (row.status, row.current_period_end, row.payment_grace_ends_at) == (
+        "active",
+        None,
+        None,
+    )
+
+
+def test_a_missing_period_end_is_left_alone_when_razorpay_cant_be_reached(fake_razorpay):
+    """Guard: an unreachable Razorpay changes nothing."""
+    from apps.billing.razorpay import RazorpayError
+
+    workspace, _ = new_business()
+    active_without_end(fake_razorpay, workspace, current_end=ts(timezone.now()))
+    fake_razorpay.fail_with = RazorpayError("down", status_code=503)
+    autopay.end_cancelled_autopay()
+    fake_razorpay.fail_with = None
+    row = subscription_row(workspace)
+    assert (row.status, row.current_period_end) == ("active", None)
