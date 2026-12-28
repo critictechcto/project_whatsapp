@@ -106,7 +106,11 @@ describe('touch targets', () => {
     const input = screen.getByRole('combobox', { name: 'Cities' })
     // The field box (the input's wrapper) carries the control classes.
     expect(input.parentElement).toHaveClass('pointer-coarse:min-h-11')
-    expect(screen.getByRole('button', { name: 'Remove Mumbai' })).toHaveClass('touch-target')
+    // The remove button grows inside its chip (no 44 px hit area reaching the next chip or the input).
+    const remove = screen.getByRole('button', { name: 'Remove Mumbai' })
+    expect(remove).toHaveClass('size-5', 'pointer-coarse:size-8')
+    expect(remove).not.toHaveClass('touch-target')
+    expect(remove.parentElement).toHaveClass('pointer-coarse:h-8')
     await user.click(input)
     for (const option of screen.getAllByRole('option')) expect(hasTouchTarget(option)).toBe(true)
   })

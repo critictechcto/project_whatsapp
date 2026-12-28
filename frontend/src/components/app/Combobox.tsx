@@ -196,8 +196,9 @@ export function Combobox(rawProps: ComboboxProps) {
       >
         {props.multiple &&
           selected.map((value) => (
-            <span key={value} className="inline-flex h-6 items-center gap-1 rounded bg-paper-2 pl-2 pr-0.5 text-[13px] text-ink">
+            <span key={value} className="inline-flex h-6 items-center gap-1 rounded bg-paper-2 pl-2 pr-0.5 text-[13px] text-ink pointer-coarse:h-8">
               {labelFor(value)}
+              {/* Grows inside its own chip on touch: a 44 px hit area would reach the next chip or the input. */}
               <button
                 type="button"
                 disabled={disabled}
@@ -206,7 +207,7 @@ export function Combobox(rawProps: ComboboxProps) {
                   remove(value)
                 }}
                 aria-label={`Remove ${labelFor(value)}`}
-                className="touch-target grid size-5 place-items-center rounded text-muted hover:bg-ink/10 hover:text-ink"
+                className="grid size-5 place-items-center rounded text-muted hover:bg-ink/10 hover:text-ink pointer-coarse:size-8"
               >
                 <X className="size-3" aria-hidden="true" />
               </button>
