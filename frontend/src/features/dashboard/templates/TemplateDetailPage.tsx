@@ -11,6 +11,7 @@ import {
   PageHeader,
   PageSpinner,
   StatusBadge,
+  templateSendProblem,
   useToast,
   WhatsAppMessagePreview,
 } from '../../../components/app'
@@ -72,6 +73,7 @@ function TemplateDetail({ template }: { template: MessageTemplate }) {
   const templatesPath = `/app/w/${workspaceId}/templates`
   const canManage = can('admin')
   const editable = EDITABLE_STATUSES.includes(template.status)
+  const sendProblem = templateSendProblem(template)
   const submittedToMeta = Boolean(template.meta_template_id)
 
   const onDelete = () =>
@@ -101,7 +103,7 @@ function TemplateDetail({ template }: { template: MessageTemplate }) {
         description={`${categoryLabels[template.category]} template in ${languageLabel(template.language)}`}
         actions={
           <>
-            {template.status === 'APPROVED' && (
+            {template.status === 'APPROVED' && !sendProblem && (
               <Link to={`/app/w/${workspaceId}/campaigns/new?template=${template.id}`} className={buttonClasses('primary')}>
                 <Megaphone className="size-4" aria-hidden="true" />
                 Use in campaign
@@ -148,6 +150,12 @@ function TemplateDetail({ template }: { template: MessageTemplate }) {
               {statusExplanations[template.status] ?? 'Status reported by Meta.'}
             </p>
             {template.status === 'REJECTED' && <RejectionNotice reason={template.rejected_reason} className="mt-4" />}
+            {sendProblem && (
+              <p role="note" className="mt-4 rounded-md bg-amber-soft px-3 py-2 text-[13px] text-amber">
+                {sendProblem} You can still see it here and in WhatsApp Manager, but campaigns, the inbox, rules, flows and the store can't
+                send it.
+              </p>
+            )}
           </section>
 
           <section aria-labelledby="template-details" className="rounded-xl border border-line bg-card px-5 pt-4">

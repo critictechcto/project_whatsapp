@@ -147,8 +147,9 @@ const headerOptions: { value: HeaderType; label: string }[] = [
   { value: 'IMAGE', label: 'Image' },
   { value: 'VIDEO', label: 'Video' },
   { value: 'DOCUMENT', label: 'Document' },
-  { value: 'LOCATION', label: 'Location' },
 ]
+/** Offered only to a template that already has one: UpChatz can't send location headers (`templateSendProblem`). */
+const locationOption: { value: HeaderType; label: string } = { value: 'LOCATION', label: "Location (can't be sent from UpChatz)" }
 
 function Counter({ value, max }: { value: string; max: number }) {
   const length = textLength(value)
@@ -323,7 +324,7 @@ function BuilderForm({ initial, accounts, editing }: BuilderFormProps) {
                       <label
                         key={option.value}
                         className={cn(
-                          'flex cursor-pointer gap-2.5 rounded-lg border p-3 text-sm transition-colors',
+                          'flex cursor-pointer gap-2.5 rounded-lg border p-3 text-sm transition-colors pointer-coarse:min-h-11',
                           selected ? 'border-accent bg-accent-soft/40' : 'border-line bg-card hover:border-ink/30',
                         )}
                       >
@@ -372,11 +373,11 @@ function BuilderForm({ initial, accounts, editing }: BuilderFormProps) {
                 <fieldset>
                   <legend className="text-[13px] font-medium text-ink">Code button</legend>
                   <div className="mt-1.5 flex flex-col gap-2 sm:flex-row sm:gap-6">
-                    <label className="flex items-center gap-2 text-sm text-ink">
+                    <label className="flex items-center gap-2 text-sm text-ink pointer-coarse:min-h-11">
                       <input type="radio" value="COPY_CODE" className="size-4 accent-accent" {...register('otpType')} />
                       Copy code
                     </label>
-                    <label className="flex items-center gap-2 text-sm text-ink">
+                    <label className="flex items-center gap-2 text-sm text-ink pointer-coarse:min-h-11">
                       <input type="radio" value="ONE_TAP" className="size-4 accent-accent" aria-describedby={`${otpId}-one-tap`} {...register('otpType')} />
                       One-tap autofill (Android app)
                     </label>
@@ -404,7 +405,7 @@ function BuilderForm({ initial, accounts, editing }: BuilderFormProps) {
               <>
                 <Section title="Header" description="Optional. A short title or a media sample shown above the message.">
                   <Field label="Header type" error={errorAt(errors, 'headerType')} className="max-w-xs">
-                    <Select options={headerOptions} {...register('headerType')} />
+                    <Select options={initial.headerType === 'LOCATION' ? [...headerOptions, locationOption] : headerOptions} {...register('headerType')} />
                   </Field>
 
                   {values.headerType === 'TEXT' && (
@@ -447,7 +448,10 @@ function BuilderForm({ initial, accounts, editing }: BuilderFormProps) {
                   )}
 
                   {values.headerType === 'LOCATION' && (
-                    <p className="text-[13px] text-muted">Location headers need no sample. You choose the location each time you send.</p>
+                    <p role="note" className="rounded-md bg-amber-soft px-3 py-2 text-[13px] text-amber">
+                      Templates with a location header can't be sent from UpChatz yet. Choose another header type to send this template from
+                      campaigns, the inbox, rules, flows or the store.
+                    </p>
                   )}
 
                   {sampleFormat && (

@@ -9,6 +9,8 @@ import { renderDashboard, signIn } from '../../../test/render'
 const base = `/app/w/${ids.sharmaSweets}/templates`
 // diwali_offer_2026 in templates/mocks.ts: an approved template with an IMAGE header sample.
 const diwaliId = 'a4e1c3b5-7d9f-4b2a-8c6e-0f1a2b3c4d56'
+/** shop_location (templates/mocks.ts): an approved template with a location header. */
+const locationId = 'a4e1c3b5-7d9f-4b2a-8c6e-0f1a2b3c4d5d'
 
 /** The id of the kept copy that acceptUploads() answers. */
 const KEPT_COPY = '7a6b5c4d-0000-4000-8000-000000000001'
@@ -204,12 +206,22 @@ describe('template header sample upload', () => {
     expect(created).toBe(0)
   })
 
-  it('needs no sample for a location header', async () => {
-    const { user } = await openBuilder()
-    await chooseHeader(user, 'Location')
+  it('offers no location header for a new template', async () => {
+    await openBuilder()
 
+    const headerType = screen.getByRole('combobox', { name: /^Header type/ })
+    expect(within(headerType).queryByRole('option', { name: /Location/ })).not.toBeInTheDocument()
+    // The category cards are 44 px tall on touch screens.
+    for (const radio of screen.getAllByRole('radio')) expect(radio.closest('label')).toHaveClass('pointer-coarse:min-h-11')
+  })
+
+  it("keeps the location header of a template that has one and says it can't be sent", async () => {
+    await openBuilder(`${base}/new?from=${locationId}`)
+
+    const headerType = await screen.findByRole('combobox', { name: /^Header type/ })
+    expect(headerType).toHaveDisplayValue("Location (can't be sent from UpChatz)")
     expect(screen.queryByRole('group', { name: /^Sample/ })).not.toBeInTheDocument()
-    expect(screen.getByText('Location headers need no sample. You choose the location each time you send.')).toBeInTheDocument()
+    expect(screen.getByText(/Templates with a location header can't be sent from UpChatz yet/)).toBeInTheDocument()
   })
 
   it('shows "Sample already added" for a template that has one, never the stored value', async () => {

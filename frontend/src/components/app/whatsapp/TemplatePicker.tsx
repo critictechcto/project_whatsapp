@@ -6,7 +6,7 @@ import type { MessageTemplate, TemplateCategory, TemplateStatus } from '../../..
 import { useWorkspace } from '../../../lib/workspace'
 import { Combobox } from '../Combobox'
 import { StatusBadge } from '../StatusBadge'
-import { templatePreview, type HeaderFilePreview, type PreviewMessage } from './template'
+import { templatePreview, templateSendProblem, type HeaderFilePreview, type PreviewMessage } from './template'
 import { templateKeys } from './templateKeys'
 import { WhatsAppMessagePreview } from './WhatsAppMessagePreview'
 
@@ -26,6 +26,13 @@ type TemplatePickerProps = {
   /** The file chosen for a picture, video or document header, shown in the preview. */
   headerPreview?: HeaderFilePreview
   disabled?: boolean
+  /**
+   * Extra reason a template can't be used here (e.g. the store can't fill it); templates UpChatz
+   * can't send at all are always disabled with their reason.
+   */
+  problemFor?: (template: MessageTemplate) => string | null
+  /** Default true: say under the picker why the chosen template can't be used. Off where the page says it itself. */
+  showSelectedProblem?: boolean
   id?: string
   'aria-describedby'?: string
   'aria-invalid'?: boolean
@@ -45,6 +52,8 @@ export function TemplatePicker({
   showPreview = true,
   headerPreview,
   disabled,
+  problemFor,
+  showSelectedProblem = true,
   ...aria
 }: TemplatePickerProps) {
   const { workspaceId } = useWorkspace()
@@ -72,13 +81,19 @@ export function TemplatePicker({
 
   const options = useMemo(
     () =>
-      list.items.map((template) => ({
-        value: template.id,
-        label: template.name,
-        description: `${categoryLabels[template.category]} · ${template.language}`,
-      })),
-    [list.items],
+      list.items.map((template) => {
+        const problem = templateSendProblem(template) ?? problemFor?.(template) ?? null
+        return {
+          value: template.id,
+          label: template.name,
+          description: problem ?? `${categoryLabels[template.category]} · ${template.language}`,
+          disabled: Boolean(problem),
+        }
+      }),
+    [list.items, problemFor],
   )
+  const sendProblem = selectedTemplate ? templateSendProblem(selectedTemplate) : null
+  const selectedProblem = sendProblem ? `${sendProblem} Choose another template.` : selectedTemplate ? (problemFor?.(selectedTemplate) ?? null) : null
 
   return (
     <div className="flex flex-col gap-3">
@@ -95,6 +110,11 @@ export function TemplatePicker({
         emptyText={status === 'APPROVED' ? 'No approved templates found' : 'No templates found'}
         selectedLabels={selectedTemplate ? { [selectedTemplate.id]: selectedTemplate.name } : undefined}
       />
+      {showSelectedProblem && selectedProblem && (
+        <p role="alert" className="rounded-md border border-amber/30 bg-amber-soft px-3 py-2 text-sm text-ink">
+          {selectedProblem}
+        </p>
+      )}
       {showPreview && selectedTemplate && (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">

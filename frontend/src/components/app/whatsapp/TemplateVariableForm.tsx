@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import type { MessageTemplate } from '../../../api/types'
 import { Field } from '../Field'
 import { Input } from '../Input'
-import { templatePreview, templateVariables, type HeaderFilePreview, type TemplateVariableValues } from './template'
+import { OFFER_CODE_MAX_LENGTH, offerCodeError, templatePreview, templateVariables, type HeaderFilePreview, type TemplateVariableValues } from './template'
 import { WhatsAppMessagePreview } from './WhatsAppMessagePreview'
 
 type TemplateVariableFormProps = {
@@ -74,22 +74,33 @@ export function TemplateVariableForm({
           </Field>
         ))}
 
-        {spec.buttons.map((button) => (
-          <Field
-            key={`button-${button.index}`}
-            label={`Button “${button.text}” URL suffix`}
-            hint="Appended to the button's URL."
-            error={errors[`buttons.${button.index}`]}
-            required
-          >
-            <Input
-              value={value.buttons[String(button.index)] ?? ''}
-              placeholder={button.example}
-              disabled={disabled}
-              onChange={(event) => onChange({ ...value, buttons: { ...value.buttons, [String(button.index)]: event.target.value } })}
-            />
-          </Field>
-        ))}
+        {spec.buttons.map((button) => {
+          const code = value.buttons[String(button.index)] ?? ''
+          const isOfferCode = button.kind === 'copy_code'
+          return (
+            <Field
+              key={`button-${button.index}`}
+              label={isOfferCode ? 'Offer code' : `Button “${button.text}” URL suffix`}
+              hint={
+                isOfferCode
+                  ? `Customers tap “${button.text}” to copy it. Up to ${OFFER_CODE_MAX_LENGTH} characters, no spaces.`
+                  : "Appended to the button's URL."
+              }
+              error={errors[`buttons.${button.index}`] ?? (isOfferCode && code ? (offerCodeError(code) ?? undefined) : undefined)}
+              required
+            >
+              <Input
+                value={code}
+                placeholder={button.example}
+                disabled={disabled}
+                maxLength={isOfferCode ? OFFER_CODE_MAX_LENGTH : undefined}
+                autoCapitalize={isOfferCode ? 'characters' : undefined}
+                spellCheck={isOfferCode ? false : undefined}
+                onChange={(event) => onChange({ ...value, buttons: { ...value.buttons, [String(button.index)]: event.target.value } })}
+              />
+            </Field>
+          )
+        })}
       </div>
 
       {showPreview && <WhatsAppMessagePreview message={withHeaderPreview(templatePreview(template, value), headerPreview)} className="self-start" />}

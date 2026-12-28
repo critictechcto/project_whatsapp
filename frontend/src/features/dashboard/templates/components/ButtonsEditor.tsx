@@ -138,7 +138,7 @@ export function ButtonsEditor() {
                   required
                   hint={
                     <>
-                      <Counter value={button.code} max={COPY_CODE_MAX_LENGTH} /> · Customers tap to copy the code. You set the real code when sending.
+                      <Counter value={button.code} max={COPY_CODE_MAX_LENGTH} /> · Customers tap to copy the code. You enter the real code when you send it from a campaign, the inbox, a rule or a flow. Store updates can’t use offer codes.
                     </>
                   }
                   error={errorAt(errors, `buttons.${index}.code`)}
