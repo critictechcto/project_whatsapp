@@ -312,7 +312,7 @@ def _charged(subscription: Subscription, entity: dict, payload: Mapping[str, Any
             partial(autopay.cancel_at_razorpay, subscription.razorpay_subscription_id)
         )
         return
-    if _charge_overlaps_change(subscription, raw_id[:64]):
+    if _charge_overlaps_change(subscription, raw_id[:64], entity, payment):
         # Cancelled at its period end, with an approved plan change that starts then: a new
         # charge on the old subscription would pay twice for the same time. Refunded, and
         # the old mandate cancelled now; the paid period runs on, then the change starts.
@@ -393,12 +393,25 @@ def _charged(subscription: Subscription, entity: dict, payload: Mapping[str, Any
         invoice.save(update_fields=["period_start", "period_end", "updated_at"])
 
 
-def _charge_overlaps_change(subscription: Subscription, payment_id: str) -> bool:
-    """A new captured charge (not invoiced yet) on an active plan cancelled at its period end
-    whose approved plan change replaces it at that end."""
+def _charge_overlaps_change(
+    subscription: Subscription, payment_id: str, entity: dict, payment: dict
+) -> bool:
+    """A new captured charge (not invoiced yet) for a cycle after the running period (its
+    ``current_start``, else the payment's time, no earlier than the period end, within
+    ``CYCLE_TOLERANCE``) on an active plan cancelled at its period end whose approved plan
+    change replaces it at that end. A charge for the running period itself (e.g. a delayed
+    ``charged`` for the payment that bought it) goes the usual way."""
     from . import autopay
 
     if subscription.status != Status.ACTIVE or not subscription.cancel_at_period_end:
+        return False
+    period_end = subscription.current_period_end
+    cycle_start = services.timestamp_to_datetime(entity.get("current_start"))
+    if cycle_start is None:
+        cycle_start = services.timestamp_to_datetime(payment.get("created_at"))
+    if period_end is None or cycle_start is None:
+        return False
+    if cycle_start < period_end - autopay.CYCLE_TOLERANCE:
         return False
     change = autopay.pending_change(subscription.workspace)
     if change is None:

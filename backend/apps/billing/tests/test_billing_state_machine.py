@@ -313,6 +313,19 @@ def run_event(name, ctx):
         payment_id = _payment(ctx)["id"]
         ctx.fake.authenticate_subscription(first, status="active", payment_id=payment_id)
         _webhook(ctx, "subscription.charged", status="active", paid_count=1, payment=_payment(ctx))
+    elif name == "charged_next_cycle":
+        # A renewal charge for the cycle after the running period.
+        start = ctx.row().current_period_end
+        body = subscription_event(
+            "subscription.charged",
+            ctx.sub_id,
+            plan_id=_plan_id(ctx),
+            current_start=ts(start),
+            current_end=ts(start + timedelta(days=30)),
+            payment=_payment(ctx),
+        )
+        body["payload"]["subscription"]["entity"]["paid_count"] = 2
+        post_webhook(ctx.client, body, event_id=ctx.event_id())
     elif name == "change_charged_early":
         _charge_change_early(ctx)
         autopay.end_cancelled_autopay(now=ctx.starts_at + timedelta(minutes=1))
@@ -532,8 +545,10 @@ TABLE = [
     ("active_with_change", "change_due_paid", "active", 0, "none"),
     ("active_with_change", "change_due_unpaid", "pending", 0, "set"),
     ("active_with_change", "change_due_ended", "cancelled", 0, "none"),
-    # A charge on the old plan while a change waits would pay twice for the same time.
-    ("active_with_change", "charged", "active", 0, "none", 1),
+    # A charge for a time inside the running period takes the usual path (moves the period).
+    ("active_with_change", "charged", "active", 1, "none"),
+    # A renewal for the cycle after it, while a change waits, would pay twice for that time.
+    ("active_with_change", "charged_next_cycle", "active", 0, "none", 1),
     ("active_with_change", "pending", "active", 0, "none"),
     ("active_with_change", "halted", "active", 0, "none"),
     # The change's first charge taken long before its start, invoiced once at it (L2).
@@ -678,4 +693,5 @@ def test_the_table_covers_every_state_and_event_of_the_contract():
         "safety_net",
         "older_tab_paid",
         "change_charged_early",
+        "charged_next_cycle",
     }

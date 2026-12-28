@@ -419,8 +419,11 @@ Every change of `Subscription.status` goes through `apps/billing/transitions.py`
   counts: an earlier one is abandoned and cancelled at Razorpay when the next opens, so a
   payment that still lands on it is refunded as a stray payment, never granted, whether it
   is seen by its webhook (also when the tab is dropped while that webhook confirms it),
-  Checkout's return or reconcile. A tab with a refund due or a mismatch (`problem`) isn't
-  dropped: reconcile still settles it.
+  Checkout's return or reconcile. When the cancel of an abandoned tab is confirmed, its
+  payments at Razorpay are read once and a captured one is refunded (if they can't be read,
+  the cancel is marked unconfirmed again and reconcile repeats both), so a tab paid with no
+  webhook and no return is refunded too. A tab with a refund due or a mismatch (`problem`)
+  isn't dropped: reconcile still settles it.
 - **Ending clears what kept access.** `end_access` sets `halted`, `cancelled` or `expired` and
   clears `cancel_at_period_end` and the grace.
 - **A paying customer keeps what was paid.** A cancellation (by the owner, at Razorpay, by the
@@ -468,9 +471,12 @@ Every change of `Subscription.status` goes through `apps/billing/transitions.py`
   (the owner cancels, another change is approved, the admin ends access, Razorpay cancels or
   halts it, or the workspace moved on) refunds its kept charge as a stray payment.
   While an approved change waits, a new captured charge on the old subscription (cancelled at
-  its period end) is refunded and that subscription cancelled at Razorpay at once: the old
-  paid period runs on and the change starts at its end, so nothing is paid twice for the same
-  time.
+  its period end) for a cycle after the running period (its `current_start`, else the
+  payment's time, no earlier than the period end less an hour) is refunded and that
+  subscription cancelled at Razorpay at once: the old paid period runs on and the change
+  starts at its end, so nothing is paid twice for the same time. A charge for a time inside
+  the running period (e.g. a delayed `charged` for the payment that bought it) takes the
+  usual path and is invoiced.
 
 Entitled (plan features and limits): `trialing`, `pending`, `active`. Restricted: `halted`,
 `cancelled`, `expired`, and `awaiting_payment` (one WhatsApp number). Sending: `trialing`, `pending`,
@@ -500,6 +506,7 @@ hourly task at a plan change's start (`change_due_paid` / `_unpaid` / `_ended` a
 at a grace's end (`grace_expiry`), at a cancelled plan's period end (`period_end`), and 3 hours
 after a period ended with nothing recorded (`safety_net`); `trial_expiry`; `prepaid_expiry`;
 `older_tab_paid` (two checkout tabs opened during a retry, the older one paid anyway);
+`charged_next_cycle` (a captured renewal for the cycle after the running period);
 `change_charged_early` (a plan change's first charge captured long before its start, then the
 hourly task at its start).
 
@@ -569,7 +576,8 @@ hourly task at its start).
 | active_with_change | change_due_paid | active (new plan, its period) | no | none | no | yes |
 | active_with_change | change_due_unpaid | pending (new plan, grace from its start) | no | set | no | yes |
 | active_with_change | change_due_ended (new halted/ended) | cancelled (change dropped) | no | none | no | no (`plan_ended`) |
-| active_with_change | charged (captured, old subscription) | active (period unchanged; old subscription cancelled at Razorpay) | no | none | yes (that charge) | yes |
+| active_with_change | charged (captured, old subscription, a time inside the running period) | active (period moved on) | yes | none | no | yes |
+| active_with_change | charged_next_cycle (captured, old subscription, the cycle after the running period) | active (period unchanged; old subscription cancelled at Razorpay) | no | none | yes (that charge) | yes |
 | active_with_change | pending, halted (old subscription, paid: ignored) | active | no | none | no | yes |
 | active_with_change | change_charged_early | active (new plan from its start) | yes (once) | none | no | yes |
 | halted | authenticated, activated, pending; checkout_started; then pending for that checkout | halted | no | none | no | no (`plan_ended`) |

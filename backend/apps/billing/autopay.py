@@ -1436,10 +1436,44 @@ def cancel_at_razorpay(razorpay_subscription_id: str) -> bool:
                 "Could not cancel Razorpay subscription %s: %s", razorpay_subscription_id, exc
             )
             return False
-    AutopayCheckout.objects.filter(
+    unconfirmed = AutopayCheckout.objects.filter(
         razorpay_subscription_id=razorpay_subscription_id, razorpay_cancelled_at__isnull=True
-    ).update(razorpay_cancelled_at=timezone.now(), updated_at=timezone.now())
+    )
+    # Abandoned tabs whose cancel this call confirms: checked once for a payment that was
+    # captured before the cancel and reached us by no other way.
+    tabs = unconfirmed.filter(status=CheckoutStatus.ABANDONED, starts_at__isnull=True)
+    tab_pks = list(tabs.values_list("pk", flat=True))
+    unconfirmed.update(razorpay_cancelled_at=timezone.now(), updated_at=timezone.now())
+    for checkout_pk in tab_pks:
+        _refund_paid_cancelled_tab(checkout_pk)
     return True
+
+
+def _refund_paid_cancelled_tab(checkout_pk) -> None:
+    """An abandoned tab just confirmed cancelled at Razorpay: a payment captured on it before
+    the cancel (its webhook lost, no Checkout return, no reconcile) is refunded, once
+    (:func:`refund_dropped_payment`). Razorpay unreachable: the cancel is marked unconfirmed
+    again, so ``reconcile`` repeats the cancel (harmless) and this check. Never raises."""
+    checkout = AutopayCheckout.objects.filter(pk=checkout_pk).first()
+    if checkout is None:
+        return
+    try:
+        payment = _captured_payment(checkout)
+        if payment is not None:
+            refund_dropped_payment(checkout.pk, payment.payment_id)
+    except razorpay.RazorpayError as exc:
+        if exc.status_code in (400, 404):
+            return  # Razorpay doesn't know it (or its payment): nothing to refund
+        AutopayCheckout.objects.filter(pk=checkout_pk).update(
+            razorpay_cancelled_at=None, updated_at=timezone.now()
+        )
+        logger.warning(
+            "Could not check cancelled tab %s for a payment: %s",
+            checkout.razorpay_subscription_id,
+            exc,
+        )
+    except Exception:
+        logger.exception("Checking cancelled tab %s failed", checkout.razorpay_subscription_id)
 
 
 def _check_overdue(subscription_pk, now: datetime) -> str:
