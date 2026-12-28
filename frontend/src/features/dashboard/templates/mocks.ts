@@ -225,7 +225,7 @@ const extraSeeds: Seed[] = [
   },
 ]
 
-function sharedSeeds)(): Seed[] {
+function sharedSeeds(): Seed[] {
   return seedTemplates.map((template, index) => ({
     ...(JSON.parse(JSON.stringify(template)) as Omit<Seed, 'age'>),
     quality: template.status === 'APPROVED' ? 'GREEN' : 'UNKNOWN',

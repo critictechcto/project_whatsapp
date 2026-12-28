@@ -254,14 +254,17 @@ def attribute_keys(workspace) -> list[str]:
     with connection.cursor() as cursor:
         cursor.execute(
             f"""
-            SELECT DISTINCT attribute_key
-            FROM {table} AS contact
-            CROSS JOIN LATERAL jsonb_object_keys(
-                CASE WHEN jsonb_typeof(contact.attributes) = 'object'
-                THEN contact.attributes ELSE '{{}}'::jsonb END
-            ) AS attribute_key
-            WHERE contact.workspace_id = %s
-            ORDER BY attribute_key COLLATE "C"
+            SELECT attribute_key
+            FROM (
+                SELECT DISTINCT attribute_key
+                FROM {table} AS contact
+                CROSS JOIN LATERAL jsonb_object_keys(
+                    CASE WHEN jsonb_typeof(contact.attributes) = 'object'
+                    THEN contact.attributes ELSE '{{}}'::jsonb END
+                ) AS attribute_key
+                WHERE contact.workspace_id = %s
+            ) AS keys
+            ORDER BY lower(attribute_key), attribute_key COLLATE "C"
             LIMIT %s
             """,  # noqa: S608 - the table name comes from the model, values are parameters
             [workspace.pk, MAX_ATTRIBUTE_KEYS],
