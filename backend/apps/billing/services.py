@@ -208,13 +208,19 @@ def period_paid(subscription: Subscription, *, tolerance: timedelta = timedelta(
     return invoices.exists()
 
 
-def activate(subscription: Subscription, entity: dict, *, paid: bool = False) -> bool:
+def activate(
+    subscription: Subscription, entity: dict, *, paid: bool = False, own_period: bool = False
+) -> bool:
     """Apply an authorised or charged Razorpay subscription entity. Saves the subscription.
 
     Returns False (and changes nothing) when this Razorpay subscription already ended, so a late
     or out-of-order event can't revive it, and when Razorpay says nothing has been paid yet
     (``paid_count`` 0) unless the caller has seen a captured payment (``paid``): approving a
     mandate isn't paying.
+
+    A charge never shortens a paid period, except with ``own_period``: the current period was
+    recorded for this very payment from our estimate (one interval, before Razorpay's dates were
+    known), so Razorpay's dates for it replace it, even a shorter month: that is what was billed.
     """
     if subscription.status in (Status.CANCELLED, Status.EXPIRED) and subscription.activated_at:
         logger.info("Ignoring activation of ended subscription %s", subscription.pk)
@@ -227,7 +233,11 @@ def activate(subscription: Subscription, entity: dict, *, paid: bool = False) ->
         return False
     plan, interval = _plan_for_entity(subscription, entity)
     customer_id = entity.get("customer_id")
-    paid_until = subscription.current_period_end if subscription.status == Status.ACTIVE else None
+    paid_until = (
+        subscription.current_period_end
+        if subscription.status == Status.ACTIVE and not own_period
+        else None
+    )
     transitions.grant_paid_period(
         subscription,
         now=timezone.now(),
