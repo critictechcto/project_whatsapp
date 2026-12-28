@@ -169,7 +169,11 @@ describe("the template's kept sample in senders", () => {
   })
 
   it('has no button for a template without a kept sample (made earlier or synced from Meta)', async () => {
-    // diwali_early_access was synced from Meta: no kept sample.
+    server.use(
+      http.get('/api/v1/templates/{id}/', ({ params, response }) =>
+        params.id === template.id ? response(200).json({ ...template, sample_media: null } as never) : undefined,
+      ),
+    )
     renderStep('template', { template_id: template.id, header_media_id: '', body_params: bodyParams })
 
     expect(await screen.findByLabelText('Header picture: choose a file', {}, { timeout: 10_000 })).toBeInTheDocument()

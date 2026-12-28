@@ -191,11 +191,11 @@ export const KEPT_SAMPLE_TEMPLATE_ID = 'a4e1c3b5-7d9f-4b2a-8c6e-0f1a2b3c4d56'
 
 /**
  * The kept review sample of a demo template (`sample_media`), offered to senders as "Use the
- * template's picture". Only diwali_offer_2026 has one; the others were synced from Meta or made
- * before samples were kept.
+ * template's picture". diwali_offer_2026 and diwali_early_access (which the demo campaigns use)
+ * have one; the others were synced from Meta or made before samples were kept.
  */
 export function seedTemplateSample(templateId: string) {
-  const file = templateId === KEPT_SAMPLE_TEMPLATE_ID ? seedMediaFiles.picture : null
+  const file = templateId === KEPT_SAMPLE_TEMPLATE_ID || templateId === seedTemplates[1].id ? seedMediaFiles.picture : null
   return file ? { id: file.id, file_name: file.file_name, mime_type: file.mime_type, size: file.size } : null
 }
 
