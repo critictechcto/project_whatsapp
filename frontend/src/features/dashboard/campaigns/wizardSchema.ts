@@ -45,10 +45,10 @@ const mappingSchema = z.object({
     z
       .object({ index: z.string(), kind: z.enum(['url', 'copy_code']).optional(), source: variableSourceSchema })
       .superRefine((entry, ctx) => {
-        if (entry.kind !== 'copy_code') return
-        // One fixed code for every recipient, within Meta's length limit.
-        const message =
-          entry.source.source === 'static' ? offerCodeError(entry.source.value) : "Enter the offer code as fixed text: it's the same for everyone."
+        // A fixed code is checked here; a contact field or attribute (each contact's own code) is
+        // checked for each recipient when it is sent.
+        if (entry.kind !== 'copy_code' || entry.source.source !== 'static') return
+        const message = offerCodeError(entry.source.value)
         if (message) ctx.addIssue({ code: 'custom', path: ['source', 'value'], message })
       }),
   ),

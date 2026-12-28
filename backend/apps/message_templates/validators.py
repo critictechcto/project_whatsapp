@@ -35,6 +35,8 @@ HEADER_TEXT_MAX_LENGTH = 60
 FOOTER_MAX_LENGTH = 60
 BUTTON_TEXT_MAX_LENGTH = 25
 COPY_CODE_MAX_LENGTH = 15
+# Meta's limit for the offer code sent with a coupon template (see coupon_code_error).
+OFFER_CODE_MAX_LENGTH = 20
 MAX_BUTTONS = 10
 MAX_URL_BUTTONS = 2
 MAX_PHONE_BUTTONS = 1
@@ -57,13 +59,15 @@ _TRAILING_PLACEHOLDER_RE = re.compile(r"\{\{[^{}]*\}\}$")
 def coupon_code_error(value: Any) -> str | None:
     """Why ``value`` can't be the offer code of a copy-code button, or None when it can.
 
-    Meta's coupon template docs allow up to 20 characters and its limited-time offer docs up to
-    15; we use 15 for both, as the builder does for the sample code. Meta names no allowed
-    characters; we refuse spaces and line breaks, which a code to copy shouldn't have."""
+    ``OFFER_CODE_MAX_LENGTH`` (20) is Meta's limit in its coupon template docs. Limited-time offer
+    templates (15 there) can't be sent from UpChatz, so every copy-code template we send is a
+    coupon template. The same check runs wherever a code is entered (campaigns, the inbox, rules,
+    flow steps) and at send. Meta names no allowed characters; we refuse spaces and line breaks,
+    which a code to copy shouldn't have. (``COPY_CODE_MAX_LENGTH`` is the builder's sample code.)"""
     if not isinstance(value, str) or not value.strip():
         return "Enter the offer code."
-    if len(value) > COPY_CODE_MAX_LENGTH:
-        return f"The offer code can have at most {COPY_CODE_MAX_LENGTH} characters."
+    if len(value) > OFFER_CODE_MAX_LENGTH:
+        return f"The offer code can have at most {OFFER_CODE_MAX_LENGTH} characters."
     if any(character.isspace() for character in value):
         return "The offer code can't contain spaces."
     return None

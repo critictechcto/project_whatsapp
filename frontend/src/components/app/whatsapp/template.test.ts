@@ -55,10 +55,10 @@ describe('offer codes', () => {
 
   it.each([
     ['DIWALI26', null],
-    ['A'.repeat(15), null],
+    ['A'.repeat(20), null],
     ['', 'Enter the offer code.'],
     ['   ', 'Enter the offer code.'],
-    ['A'.repeat(16), 'The offer code can have at most 15 characters.'],
+    ['A'.repeat(21), 'The offer code can have at most 20 characters.'],
     ['SAVE 10', "The offer code can't contain spaces."],
   ])('checks %j', (code, error) => {
     expect(offerCodeError(code)).toBe(error)

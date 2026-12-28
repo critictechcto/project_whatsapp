@@ -36,3 +36,11 @@ describe('header file errors', () => {
     }
   })
 })
+
+describe('offer code errors', () => {
+  it("explains a contact's own offer code that can't be sent", () => {
+    expect(recipientDetail({ status: 'failed', skip_reason: '', error_code: 'invalid_offer_code' })).toBe(
+      "Not sent: this contact's offer code is empty, longer than 20 characters or has spaces. Fix the contact's code or the fallback.",
+    )
+  })
+})

@@ -37,7 +37,7 @@ def offer_template(number):
     [
         (None, "Enter the offer code."),
         ("SAVE 10", "The offer code can't contain spaces."),
-        ("A" * 16, "The offer code can have at most 15 characters."),
+        ("A" * 21, "The offer code can have at most 20 characters."),
     ],
 )
 def test_rule_needs_a_valid_offer_code(auth_client, offer_template, code, message):
@@ -48,6 +48,15 @@ def test_rule_needs_a_valid_offer_code(auth_client, offer_template, code, messag
     )
 
     assert config_errors(response)["coupon_code"] == [message]
+
+
+def test_rule_takes_a_20_character_code(auth_client, offer_template):
+    response = auth_client(Role.ADMIN).post(
+        RULES, rule_body(action(offer_template, coupon_code="C" * 20)), format="json"
+    )
+
+    assert response.status_code == 201, response.content
+    assert response.json()["actions"][0]["config"]["coupon_code"] == "C" * 20
 
 
 def test_rule_stores_the_offer_code(auth_client, offer_template, number):

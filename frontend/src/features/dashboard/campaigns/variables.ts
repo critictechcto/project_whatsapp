@@ -22,7 +22,7 @@ export type MappingForm = {
   /** A text header's variable, or for a picture, video or document header `{ source: 'media', value: <file id> }`. */
   header: HeaderSource | null
   body: VariableSource[]
-  /** `kind` comes from the template (set by `normaliseMapping`): a copy-code button takes one fixed offer code. */
+  /** `kind` comes from the template (set by `normaliseMapping`): a copy-code button takes an offer code, fixed text by default. */
   buttons: { index: string; kind?: 'url' | 'copy_code'; source: VariableSource }[]
 }
 
@@ -58,8 +58,7 @@ export function normaliseMapping(template: Pick<MessageTemplate, 'components'>, 
     buttons: spec.buttons.map((button) => {
       const index = String(button.index)
       const existing = current?.buttons.find((entry) => entry.index === index)
-      const source = existing && (button.kind !== 'copy_code' || existing.source.source === 'static') ? existing.source : staticSource()
-      return { index, kind: button.kind, source }
+      return { index, kind: button.kind, source: existing?.source ?? staticSource() }
     }),
   }
 }

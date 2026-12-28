@@ -131,14 +131,19 @@ def mapping_errors(template: MessageTemplate, mapping: Mapping[str, Any]) -> dic
 
 
 def _offer_code_problem(source: Any) -> str | None:
-    """The offer code is one fixed code for every recipient (Meta caps its length). A blank code
-    is left to :func:`blank_value_errors`: drafts may hold one."""
-    if not isinstance(source, Mapping):
+    """A fixed offer code (the same for every recipient) is checked here against Meta's 20 for
+    coupon templates (limited-time offers, capped at 15, can't be sent from UpChatz), so campaigns
+    saved before the check with a 16-20 character code keep saving and launching.
+    A contact field or attribute gives each contact their own code, which
+    Meta allows: each recipient's value (or the fallback) is checked when it is sent, so one bad
+    code fails only that recipient (``tasks.INVALID_OFFER_CODE``). A blank fixed code is left to
+    :func:`blank_value_errors`: drafts may hold one."""
+    if not isinstance(source, Mapping) or source.get("source") != "static":
         return None
-    if source.get("source") != "static":
-        return "Enter the offer code as fixed text: it's the same for everyone."
     value = str(source.get("value") or "")
-    return validators.coupon_code_error(value) if value.strip() else None
+    if not value.strip():
+        return None
+    return validators.coupon_code_error(value)
 
 
 def blank_value_errors(mapping: Mapping[str, Any]) -> dict[str, list[str]]:

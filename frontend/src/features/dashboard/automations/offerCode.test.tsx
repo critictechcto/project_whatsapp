@@ -40,9 +40,9 @@ describe('offer codes in rules', () => {
 
 describe('offer codes in flows', () => {
   it('checks the step’s code', () => {
-    const result = configSchemas.send_template.safeParse({ template_id: OFFER_TEMPLATE_ID, body_params: [], coupon_code: 'A'.repeat(16) })
-    expect(result.error?.issues[0].message).toBe('The offer code can have at most 15 characters.')
-    expect(configSchemas.send_template.safeParse({ template_id: OFFER_TEMPLATE_ID, body_params: [], coupon_code: 'DIWALI26' }).success).toBe(true)
+    const result = configSchemas.send_template.safeParse({ template_id: OFFER_TEMPLATE_ID, body_params: [], coupon_code: 'A'.repeat(21) })
+    expect(result.error?.issues[0].message).toBe('The offer code can have at most 20 characters.')
+    expect(configSchemas.send_template.safeParse({ template_id: OFFER_TEMPLATE_ID, body_params: [], coupon_code: 'A'.repeat(20) }).success).toBe(true)
   })
 
   function StepForm({ values }: { values: Record<string, unknown> }) {
@@ -60,7 +60,7 @@ describe('offer codes in flows', () => {
 
     const code = await screen.findByRole('textbox', { name: /^Offer code/ }, { timeout: 10_000 })
     expect(code).toHaveValue('DIWALI26')
-    expect(code).toHaveAttribute('maxLength', '15')
+    expect(code).toHaveAttribute('maxLength', '20')
   })
 })
 
