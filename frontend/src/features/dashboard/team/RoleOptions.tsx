@@ -21,7 +21,7 @@ export function RoleOptions({ name, value, current, onChange, disabled }: RoleOp
         <label
           key={option}
           className={cn(
-            'flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors',
+            'flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors pointer-coarse:min-h-11',
             value === option ? 'border-accent bg-accent-soft/40' : 'border-line hover:border-ink/20',
           )}
         >

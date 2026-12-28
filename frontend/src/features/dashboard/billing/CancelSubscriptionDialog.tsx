@@ -102,7 +102,7 @@ export function CancelSubscriptionDialog({
             <label
               key={String(option.value)}
               className={cn(
-                'flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5',
+                'flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 pointer-coarse:min-h-11',
                 atPeriodEnd === option.value ? 'border-accent bg-accent-soft/40' : 'border-line hover:border-ink/20',
               )}
             >

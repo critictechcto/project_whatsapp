@@ -7,6 +7,7 @@ import {
   Button,
   buttonClasses,
   Checkbox,
+  choiceHitAreaClasses,
   EmptyState,
   Field,
   Input,
@@ -396,17 +397,20 @@ function ContactTable({ rows, loading, tagMap, timeZone, base, selectable, selec
           <tr className="border-b border-line-2 bg-paper/60">
             {selectable && (
               <th scope="col" className="w-10 py-2.5 pl-4">
-                <input
-                  type="checkbox"
-                  aria-label="Select all shown contacts"
-                  className="size-4 cursor-pointer accent-accent"
-                  checked={allSelected}
-                  ref={(node) => {
-                    if (node) node.indeterminate = someSelected && !allSelected
-                  }}
-                  onChange={(event) => onToggleAll(event.target.checked)}
-                  disabled={rows.length === 0}
-                />
+                {/* The wrapping label gives the box a 44 px hit area on touch screens. */}
+                <label className={choiceHitAreaClasses}>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all shown contacts"
+                    className="size-4 cursor-pointer accent-accent"
+                    checked={allSelected}
+                    ref={(node) => {
+                      if (node) node.indeterminate = someSelected && !allSelected
+                    }}
+                    onChange={(event) => onToggleAll(event.target.checked)}
+                    disabled={rows.length === 0}
+                  />
+                </label>
               </th>
             )}
             <th scope="col" className={th}>Name</th>
@@ -434,13 +438,15 @@ function ContactTable({ rows, loading, tagMap, timeZone, base, selectable, selec
                   <tr key={contact.id} className={`border-b border-line-2 last:border-b-0 ${isSelected ? 'bg-accent-soft/40' : 'hover:bg-paper/50'}`}>
                     {selectable && (
                       <td className="py-3 pl-4 align-middle">
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${contactLabel(contact)}`}
-                          className="size-4 cursor-pointer accent-accent"
-                          checked={isSelected}
-                          onChange={(event) => onToggle(contact.id, event.target.checked)}
-                        />
+                        <label className={choiceHitAreaClasses}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${contactLabel(contact)}`}
+                            className="size-4 cursor-pointer accent-accent"
+                            checked={isSelected}
+                            onChange={(event) => onToggle(contact.id, event.target.checked)}
+                          />
+                        </label>
                       </td>
                     )}
                     <td className="px-4 py-3 align-middle">
@@ -490,13 +496,15 @@ function ContactCards({ rows, loading, tagMap, timeZone, base, selectable, selec
         {rows.map((contact) => (
           <li key={contact.id} className="flex gap-3 p-4">
             {selectable && (
-              <input
-                type="checkbox"
-                aria-label={`Select ${contactLabel(contact)}`}
-                className="mt-1 size-4 shrink-0 cursor-pointer accent-accent"
-                checked={selected.has(contact.id)}
-                onChange={(event) => onToggle(contact.id, event.target.checked)}
-              />
+              <label className={`${choiceHitAreaClasses} mt-1 self-start`}>
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${contactLabel(contact)}`}
+                  className="size-4 shrink-0 cursor-pointer accent-accent"
+                  checked={selected.has(contact.id)}
+                  onChange={(event) => onToggle(contact.id, event.target.checked)}
+                />
+              </label>
             )}
             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">

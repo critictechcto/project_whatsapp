@@ -106,7 +106,7 @@ export function MessagesReport({ range }: { range: DateRange }) {
                 aria-pressed={metric === item.value}
                 onClick={() => setMetric(item.value)}
                 className={cn(
-                  'h-9 shrink-0 rounded-md px-2.5 text-[13px] font-medium transition-colors sm:h-7',
+                  'h-9 shrink-0 rounded-md px-2.5 text-[13px] font-medium transition-colors sm:h-7 pointer-coarse:min-h-11',
                   metric === item.value ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
                 )}
               >

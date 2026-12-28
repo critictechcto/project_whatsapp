@@ -13,7 +13,7 @@ export function AuthLayout({ title, description, children, footer }: AuthLayoutP
   return (
     <div className="flex min-h-dvh flex-col bg-paper">
       <header className="px-5 py-5 sm:px-8">
-        <a href={import.meta.env.BASE_URL} className="inline-flex py-1">
+        <a href={import.meta.env.BASE_URL} className="touch-target inline-flex py-1">
           <Logo />
         </a>
       </header>

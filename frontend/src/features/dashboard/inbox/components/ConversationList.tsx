@@ -212,7 +212,7 @@ export function ConversationList({ filters, setFilters, list, activeId, hrefFor,
             aria-pressed={filters.unread}
             onClick={() => setFilters({ unread: !filters.unread })}
             className={cn(
-              'ml-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium transition-colors',
+              'ml-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium transition-colors pointer-coarse:min-h-11',
               filters.unread ? 'border-accent bg-accent-soft text-accent-2' : 'border-line bg-card text-ink-2 hover:border-ink/30',
             )}
           >
