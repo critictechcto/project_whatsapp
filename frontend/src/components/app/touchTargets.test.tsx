@@ -8,7 +8,7 @@ import { DateTimePicker } from './DateTimePicker'
 import { Dialog } from './Dialog'
 import { DropdownMenu } from './DropdownMenu'
 import { Input, Select, Textarea } from './Input'
-import { buttonClasses, controlClasses, tabClasses, type ButtonSize, type ButtonVariant } from './styles'
+import { buttonClasses, choiceHitAreaClasses, controlClasses, tabClasses, type ButtonSize, type ButtonVariant } from './styles'
 import { Tabs } from './Tabs'
 import { ToastProvider } from './Toast'
 import { useToast } from './toastContext'
@@ -167,5 +167,22 @@ describe('touch targets', () => {
     // The label's ::after covers the row (the nearest positioned ancestor).
     expect(label).toHaveClass('pointer-coarse:after:absolute', 'pointer-coarse:after:inset-0')
     expect(screen.getByRole('switch', { name: 'Notify me' })).toHaveClass('touch-target')
+  })
+})
+
+describe('choiceHitAreaClasses', () => {
+  it('gives a bare checkbox a 44 px hit area through its wrapping label, keeping it accessible by its own name', async () => {
+    const user = userEvent.setup()
+    render(
+      <label className={choiceHitAreaClasses}>
+        <input type="checkbox" aria-label="Select Asha" />
+      </label>,
+    )
+    expect(choiceHitAreaClasses.split(' ')).toContain('touch-target')
+    const box = screen.getByRole('checkbox', { name: 'Select Asha' })
+    expect(box.closest('label')).toHaveClass('touch-target')
+    // A tap on the label (where the hit area lives) toggles the box.
+    await user.click(box.closest('label')!)
+    expect(box).toBeChecked()
   })
 })

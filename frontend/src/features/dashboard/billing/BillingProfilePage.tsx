@@ -189,7 +189,7 @@ function BillingProfileForm({ profile, phoneRequired }: { profile: Schemas['Bill
 
         {canEdit && (
           <div className="flex justify-end gap-2">
-            <Link to={`/app/w/${workspaceId}/billing`} className="inline-flex h-10 items-center rounded-lg px-4 text-sm font-medium text-ink-2 hover:bg-ink/5">
+            <Link to={`/app/w/${workspaceId}/billing`} className="touch-target inline-flex h-10 items-center rounded-lg px-4 text-sm font-medium text-ink-2 hover:bg-ink/5">
               Cancel
             </Link>
             <Button type="submit" loading={isSubmitting} disabled={!isDirty && !resumeCheckout && !resumeTrial}>

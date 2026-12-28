@@ -135,7 +135,7 @@ function PlayableMedia({ message, kind }: { message: Message; kind: 'video' | 'a
           onClick={() => setRequested(true)}
           disabled={!available || loading}
           aria-label={`Play ${label.toLowerCase()}`}
-          className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-white hover:bg-accent-2 disabled:bg-ink/25"
+          className="touch-target grid size-8 shrink-0 place-items-center rounded-full bg-accent text-white hover:bg-accent-2 disabled:bg-ink/25"
         >
           {loading ? <Spinner size="sm" label={null} /> : <Play className="size-3.5 translate-x-px" aria-hidden="true" />}
         </button>
@@ -169,7 +169,7 @@ function DocumentMedia({ message }: { message: Message }) {
           onClick={download}
           disabled={!available || busy}
           aria-label={`Download ${name}`}
-          className="grid size-8 shrink-0 place-items-center rounded-md text-ink/70 hover:bg-ink/10 hover:text-ink disabled:text-ink/25"
+          className="touch-target grid size-8 shrink-0 place-items-center rounded-md text-ink/70 hover:bg-ink/10 hover:text-ink disabled:text-ink/25"
         >
           {busy ? <Spinner size="sm" label={null} /> : <Download className="size-4" aria-hidden="true" />}
         </button>
@@ -369,7 +369,7 @@ function OrderLink({ href }: { href: string }) {
   return (
     <Link
       to={href}
-      className="inline-flex items-center gap-1 rounded-full border border-line bg-card px-2 py-0.5 text-[11.5px] font-medium text-accent-2 shadow-[0_1px_0_rgba(16,39,31,0.06)] hover:border-accent hover:text-accent"
+      className="touch-target inline-flex items-center gap-1 rounded-full border border-line bg-card px-2 py-0.5 text-[11.5px] font-medium text-accent-2 pointer-coarse:text-[12px] shadow-[0_1px_0_rgba(16,39,31,0.06)] hover:border-accent hover:text-accent"
     >
       <ShoppingBag className="size-3" aria-hidden="true" />
       View order

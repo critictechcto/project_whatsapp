@@ -200,7 +200,7 @@ export function ImportWizardPage() {
             </div>
             {preview.rows.length > 0 && (
               <details className="rounded-lg border border-line-2 bg-card px-4 py-2 text-sm">
-                <summary className="cursor-pointer py-1 text-ink">Preview the first {preview.rows.length} rows</summary>
+                <summary className="cursor-pointer py-1 text-ink pointer-coarse:py-3">Preview the first {preview.rows.length} rows</summary>
                 <div className="mt-2 overflow-x-auto">
                   <table className="w-full border-collapse text-[13px]">
                     <caption className="sr-only">First rows of the file</caption>

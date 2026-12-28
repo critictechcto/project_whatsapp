@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { Link } from 'react-router'
 import { api, unwrap } from '../../../../api/client'
 import { ApiError, errorMessage, isApiError } from '../../../../api/errors'
-import { Button, Dialog, Field, Input, Select, Skeleton, useToast } from '../../../../components/app'
+import { Button, buttonClasses, Dialog, Field, Input, Select, Skeleton, useToast } from '../../../../components/app'
 import { cn } from '../../../../lib/cn'
 import { useWorkspace } from '../../../../lib/workspace'
 import { useAvailableCatalogs, useInvalidateCatalog, useWhatsAppAccounts } from '../api'
@@ -101,7 +101,7 @@ function ConnectForm({ onClose, onBusyChange }: { onClose: () => void; onBusyCha
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Link to={`/app/w/${workspaceId}/whatsapp`} className="inline-flex h-10 items-center rounded-md bg-ink px-4 text-sm font-medium text-paper hover:bg-ink-2">
+          <Link to={`/app/w/${workspaceId}/whatsapp`} className={buttonClasses('primary', 'md')}>
             Connect WhatsApp
           </Link>
         </div>
@@ -137,7 +137,7 @@ function ConnectForm({ onClose, onBusyChange }: { onClose: () => void; onBusyCha
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-1 text-[13px] font-medium text-ink">Catalog</legend>
         {(['existing', 'create'] as const).map((value) => (
-          <label key={value} className="flex cursor-pointer items-start gap-2.5 text-sm text-ink">
+          <label key={value} className="flex cursor-pointer items-start gap-2.5 text-sm text-ink pointer-coarse:py-3">
             <input
               type="radio"
               name={`${radioName}-mode`}
@@ -169,7 +169,7 @@ function ConnectForm({ onClose, onBusyChange }: { onClose: () => void; onBusyCha
               <label
                 key={catalog.id}
                 className={cn(
-                  'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm',
+                  'flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm pointer-coarse:min-h-11',
                   catalogId === catalog.id ? 'border-accent bg-accent-soft/40' : 'border-line-2 hover:border-ink/30',
                 )}
               >

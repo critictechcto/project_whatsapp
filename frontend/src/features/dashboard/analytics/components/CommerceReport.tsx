@@ -103,7 +103,7 @@ export function CommerceReport({ range, query }: { range: DateRange; query: Retu
                 aria-pressed={metric === value}
                 onClick={() => setMetric(value)}
                 className={cn(
-                  'h-9 rounded-md px-2.5 text-[13px] font-medium transition-colors sm:h-7',
+                  'h-9 rounded-md px-2.5 text-[13px] font-medium transition-colors sm:h-7 pointer-coarse:min-h-11',
                   metric === value ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
                 )}
               >

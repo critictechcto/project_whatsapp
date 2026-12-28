@@ -60,6 +60,12 @@ export function tabClasses(selected: boolean) {
   )
 }
 
+/**
+ * A `<label>` wrapped around a bare checkbox or radio (one named by `aria-label`, without a visible
+ * label row): on a coarse pointer it gives the 16 px box a 44 px hit area.
+ */
+export const choiceHitAreaClasses = 'touch-target inline-flex shrink-0 align-middle'
+
 /** Floating surfaces: menus, popovers, listboxes. */
 export const popoverClasses =
   'z-50 rounded-lg border border-line bg-card shadow-[0_1px_0_rgba(16,39,31,0.04),0_18px_40px_-18px_rgba(16,39,31,0.35)]'

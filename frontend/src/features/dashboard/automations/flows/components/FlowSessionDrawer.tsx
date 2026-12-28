@@ -110,7 +110,7 @@ function SessionDetail({ session }: { session: FlowSessionDetail }) {
       <div className="flex flex-wrap gap-2">
         <Link
           to={`/app/w/${workspaceId}/inbox/${session.conversation_id}`}
-          className="inline-flex h-10 items-center text-sm text-accent-2 underline-offset-4 hover:underline"
+          className="touch-target inline-flex h-10 items-center text-sm text-accent-2 underline-offset-4 hover:underline"
         >
           Open conversation
         </Link>
