@@ -212,7 +212,8 @@ Cancelling or expiring releases reserved stock (`restock`). Every change writes 
   - `powered_by_footer` (bool, default true)
   - `phone_number_id` (uuid | null: the store number, default the workspace default number). Only the store number runs the buyer bot
   - `store_link` (read-only `https://wa.me/<digits>?text=Hi` | null)
-  - `notification_templates` (`OrderNotificationTemplates`: `confirmed`, `packed`, `shipped`, `delivered`, `cancelled`, `payment_reminder`, each a `MessageTemplate` uuid | null)
+  - `notification_templates` (`OrderNotificationTemplates`: `confirmed`, `packed`, `shipped`, `delivered`, `cancelled`, `payment_reminder`, each a `MessageTemplate` uuid | null). A template is mapped only if the store can fill it: the update's body variable count, no text-header variable, no URL button with a variable, no offer code button, and a template UpChatz can send (`message_templates.services.send_problem`); otherwise 400 with what to do
+  - `notification_template_problems` (read-only `{key: message}`, keyed like `notification_templates` plus `booking_confirmed`, `booking_cancelled`, `booking_reminder`): saved mappings the store can't send, worked out on each read, so a template changed at Meta after it was mapped shows here. The same check runs before each send and fails the update with that note on the order's timeline
   - `updated_at`
 - `StoreChecklist`: `items: StoreChecklistItem[]` (`key`, `done`, `detail`), with keys in order:
   1. `whatsapp_connected`

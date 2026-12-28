@@ -1,6 +1,7 @@
 """Store settings changes, the setup checklist and starter templates
 (docs/contracts/wave-3-commerce.md, "Store")."""
 
+import copy
 import re
 from dataclasses import dataclass
 
@@ -247,6 +248,76 @@ def body_variable_count(template: MessageTemplate) -> int:
     return 0
 
 
+PICK_ANOTHER = "Pick another template."
+# Template FK field -> the API key whose body variables it fills (a changed booking time reuses
+# the confirmation, the day-before reminder the reminder).
+NOTIFICATION_BY_FIELD = {template_field(key): key for key in TEMPLATE_PARAM_COUNTS}
+
+
+def _unfillable_part(template: MessageTemplate) -> str | None:
+    """A part of the template the store has no value for, in words. The store fills body
+    variables, the header file and the reminders' quick-reply buttons; nothing else."""
+    for component in template.components or []:
+        if not isinstance(component, dict):
+            continue
+        kind = str(component.get("type", "")).upper()
+        text_header = kind == "HEADER" and str(component.get("format") or "TEXT").upper() == "TEXT"
+        if text_header and _VARIABLE_RE.search(str(component.get("text", ""))):
+            return "a header variable"
+        if kind != "BUTTONS" or not isinstance(component.get("buttons"), list):
+            continue
+        for button in component["buttons"]:
+            button_type = str(button.get("type", "")).upper() if isinstance(button, dict) else ""
+            if button_type == "URL" and _VARIABLE_RE.search(str(button.get("url", ""))):
+                return "a website button with a variable"
+            if button_type == "COPY_CODE":
+                # No offer code is kept per update: order updates aren't offers.
+                return "an offer code button"
+    return None
+
+
+def template_problem(template: MessageTemplate, notification: str) -> str | None:
+    """Why the store can't send ``template`` for ``notification`` (an API key: ``confirmed``,
+    ``booking_reminder``...), or None. Checked when a template is mapped, before each send, and
+    for saved mappings on every read (``notification_template_problems``), so a template edited
+    at Meta after it was mapped shows up too."""
+    if problem := template_services.send_problem(template):
+        return f"{problem} {PICK_ANOTHER}"
+    expected = TEMPLATE_PARAM_COUNTS[notification]
+    if (found := body_variable_count(template)) != expected:
+        return (
+            f"This update fills {expected} body variables, but the template has {found}. "
+            f"{PICK_ANOTHER}"
+        )
+    if part := _unfillable_part(template):
+        return f"This template has {part} the store can't fill. {PICK_ANOTHER}"
+    # Anything else build_send_components needs (the safety net for shapes not named above).
+    probe = copy.copy(template)
+    probe.status = MessageTemplate.Status.APPROVED
+    media_header = sending.template_header_format(template) in sending.HEADER_MEDIA_KINDS
+    try:
+        template_services.build_send_components(
+            probe, body_params=["x"] * expected, header_param={"id": "x"} if media_header else None
+        )
+    except ValidationError:
+        return f"This template needs values the store can't fill. {PICK_ANOTHER}"
+    return None
+
+
+def notification_template_problems(store_settings: StoreSettings) -> dict[str, str]:
+    """Mapped updates whose template the store can't send, with what to do (read-only API)."""
+    ids = {
+        key: getattr(store_settings, f"{template_field(key)}_id") for key in TEMPLATE_PARAM_COUNTS
+    }
+    templates = MessageTemplate.objects.in_bulk([pk for pk in ids.values() if pk])
+    problems = {}
+    for key, pk in ids.items():
+        template = templates.get(pk) if pk else None
+        if template is not None and (problem := template_problem(template, key)):
+            problems[key] = problem
+    return problems
+
+
 def _apply_header_media(
     workspace, store_settings: StoreSettings, files: dict, touched: set[str]
 ) -> set[str]:
@@ -313,11 +384,8 @@ def _apply_templates(
                 "Choose a template from the store number's WhatsApp Business Account."
             ]
             continue
-        expected = TEMPLATE_PARAM_COUNTS[notification]
-        if (found := body_variable_count(template)) != expected:
-            errors[notification] = [
-                f"This update fills {expected} body variables, but the template has {found}."
-            ]
+        if problem := template_problem(template, notification):
+            errors[notification] = [problem]
             continue
         setattr(store_settings, field, template)
         changed.add(field)
