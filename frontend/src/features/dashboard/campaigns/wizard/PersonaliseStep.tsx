@@ -78,6 +78,7 @@ export function PersonaliseStep() {
                   value={headerFileId}
                   onChange={(id) => field.onChange({ source: 'media', value: id ?? '', fallback: '' })}
                   error={mappingErrors?.header?.value?.message}
+                  templateSample={template.data.sample_media}
                 />
               </div>
             )}

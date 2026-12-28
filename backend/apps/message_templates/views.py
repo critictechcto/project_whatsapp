@@ -12,7 +12,7 @@ from common.roles import Role
 from common.routers import UUID_LOOKUP_REGEX
 from common.tenancy import WorkspaceScopedGenericViewSet, WorkspaceScopedMixin
 
-from . import samples, services, tasks
+from . import sample_files, samples, services, tasks
 from .models import MessageTemplate
 from .serializers import (
     MediaSampleSerializer,
@@ -32,7 +32,7 @@ class MessageTemplateViewSet(WorkspaceScopedMixin, viewsets.ModelViewSet):
     be edited; everything else is read-only until Meta changes its status.
     """
 
-    queryset = MessageTemplate.objects.select_related("waba")
+    queryset = MessageTemplate.objects.select_related("waba", "sample_media")
     serializer_class = MessageTemplateSerializer
     lookup_value_regex = UUID_LOOKUP_REGEX
     http_method_names = ["get", "post", "patch", "delete", "head", "options"]
@@ -138,9 +138,10 @@ class MediaSampleWorkspaceThrottle(MediaSampleThrottle):
 class MediaSampleViewSet(WorkspaceScopedGenericViewSet):
     """Sample files for Meta's review of templates with an IMAGE, VIDEO or DOCUMENT header.
 
-    The file is checked (type from its content, size per format), passed to Meta's Resumable
-    Upload API and not stored. The returned ``header_handle`` goes into the header's
-    ``example.header_handle``; the media customers receive is chosen when sending.
+    The file is checked (type from its content, size per format) and passed to Meta's Resumable
+    Upload API. The returned ``header_handle`` goes into the header's ``example.header_handle``.
+    A private copy is kept as a workspace file (``media_id``); saved with the template as
+    ``sample_media_id``, senders may choose to send it. Nothing is sent by default.
     """
 
     serializer_class = MediaSampleUploadSerializer
@@ -182,4 +183,12 @@ class MediaSampleViewSet(WorkspaceScopedGenericViewSet):
         result = samples.upload_sample(
             data["waba"], data["file"], header_format=data["header_format"]
         )
+        asset = sample_files.keep(
+            workspace=self.workspace,
+            upload=data["file"],
+            mime_type=result["mime_type"],
+            uploaded_by=request.user,
+        )
+        result["media_id"] = asset.pk if asset else None
+        result["file_name"] = asset.file_name if asset else data["file"].name
         return Response(MediaSampleSerializer(result).data, status=status.HTTP_201_CREATED)

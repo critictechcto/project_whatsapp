@@ -113,6 +113,7 @@ export function TemplateDialog({ open, onOpenChange, conversation, onSend }: Tem
                     setError(null)
                   }}
                   onBusyChange={setUploading}
+                  templateSample={template.sample_media}
                 />
               )
             }

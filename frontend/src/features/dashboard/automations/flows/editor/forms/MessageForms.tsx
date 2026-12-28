@@ -239,6 +239,7 @@ export function SendTemplateForm({ readOnly }: FormProps) {
               onChange={(id) => field.onChange(id ?? '')}
               disabled={readOnly}
               error={errorAt(errors, 'header_media_id')}
+              templateSample={template.data?.sample_media}
             />
           )}
         />

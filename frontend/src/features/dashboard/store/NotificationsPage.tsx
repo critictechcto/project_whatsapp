@@ -350,7 +350,14 @@ function RowHeaderFile({ templateId, label, value, onChange, error, onBusyChange
   if (!templateId || !format) return null
   return (
     <div className="mt-3" aria-label={`Header file for ${label}`} role="group">
-      <HeaderFileField format={format} value={value} onChange={onChange} error={error} onBusyChange={onBusyChange} />
+      <HeaderFileField
+        format={format}
+        value={value}
+        onChange={onChange}
+        error={error}
+        onBusyChange={onBusyChange}
+        templateSample={template.data?.sample_media}
+      />
     </div>
   )
 }

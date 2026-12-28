@@ -11,7 +11,6 @@ import uuid
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import transaction
 from django.db.models import Q
 from django.http import FileResponse
 from drf_spectacular.types import OpenApiTypes
@@ -462,23 +461,13 @@ class MediaAssetViewSet(WorkspaceScopedGenericViewSet):
         serializer = MediaUploadSerializer(data=request.data, context=self.get_serializer_context())
         serializer.is_valid(raise_exception=True)
         upload = serializer.validated_data["file"]
-        mime_type = upload.content_type
-        asset = MediaAsset(
+        asset = services.store_media_file(
             workspace=self.workspace,
-            mime_type=mime_type,
-            file_name=media.safe_file_name(upload.name),
-            size=upload.size,
+            upload=upload,
+            mime_type=upload.content_type,
+            file_name=upload.name,
             uploaded_by=request.user,
         )
-        extension = mimetypes.guess_extension(mime_type) or ""
-        # Stored under a random name: the original name is only kept for display.
-        asset.file.save(f"{uuid.uuid4().hex}{extension}", upload, save=False)
-        try:
-            with transaction.atomic():
-                asset.save()
-        except Exception:
-            asset.file.storage.delete(asset.file.name)
-            raise
         return Response(MediaAssetSerializer(asset).data, status=status.HTTP_201_CREATED)
 
     @extend_schema(

@@ -1,10 +1,13 @@
-"""Conversation operations (assign, close, reopen, notes, read receipts) and inbox event helpers.
+"""Conversation operations (assign, close, reopen, notes, read receipts), inbox event helpers and
+stored media files (uploads, template samples kept for senders).
 
 Each operation sends a ``conversation.updated`` realtime frame on commit. Message frames
 (``message.created``, ``message.status``) are sent by ``receivers.py`` from the inbox events.
 """
 
 import logging
+import mimetypes
+import uuid
 from datetime import datetime
 
 from django.db import transaction
@@ -17,7 +20,8 @@ from apps.tenants.models import Membership
 from apps.whatsapp.client.errors import GraphAPIError
 from common import events, realtime
 
-from .models import Conversation, ConversationNote, Message
+from . import media
+from .models import Conversation, ConversationNote, MediaAsset, Message
 
 logger = logging.getLogger(__name__)
 
@@ -177,3 +181,41 @@ def emit_delivery_updated(message: Message, *, occurred_at: datetime) -> None:
             occurred_at=occurred_at,
         ),
     )
+
+
+# --- Stored media files -------------------------------------------------------------------------
+
+
+def store_media_file(*, workspace, upload, mime_type: str, file_name: str, uploaded_by=None):
+    """Keep ``upload`` (an already checked file) as a private workspace file to send later.
+
+    Stored under a random name; the original name is kept for display only.
+    """
+    asset = MediaAsset(
+        workspace=workspace,
+        mime_type=mime_type,
+        file_name=media.safe_file_name(file_name),
+        size=upload.size,
+        uploaded_by=uploaded_by,
+    )
+    extension = mimetypes.guess_extension(mime_type) or ""
+    asset.file.save(f"{uuid.uuid4().hex}{extension}", upload, save=False)
+    try:
+        with transaction.atomic():
+            asset.save()
+    except Exception:
+        asset.file.storage.delete(asset.file.name)
+        raise
+    return asset
+
+
+def delete_media_file(asset: MediaAsset) -> None:
+    """Delete a stored file and its row. Callers check first that nothing refers to it."""
+    name = asset.file.name
+    asset.delete()
+    if name:
+        try:
+            asset.file.storage.delete(name)
+        except Exception:
+            # The row is gone; a leftover file in storage is harmless.
+            logger.warning("Could not delete stored file %s", name, exc_info=True)

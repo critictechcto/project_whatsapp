@@ -63,6 +63,16 @@ class MessageTemplate(TenantScopedModel):
         blank=True,
         related_name="+",
     )
+    # A private copy of the review sample (an inbox file), offered to senders as "Use the
+    # template's picture". Unlinking never deletes the file: campaigns, rules, flows or store
+    # settings may send it. Null for templates synced from Meta or made before samples were kept.
+    sample_media = models.ForeignKey(
+        "inbox.MediaAsset",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     class Meta(TenantScopedModel.Meta):
         constraints = [
@@ -90,3 +100,26 @@ class MessageTemplate(TenantScopedModel):
             raise ValidationError(
                 {"waba": "The WhatsApp Business Account belongs to a different workspace."}
             )
+
+
+class SampleFile(TenantScopedModel):
+    """A review sample kept as a workspace file (an ``apps.inbox`` ``MediaAsset``) at upload.
+
+    Marks which files are samples, so ``sample_files.sweep_unused`` can delete samples that
+    were uploaded but never saved with a template, and that nothing else refers to.
+    """
+
+    asset = models.OneToOneField("inbox.MediaAsset", on_delete=models.CASCADE, related_name="+")
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    class Meta(TenantScopedModel.Meta):
+        pass
+
+    def __str__(self) -> str:
+        return f"Sample {self.asset_id}"

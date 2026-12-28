@@ -9,7 +9,7 @@ import { FormProvider, useForm } from 'react-hook-form'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { db } from '../../../mocks/db'
 import { server } from '../../../mocks/node'
-import { ids, seedMediaFiles, seedTemplates } from '../../../mocks/seed'
+import { ids, KEPT_SAMPLE_TEMPLATE_ID, seedMediaFiles, seedTemplates } from '../../../mocks/seed'
 import { http } from '../../../mocks/utils'
 import { renderDashboard, signIn } from '../../../test/render'
 import { workspaceWrapper } from '../../../test/workspace'
@@ -152,5 +152,44 @@ describe('store order updates', () => {
     expect(await within(group).findByText(picture.file_name)).toBeInTheDocument()
     expect(await within(group).findByRole('img', { name: `Preview of ${picture.file_name}` })).toBeInTheDocument()
     expect(within(group).queryByText('File already added')).not.toBeInTheDocument()
+  })
+})
+
+describe("the template's kept sample in senders", () => {
+  it('offers it with a button, and the preview shows it once chosen', async () => {
+    // diwali_offer_2026 (templates/mocks.ts) keeps its review sample.
+    const { user } = renderStep('template', { template_id: KEPT_SAMPLE_TEMPLATE_ID, header_media_id: '', body_params: [] })
+
+    const use = await screen.findByRole('button', { name: "Use the template's picture" }, { timeout: 10_000 })
+    expect(screen.queryByRole('img', { name: /^Header picture/ })).not.toBeInTheDocument() // nothing by default
+    await user.click(use)
+
+    expect(await screen.findByRole('img', { name: `Header picture: ${picture.file_name}` })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: "Use the template's picture" })).not.toBeInTheDocument()
+  })
+
+  it('has no button for a template without a kept sample (made earlier or synced from Meta)', async () => {
+    // diwali_early_access was synced from Meta: no kept sample.
+    renderStep('template', { template_id: template.id, header_media_id: '', body_params: bodyParams })
+
+    expect(await screen.findByLabelText('Header picture: choose a file', {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Use the template/ })).not.toBeInTheDocument()
+  })
+
+  it('is offered for store updates too', async () => {
+    const shipped = {
+      ...seedTemplates[0],
+      components: [{ type: 'HEADER', format: 'IMAGE' }, ...seedTemplates[0].components.filter((c) => c.type !== 'HEADER')],
+      sample_media: { id: picture.id, file_name: picture.file_name, mime_type: picture.mime_type, size: picture.size },
+    }
+    server.use(
+      http.get('/api/v1/templates/{id}/', ({ params, response }) => (params.id === shipped.id ? response(200).json(shipped as never) : undefined)),
+    )
+    signIn()
+    const { user } = renderDashboard(`/app/w/${ids.sharmaSweets}/store/notifications`)
+
+    const group = await screen.findByRole('group', { name: 'Header file for Shipped' }, { timeout: 10_000 })
+    await user.click(within(group).getByRole('button', { name: "Use the template's picture" }))
+    expect(await within(group).findByText(picture.file_name)).toBeInTheDocument()
   })
 })

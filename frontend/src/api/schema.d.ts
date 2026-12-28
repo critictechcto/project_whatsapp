@@ -4013,6 +4013,12 @@ export interface components {
             mime_type: string;
             /** @description Bytes. */
             size: number;
+            /**
+             * Format: uuid
+             * @description The kept copy (an inbox file): send it as sample_media_id when saving the template, so senders can reuse it. Null if it couldn't be kept.
+             */
+            media_id: string | null;
+            file_name: string;
         };
         /** @description A sample file for the review of a template's IMAGE, VIDEO or DOCUMENT header. */
         MediaSampleUploadRequest: {
@@ -4196,6 +4202,8 @@ export interface components {
             components: {
                 [key: string]: unknown;
             }[];
+            /** @description The kept copy of the review sample, or null (synced from Meta, made before samples were kept, or no picture, video or document header). */
+            readonly sample_media: components["schemas"]["SampleMedia"] | null;
             /** Format: date-time */
             readonly submitted_at: string | null;
             /** Format: date-time */
@@ -4230,6 +4238,11 @@ export interface components {
             components: {
                 [key: string]: unknown;
             }[];
+            /**
+             * Format: uuid
+             * @description The media_id from POST /api/v1/templates/media-samples/ to keep with the template; null unlinks it (the file itself is kept).
+             */
+            sample_media_id?: string | null;
         };
         /**
          * @description * `DRAFT` - Draft
@@ -5362,6 +5375,11 @@ export interface components {
             components?: {
                 [key: string]: unknown;
             }[];
+            /**
+             * Format: uuid
+             * @description The media_id from POST /api/v1/templates/media-samples/ to keep with the template; null unlinks it (the file itself is kept).
+             */
+            sample_media_id?: string | null;
         };
         PatchedOfferCodeRequest: {
             code?: string;
@@ -5919,6 +5937,18 @@ export interface components {
          * @enum {string}
          */
         RoleEnum: "owner" | "admin" | "agent" | "viewer";
+        /** @description The stored copy of a template's review sample, offered to senders. */
+        SampleMedia: {
+            /**
+             * Format: uuid
+             * @description Use as a header file id when sending.
+             */
+            readonly id: string;
+            readonly file_name: string;
+            readonly mime_type: string;
+            /** @description Bytes. */
+            readonly size: number;
+        };
         ScheduledPlan: {
             /** @description Plan slug. */
             readonly plan_id: string;

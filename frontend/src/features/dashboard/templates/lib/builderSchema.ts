@@ -98,6 +98,7 @@ export const builderSchema = z
     headerText: z.string(),
     headerExample: z.string(),
     headerHandle: z.string(),
+    sampleMediaId: z.string(),
     bodyText: z.string(),
     bodyExamples: z.array(z.string()),
     footerText: z.string(),

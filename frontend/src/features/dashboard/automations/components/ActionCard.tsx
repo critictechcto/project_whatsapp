@@ -198,6 +198,7 @@ export function ActionCard({ index, count, onMove, onRemove, readOnly }: ActionC
                     onChange={(id) => field.onChange(id ?? '')}
                     disabled={readOnly}
                     error={actionErrors?.header_media_id?.message}
+                    templateSample={template.data?.sample_media}
                   />
                 )}
               />

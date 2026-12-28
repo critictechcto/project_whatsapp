@@ -1,6 +1,7 @@
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.inbox.models import MediaAsset
 from apps.whatsapp.models import WhatsAppBusinessAccount
 
 from .models import MessageTemplate
@@ -17,9 +18,33 @@ class ComponentsField(serializers.JSONField):
     pass
 
 
+class SampleMediaSerializer(serializers.Serializer):
+    """The stored copy of a template's review sample, offered to senders."""
+
+    id = serializers.UUIDField(read_only=True, help_text="Use as a header file id when sending.")
+    file_name = serializers.CharField(read_only=True)
+    mime_type = serializers.CharField(read_only=True)
+    size = serializers.IntegerField(read_only=True, help_text="Bytes.")
+
+
 class MessageTemplateSerializer(serializers.ModelSerializer):
     waba = serializers.PrimaryKeyRelatedField(queryset=WhatsAppBusinessAccount.objects.none())
     components = ComponentsField()
+    sample_media = SampleMediaSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The kept copy of the review sample, or null (synced from Meta, made before "
+        "samples were kept, or no picture, video or document header).",
+    )
+    sample_media_id = serializers.PrimaryKeyRelatedField(
+        source="sample_media",
+        queryset=MediaAsset.objects.none(),
+        write_only=True,
+        required=False,
+        allow_null=True,
+        help_text="The media_id from POST /api/v1/templates/media-samples/ to keep with the "
+        "template; null unlinks it (the file itself is kept).",
+    )
 
     class Meta:
         model = MessageTemplate
@@ -35,6 +60,8 @@ class MessageTemplateSerializer(serializers.ModelSerializer):
             "rejected_reason",
             "quality_score",
             "components",
+            "sample_media",
+            "sample_media_id",
             "submitted_at",
             "last_synced_at",
             "created_by",
@@ -62,6 +89,8 @@ class MessageTemplateSerializer(serializers.ModelSerializer):
         workspace = self.context.get("workspace")
         if workspace is not None:
             fields["waba"].queryset = WhatsAppBusinessAccount.objects.filter(workspace=workspace)
+            # Only this workspace's files: another workspace's id is "not found".
+            fields["sample_media_id"].queryset = MediaAsset.objects.filter(workspace=workspace)
         return fields
 
 
@@ -133,3 +162,9 @@ class MediaSampleSerializer(serializers.Serializer):
     header_format = serializers.CharField()
     mime_type = serializers.CharField()
     size = serializers.IntegerField(help_text="Bytes.")
+    media_id = serializers.UUIDField(
+        allow_null=True,
+        help_text="The kept copy (an inbox file): send it as sample_media_id when saving the "
+        "template, so senders can reuse it. Null if it couldn't be kept.",
+    )
+    file_name = serializers.CharField()

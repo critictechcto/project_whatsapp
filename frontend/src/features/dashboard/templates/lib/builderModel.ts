@@ -28,6 +28,8 @@ export type BuilderValues = {
   headerExample: string
   /** Meta's reference to the header's review sample (`example.header_handle`); never shown. */
   headerHandle: string
+  /** The kept copy of the review sample (an inbox file id), offered to senders; '' for none. */
+  sampleMediaId: string
   bodyText: string
   /** Example for `{{n}}` at index n-1. */
   bodyExamples: string[]
@@ -52,6 +54,7 @@ export const defaultBuilderValues: BuilderValues = {
   headerText: '',
   headerExample: '',
   headerHandle: '',
+  sampleMediaId: '',
   bodyText: '',
   bodyExamples: [],
   footerText: '',
@@ -108,7 +111,17 @@ export function toTemplateRequest(values: BuilderValues): Schemas['MessageTempla
     language: values.language,
     category: values.category,
     components: values.category === 'AUTHENTICATION' ? authenticationComponents(values) : standardComponents(values),
+    // Keeps (or, with null, unlinks) the sample's copy for senders; the file itself is never deleted.
+    sample_media_id: keepsSample(values) ? values.sampleMediaId : null,
   }
+}
+
+function keepsSample(values: BuilderValues): boolean {
+  return (
+    values.category !== 'AUTHENTICATION' &&
+    ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(values.headerType) &&
+    Boolean(values.headerHandle.trim() && values.sampleMediaId)
+  )
 }
 
 function standardComponents(values: BuilderValues): Component[] {
@@ -177,7 +190,9 @@ function str(value: unknown): string {
 }
 
 /** An existing template → form values, for editing or duplicating. */
-export function fromTemplate(template: Pick<MessageTemplate, 'waba' | 'name' | 'language' | 'category' | 'components'>): BuilderValues {
+export function fromTemplate(
+  template: Pick<MessageTemplate, 'waba' | 'name' | 'language' | 'category' | 'components'> & Partial<Pick<MessageTemplate, 'sample_media'>>,
+): BuilderValues {
   const values: BuilderValues = {
     ...defaultBuilderValues,
     waba: template.waba,
@@ -224,6 +239,8 @@ export function fromTemplate(template: Pick<MessageTemplate, 'waba' | 'name' | '
       const handle = Array.isArray(example.header_handle) ? str(example.header_handle[0]) : ''
       // Templates synced from Meta may hold a media link there, which isn't a reusable sample.
       values.headerHandle = /^https?:/i.test(handle.trim()) ? '' : handle
+      // A duplicate links the same kept file (it is never deleted while a template links it).
+      values.sampleMediaId = values.headerHandle ? (template.sample_media?.id ?? '') : ''
     }
   }
   if (body) {

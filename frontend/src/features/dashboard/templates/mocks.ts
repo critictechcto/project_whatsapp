@@ -1,8 +1,9 @@
 import { HttpResponse } from 'msw'
 import type { Schemas } from '../../../api/types'
 import { db, type Mutable } from '../../../mocks/db'
-import { daysAgo, ids, seedTemplates } from '../../../mocks/seed'
+import { daysAgo, ids, seedTemplateSample, seedTemplates } from '../../../mocks/seed'
 import { authorize, errorResponse, http, mockDelay, notFound, nowIso, paginate, uuid, validationError } from '../../../mocks/utils'
+import { inboxState } from '../inbox/mockData'
 import type { AreaMockHandlers } from '../registry/types'
 import { isSampleFormat, type SampleFormat } from './lib/sample'
 import { validateTemplate } from './lib/validate'
@@ -212,6 +213,7 @@ function build(seed: Seed, index: number): MockTemplate {
     rejected_reason: seed.rejected_reason ?? '',
     quality_score: seed.quality ?? 'UNKNOWN',
     components: JSON.parse(JSON.stringify(seed.components)) as MessageTemplate['components'],
+    sample_media: seedTemplateSample(seed.id),
     submitted_at: submitted ? daysAgo(seed.age - 0.2) : null,
     last_synced_at: submitted ? daysAgo(1) : null,
     created_by: ids.demoUser,
@@ -268,7 +270,47 @@ const editable = (template: MockTemplate) => template.status === 'DRAFT' || temp
 const duplicateNameError = () =>
   validationError({ name: ['A template with this name and language already exists for this account.'] })
 
-type WriteBody = Partial<Record<'waba' | 'name' | 'language' | 'category' | 'components', unknown>>
+type WriteBody = Partial<Record<'waba' | 'name' | 'language' | 'category' | 'components' | 'sample_media_id', unknown>>
+
+const SAMPLE_TYPES: Record<SampleFormat, string[]> = {
+  IMAGE: ['image/jpeg', 'image/png'],
+  VIDEO: ['video/mp4'],
+  DOCUMENT: ['application/pdf'],
+}
+
+function headerFormatOf(components: unknown): string {
+  const header = (Array.isArray(components) ? components : []).find(
+    (component) => String((component as { type?: unknown })?.type ?? '').toUpperCase() === 'HEADER',
+  ) as { format?: unknown } | undefined
+  return String(header?.format ?? '').toUpperCase()
+}
+
+/**
+ * The kept sample a write links, as the backend decides it: only a file of this workspace (else
+ * "does not exist") that fits the header; a header without a picture, video or document unlinks it.
+ * Returns `undefined` when the body doesn't mention it (the link stays as it was).
+ */
+function linkSample(workspaceId: string, body: WriteBody, components: unknown): { sample?: MessageTemplate['sample_media']; error?: Response } {
+  const format = headerFormatOf(components)
+  if (!('sample_media_id' in body)) return {}
+  const id = body.sample_media_id
+  if (id === null || id === '' || !isSampleFormat(format)) return { sample: null }
+  const upload = inboxState().uploads.get(String(id))
+  if (!upload || upload.workspaceId !== workspaceId) {
+    return { error: validationError({ sample_media_id: [`Invalid pk "${String(id)}" - object does not exist.`] }) }
+  }
+  if (!SAMPLE_TYPES[format].includes(upload.asset.mime_type)) {
+    return { error: validationError({ sample_media_id: ["This file doesn't fit the header's type."] }) }
+  }
+  const { id: assetId, file_name, mime_type, size } = upload.asset
+  return { sample: { id: assetId, file_name, mime_type, size } }
+}
+
+/** A linked sample that no longer fits the header is unlinked (never deleted). */
+function sampleThatFits(sample: MessageTemplate['sample_media'], components: unknown): MessageTemplate['sample_media'] {
+  const format = headerFormatOf(components)
+  return sample && isSampleFormat(format) && SAMPLE_TYPES[format].includes(sample.mime_type) ? sample : null
+}
 
 export const handlers: AreaMockHandlers = [
   http.get('/api/v1/templates/', ({ request, query, response }) => {
@@ -309,6 +351,8 @@ export const handlers: AreaMockHandlers = [
     if (templates.some((t) => t.waba === body.waba && t.name === body.name && t.language === body.language)) {
       return response.untyped(duplicateNameError())
     }
+    const linked = linkSample(ctx.workspace.id, body, body.components)
+    if (linked.error) return response.untyped(linked.error)
     const now = nowIso()
     const template: MockTemplate = {
       id: uuid(),
@@ -322,6 +366,7 @@ export const handlers: AreaMockHandlers = [
       rejected_reason: '',
       quality_score: 'UNKNOWN',
       components: body.components as MessageTemplate['components'],
+      sample_media: linked.sample ?? null,
       submitted_at: null,
       last_synced_at: null,
       created_by: ctx.user.id,
@@ -358,7 +403,11 @@ export const handlers: AreaMockHandlers = [
         return response.untyped(validationError(Object.fromEntries(locked.map((field) => [field, ['Cannot be changed after the template was submitted.']]))))
       }
     }
-    const next = { ...template, ...body } as MockTemplate
+    const { sample_media_id: _sampleId, ...fields } = body
+    const next = { ...template, ...fields } as MockTemplate
+    const linked = linkSample(ctx.workspace.id, body, next.components)
+    if (linked.error) return response.untyped(linked.error)
+    next.sample_media = linked.sample !== undefined ? linked.sample : sampleThatFits(template.sample_media, next.components)
     const errors = validateTemplate(next)
     if (Object.keys(errors).length) return response.untyped(validationError(errors))
     if (templates.some((t) => t.id !== template.id && t.waba === next.waba && t.name === next.name && t.language === next.language)) {
@@ -443,7 +492,18 @@ export const handlers: AreaMockHandlers = [
     if (name.includes('refuse')) {
       return response.untyped(errorResponse(400, 'sample_upload_failed', 'Meta did not accept this file: The file could not be processed.'))
     }
-    return response(201).json({ header_handle: `4::mock:${uuid()}`, header_format: format, mime_type: type, size: file.size })
+    // Like the backend, a private copy is kept as a workspace file (the inbox media) to reuse when sending.
+    const fileName = file instanceof File ? file.name : 'sample'
+    const asset = { id: uuid(), mime_type: type, file_name: fileName, size: file.size, created_at: nowIso() }
+    inboxState().uploads.set(asset.id, { asset, blob: file, workspaceId: ctx.workspace.id })
+    return response(201).json({
+      header_handle: `4::mock:${uuid()}`,
+      header_format: format,
+      mime_type: type,
+      size: file.size,
+      media_id: asset.id,
+      file_name: fileName,
+    })
   }),
 
   http.post('/api/v1/templates/sync/', async ({ request, response }) => {

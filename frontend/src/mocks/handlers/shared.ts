@@ -3,7 +3,7 @@
  * Feature areas override these by registering handlers for the same paths in `<area>/mocks.ts`.
  */
 import type { Schemas } from '../../api/types'
-import { daysAgo, ids, indianMobile, indianName, seedPhoneNumber, seedTags, seedTemplates, seedWaba } from '../seed'
+import { daysAgo, ids, indianMobile, indianName, seedPhoneNumber, seedTags, seedTemplateSample, seedTemplates, seedWaba } from '../seed'
 import { authorize, http, notFound, paginate } from '../utils'
 
 function templatesFor(workspaceId: string): Schemas['MessageTemplate'][] {
@@ -20,6 +20,7 @@ function templatesFor(workspaceId: string): Schemas['MessageTemplate'][] {
     rejected_reason: 'rejected_reason' in template ? template.rejected_reason : '',
     quality_score: template.status === 'APPROVED' ? 'GREEN' : 'UNKNOWN',
     components: template.components as unknown as Schemas['MessageTemplate']['components'],
+    sample_media: seedTemplateSample(template.id),
     submitted_at: daysAgo(30 - index),
     last_synced_at: daysAgo(1),
     created_by: ids.demoUser,

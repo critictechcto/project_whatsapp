@@ -10,6 +10,7 @@ from django.core.files.uploadhandler import StopUpload
 from django.urls import reverse
 
 from apps.accounts.factories import UserFactory
+from apps.inbox.models import MediaAsset
 from apps.message_templates import samples, validators
 from apps.message_templates.factories import MessageTemplateFactory
 from apps.message_templates.views import MediaSampleUserThrottle, MediaSampleWorkspaceThrottle
@@ -177,7 +178,10 @@ def test_admin_uploads_a_sample(auth_client, waba, fake_graph):
         "header_format": "IMAGE",
         "mime_type": "image/png",
         "size": len(PNG),
+        "media_id": body["media_id"],
+        "file_name": "hamper.png",
     }
+    assert body["media_id"]  # a private copy is kept (see test_sample_files.py)
     [call] = fake_graph.calls_to("upload_template_sample")
     assert call.kwargs == {"mime_type": "image/png", "filename": "sample.png", "size": len(PNG)}
     assert call.access_token == waba.access_token
@@ -358,13 +362,15 @@ def test_uploads_are_throttled_per_workspace(auth_client, waba, fake_graph, monk
 
 
 @pytest.mark.django_db
-def test_nothing_is_stored(auth_client, waba, fake_graph, settings, tmp_path):
+def test_nothing_is_stored_when_meta_refuses(auth_client, waba, fake_graph, settings, tmp_path):
     settings.MEDIA_ROOT = str(tmp_path)
+    fake_graph.fail("upload_template_sample", InvalidParameterError("Bad file", code=100))
 
     response = auth_client().post(URL, form(waba), format="multipart")
 
-    assert response.status_code == 201
-    assert list(tmp_path.iterdir()) == []
+    assert response.status_code == 400
+    assert list(tmp_path.rglob("*.*")) == []
+    assert not MediaAsset.objects.exists()
 
 
 # --- Submitting ------------------------------------------------------------------------------

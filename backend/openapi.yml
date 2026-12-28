@@ -10279,9 +10279,20 @@ components:
         size:
           type: integer
           description: Bytes.
+        media_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: 'The kept copy (an inbox file): send it as sample_media_id
+            when saving the template, so senders can reuse it. Null if it couldn''t
+            be kept.'
+        file_name:
+          type: string
       required:
+      - file_name
       - header_format
       - header_handle
+      - media_id
       - mime_type
       - size
     MediaSampleUploadRequest:
@@ -10718,6 +10729,13 @@ components:
             additionalProperties: true
           description: Template components in Meta's format (HEADER, BODY, FOOTER,
             BUTTONS).
+        sample_media:
+          allOf:
+          - $ref: '#/components/schemas/SampleMedia'
+          readOnly: true
+          nullable: true
+          description: The kept copy of the review sample, or null (synced from Meta,
+            made before samples were kept, or no picture, video or document header).
         submitted_at:
           type: string
           format: date-time
@@ -10754,6 +10772,7 @@ components:
       - previous_category
       - quality_score
       - rejected_reason
+      - sample_media
       - status
       - submitted_at
       - updated_at
@@ -10809,6 +10828,13 @@ components:
             additionalProperties: true
           description: Template components in Meta's format (HEADER, BODY, FOOTER,
             BUTTONS).
+        sample_media_id:
+          type: string
+          format: uuid
+          writeOnly: true
+          nullable: true
+          description: The media_id from POST /api/v1/templates/media-samples/ to
+            keep with the template; null unlinks it (the file itself is kept).
       required:
       - category
       - components
@@ -13128,6 +13154,13 @@ components:
             additionalProperties: true
           description: Template components in Meta's format (HEADER, BODY, FOOTER,
             BUTTONS).
+        sample_media_id:
+          type: string
+          format: uuid
+          writeOnly: true
+          nullable: true
+          description: The media_id from POST /api/v1/templates/media-samples/ to
+            keep with the template; null unlinks it (the file itself is kept).
     PatchedOfferCodeRequest:
       type: object
       properties:
@@ -14446,6 +14479,30 @@ components:
         * `admin` - Admin
         * `agent` - Agent
         * `viewer` - Viewer
+    SampleMedia:
+      type: object
+      description: The stored copy of a template's review sample, offered to senders.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+          description: Use as a header file id when sending.
+        file_name:
+          type: string
+          readOnly: true
+        mime_type:
+          type: string
+          readOnly: true
+        size:
+          type: integer
+          readOnly: true
+          description: Bytes.
+      required:
+      - file_name
+      - id
+      - mime_type
+      - size
     ScheduledPlan:
       type: object
       properties:

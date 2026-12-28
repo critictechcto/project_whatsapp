@@ -6,6 +6,7 @@ from typing import Any
 
 from django.dispatch import receiver
 
+from apps.message_templates import services as template_services
 from apps.whatsapp.models import PhoneNumber, WhatsAppBusinessAccount
 from apps.whatsapp.services import DISCONNECT_EVENTS, digits_only, is_irrelevant_disconnect
 from common.events import (
@@ -153,3 +154,12 @@ def on_account_updated(sender, event: AccountUpdate, **kwargs) -> None:
             "resolve it in WhatsApp Manager, then resume."
         )
     services.pause_active(list(campaign_ids), reason)
+
+
+@receiver(template_services.media_in_use, dispatch_uid="campaigns.media_in_use")
+def media_in_use_by_campaigns(sender, workspace_id, asset_ids, **kwargs) -> set[str]:
+    """Header files of any campaign (draft, scheduled, sent or cancelled) are in use."""
+    mappings = Campaign.objects.filter(workspace_id=workspace_id).values_list(
+        "variable_mapping", flat=True
+    )
+    return template_services.ids_mentioned(mappings.iterator(), asset_ids)
