@@ -130,7 +130,18 @@ describe('touch targets', () => {
     for (const item of items) expect(item).toHaveClass('pointer-coarse:min-h-11')
   })
 
-  it('gives the dialog and toast close buttons a touch hit area', async () => {
+  it('gives the dialog close button a touch hit area', () => {
+    render(
+      <Dialog open onOpenChange={() => undefined} title="Rename">
+        <p>Body</p>
+      </Dialog>,
+    )
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveClass('touch-target')
+  })
+
+  it('gives the toast close button a touch hit area', async () => {
+    // Rendered without the modal dialog: an open dialog hides the rest of the page from the
+    // accessibility tree, so the trigger couldn't be found by role.
     const user = userEvent.setup()
     function ToastTrigger() {
       const { toast } = useToast()
@@ -143,12 +154,8 @@ describe('touch targets', () => {
     render(
       <ToastProvider>
         <ToastTrigger />
-        <Dialog open onOpenChange={() => undefined} title="Rename">
-          <p>Body</p>
-        </Dialog>
       </ToastProvider>,
     )
-    expect(screen.getByRole('button', { name: 'Close' })).toHaveClass('touch-target')
     await user.click(screen.getByRole('button', { name: 'Show toast' }))
     expect(await screen.findByRole('button', { name: 'Dismiss notification' })).toHaveClass('touch-target')
   })
