@@ -170,10 +170,16 @@ def test_after_long_tasks_finish_the_full_threshold_applies_again():
 def test_startup_grace_skips_the_broker_probe():
     h = Harness(waiting=5)
 
-    decisions = h.run_for(SETTINGS.startup_grace_seconds - 1, step=10)
+    decisions = h.run_for(110, step=10)  # checks at 10, 20 ... 110 s
+    h.clock.advance(9.9)  # 119.9 s: still inside the 120 s grace
+    decisions.append(h.watchdog.check())
 
     assert set(decisions) == {wd.STARTUP}
     assert h.probe.calls == 0
+
+    h.clock.advance(0.1)  # 120 s: the grace is over and the broker is asked
+    assert h.watchdog.check() == wd.WAITING
+    assert h.probe.calls == 1
 
 
 def test_broker_down_never_ends_the_worker(caplog):
