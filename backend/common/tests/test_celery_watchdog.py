@@ -243,43 +243,87 @@ def request(started, hard=None, task_limit=None):
     )
 
 
-def test_running_task_inside_its_hard_limit_is_busy():
-    now = 10_000.0
-    assert wd.has_running_task(
-        [request(now - 290, hard=300)], now=now, default_hard_limit=300, grace=60
+def running(requests, *, now, default_hard_limit=300, grace=60):
+    return wd.count_running_tasks(
+        requests, now=now, default_hard_limit=default_hard_limit, grace=grace
     )
 
 
-def test_task_past_its_hard_limit_and_grace_is_not_busy():
+def test_running_task_inside_its_hard_limit_counts():
     now = 10_000.0
-    stuck = request(now - 400, hard=300)
-    assert not wd.has_running_task([stuck], now=now, default_hard_limit=300, grace=60)
+    assert running([request(now - 290, hard=300)], now=now) == 1
+
+
+def test_task_past_its_hard_limit_and_grace_does_not_count():
+    now = 10_000.0
+    assert running([request(now - 400, hard=300)], now=now) == 0
 
 
 def test_time_limit_falls_back_to_the_task_then_the_default():
     now = 10_000.0
-    assert wd.has_running_task(
-        [request(now - 100, task_limit=60)], now=now, default_hard_limit=None, grace=60
-    )
-    assert not wd.has_running_task(
-        [request(now - 130, task_limit=60)], now=now, default_hard_limit=None, grace=60
-    )
-    assert wd.has_running_task([request(now - 350)], now=now, default_hard_limit=300, grace=60)
-    assert wd.has_running_task([request(now - 3000)], now=now, default_hard_limit=None, grace=60)
+    assert running([request(now - 100, task_limit=60)], now=now, default_hard_limit=None) == 1
+    assert running([request(now - 130, task_limit=60)], now=now, default_hard_limit=None) == 0
+    assert running([request(now - 350)], now=now, default_hard_limit=300) == 1
+    assert running([request(now - 3000)], now=now, default_hard_limit=None) == 1
 
 
-def test_requests_not_started_yet_are_not_busy():
-    assert not wd.has_running_task(
-        [request(None, hard=300)], now=1.0, default_hard_limit=300, grace=60
-    )
+def test_requests_not_started_yet_do_not_count():
+    assert running([request(None, hard=300)], now=1.0) == 0
 
 
-def test_unreadable_request_set_counts_as_busy():
+def full(requests, *, pool_size=2, now=10_000.0):
+    return wd.pool_is_full(requests, pool_size=pool_size, now=now, default_hard_limit=300, grace=60)
+
+
+def test_pool_is_full_only_when_every_process_runs_a_task_in_its_limit():
+    now = 10_000.0
+    long_import = request(now - 600, hard=1860)  # contacts.import_csv runs up to 31 minutes
+    other = request(now - 10, hard=300)
+    stuck = request(now - 400, hard=300)
+
+    assert full([long_import, other]) is True
+    assert full([long_import]) is False  # the second process is free and should consume
+    assert full([long_import, stuck]) is False  # past its limit: not a legitimate reason
+    assert full([]) is False
+    assert full([long_import], pool_size=1) is True
+
+
+def test_unreadable_request_set_counts_as_full():
     class Changing:
         def __iter__(self):
             raise RuntimeError("Set changed size during iteration")
 
-    assert wd.has_running_task(Changing(), now=1.0, default_hard_limit=300, grace=60)
+    assert running(Changing(), now=1.0) is None
+    assert full(Changing()) is True
+
+
+def test_pool_size_reads_the_pool_and_falls_back():
+    assert wd.pool_size(SimpleNamespace(num_processes=3), fallback=2) == 3
+    assert wd.pool_size(SimpleNamespace(num_processes=0), fallback=2) == 2
+    assert wd.pool_size(SimpleNamespace(), fallback=2) == 2
+
+    class Broken:
+        @property
+        def num_processes(self):
+            raise AttributeError("_pool")
+
+    assert wd.pool_size(Broken(), fallback=4) == 4
+
+
+def test_one_long_task_does_not_hide_a_stall():
+    # One process runs a 31-minute import, the other is free, work waits and nothing is
+    # received: that is a stuck worker, not a busy one.
+    now = [10_000.0]
+    requests = [request(now[0] - 30, hard=1860)]
+    h = past_startup(Harness(waiting=4))
+    h.watchdog._is_busy = lambda: wd.pool_is_full(
+        requests, pool_size=2, now=now[0], default_hard_limit=300, grace=60
+    )
+
+    decisions = h.run_for(600)
+
+    assert decisions[-1] == wd.STALLED
+    assert wd.BUSY not in decisions
 
 
 # --- the broker probe -----------------------------------------------------------------------
@@ -379,6 +423,81 @@ def test_real_probe_uses_short_timeouts_no_retries_and_the_tls_options(monkeypat
     assert seen["socket_connect_timeout"] == 5
     assert seen["retry"].get_retries() == 0
     assert seen["ssl_cert_reqs"] == ssl.CERT_REQUIRED
+    assert "client_name" not in seen  # managed Valkey may refuse CLIENT SETNAME
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "redis.ConnectionError",
+        "redis.TimeoutError",
+        "redis.AuthenticationError",  # a ConnectionError subclass in redis-py
+        "socket.timeout",
+        "ssl.SSLError",
+        "ConnectionResetError",
+    ],
+)
+def test_connection_and_timeout_errors_mean_unreachable(error):
+    import socket  # noqa: F401 - named in the parameters
+    import ssl  # noqa: F401
+
+    import redis  # noqa: F401
+
+    exc_type = eval(error)  # noqa: S307 - fixed test parameters
+    probe = wd.RedisQueueProbe(
+        SECRET_URL,
+        keys=["default"],
+        timeout=5,
+        client_factory=lambda: FakeRedis(error=exc_type(SECRET_URL)),
+    )
+
+    with pytest.raises(wd.BrokerUnreachable):
+        probe()
+
+
+@pytest.mark.parametrize(
+    "error",
+    ["redis.ResponseError", "redis.exceptions.NoPermissionError", "TypeError", "ValueError"],
+)
+def test_other_probe_errors_are_not_called_unreachable(error):
+    import redis  # noqa: F401
+
+    exc_type = eval(error)  # noqa: S307 - fixed test parameters
+    probe = wd.RedisQueueProbe(
+        SECRET_URL,
+        keys=["default"],
+        timeout=5,
+        client_factory=lambda: FakeRedis(error=exc_type(f"WRONGTYPE at {SECRET_URL}")),
+    )
+
+    with pytest.raises(wd.ProbeFailed) as excinfo:
+        probe()
+
+    assert str(excinfo.value) == exc_type.__name__
+    assert excinfo.value.__suppress_context__
+
+
+def test_a_failing_probe_never_ends_the_worker_and_logs_an_error_now_and_then(caplog):
+    h = past_startup(Harness(waiting=5))
+
+    def failing():
+        raise wd.ProbeFailed("ResponseError")
+
+    h.watchdog._probe = failing
+
+    with caplog.at_level(logging.WARNING, logger=wd.logger.name):
+        decisions = h.run_for(3600)
+
+    assert set(decisions) == {wd.PROBE_FAILED}
+    assert h.stalls == []
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert 10 <= len(errors) <= 14  # one per 300 s, not one per check
+    assert "ResponseError" in errors[0].getMessage()
+    assert "does not answer" not in caplog.text  # not reported as a broker outage
+
+    # Once the check works again, a stall needs the full threshold from scratch.
+    h.watchdog._probe = h.probe
+    assert wd.STALLED not in h.run_for(SETTINGS.stall_seconds)
 
 
 # --- nothing secret in what it writes -------------------------------------------------------
@@ -449,6 +568,7 @@ def test_terminate_kills_every_child_then_exits():
         kill=lambda pid, sig: killed.append((pid, sig)),
         exit_process=exits.append,
         stacks=lambda: "stacks\n",
+        start_backstop=lambda exit_process: None,
     )
 
     sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
@@ -456,6 +576,39 @@ def test_terminate_kills_every_child_then_exits():
     assert exits == [wd.EXIT_CODE]
     assert written[0].startswith("Celery worker watchdog: no message received for 250s")
     assert written[1] == "stacks\n"
+
+
+def test_terminate_starts_the_backstop_before_writing_anything():
+    events = []
+
+    wd.terminate_worker(
+        REPORT,
+        settings=SETTINGS,
+        child_pids=lambda: [5],
+        write=lambda text: events.append("write"),
+        kill=lambda pid, sig: events.append("kill"),
+        exit_process=lambda code: events.append(f"exit {code}"),
+        stacks=lambda: "",
+        start_backstop=lambda exit_process: events.append("backstop"),
+    )
+
+    assert events == ["backstop", "write", "write", "kill", f"exit {wd.EXIT_CODE}"]
+
+
+def test_backstop_exits_after_its_delay_even_if_writing_hangs(monkeypatch):
+    monkeypatch.setattr(wd, "BACKSTOP_SECONDS", 0.05)
+    exited = threading.Event()
+    codes = []
+
+    def exit_process(code):
+        codes.append(code)
+        exited.set()
+
+    timer = wd._start_backstop(exit_process)
+
+    assert timer.daemon
+    assert exited.wait(5)
+    assert codes == [wd.EXIT_CODE]
 
 
 def test_terminate_still_kills_and_exits_when_writing_or_killing_fails():
@@ -476,6 +629,7 @@ def test_terminate_still_kills_and_exits_when_writing_or_killing_fails():
             write=broken_write,
             kill=kill,
             exit_process=exits.append,
+            start_backstop=lambda exit_process: None,
         )
 
     assert killed == [5, 6]
@@ -496,6 +650,7 @@ def test_terminate_exits_even_when_the_child_list_fails():
         kill=lambda pid, sig: None,
         exit_process=exits.append,
         stacks=lambda: "",
+        start_backstop=lambda exit_process: None,
     )
 
     assert exits == [wd.EXIT_CODE]
@@ -576,6 +731,7 @@ def fake_consumer(*, eager=False, broker_url=SECRET_URL, prefork=True):
         broker_transport_options={"visibility_timeout": 3600},
         broker_use_ssl={"ssl_cert_reqs": 2},
         task_time_limit=300,
+        worker_concurrency=2,
     )
     queue = SimpleNamespace(name="default")
     return SimpleNamespace(
@@ -597,6 +753,22 @@ def test_build_watchdog_only_for_prefork_redis_non_eager():
     assert probe._keys[0] == "default"
     assert probe._ssl_options == {"ssl_cert_reqs": 2}
     assert probe._timeout == SETTINGS.probe_timeout_seconds
+
+
+def test_built_watchdog_is_busy_only_when_every_pool_process_runs_a_task(monkeypatch):
+    from celery.worker import state
+
+    consumer = fake_consumer()
+    consumer.pool._pool = SimpleNamespace(_processes=2)  # TaskPool.num_processes reads this
+    watchdog = wd.build_watchdog(consumer, SETTINGS)
+    now = wd.time.time()
+    long_import = request(now - 600, hard=1860)
+
+    monkeypatch.setattr(state, "active_requests", [long_import])
+    assert watchdog._is_busy() is False
+
+    monkeypatch.setattr(state, "active_requests", [long_import, request(now - 5, hard=300)])
+    assert watchdog._is_busy() is True
 
 
 def test_start_does_nothing_when_disabled(settings):

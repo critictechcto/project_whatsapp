@@ -11,11 +11,14 @@ How it decides (every ``check_seconds``):
 * During ``startup_grace_seconds`` after the worker is ready it does nothing.
 * It asks the broker itself, over its own short-lived Redis connection (same URL and TLS options
   as the worker, short timeouts), how many messages wait in the queues this worker consumes.
-  - Broker unreachable: never a stall (restarting can't fix a broker outage; a crash loop would
-    be worse). It logs a warning now and then and starts counting again once the broker answers.
+  - Broker unreachable (connection or timeout errors): never a stall (restarting can't fix a
+    broker outage; a crash loop would be worse). It logs a warning now and then and starts
+    counting again once the broker answers. Any other probe error (configuration, ACL, a bug) is
+    logged as an error now and then and never ends the worker either.
   - No messages waiting: idle, all is well (an idle queue or beat being down look like this).
-* While a task this worker started is still inside its hard time limit (plus a grace), the pool
-  is legitimately busy and nothing is consumed (prefetch is 1 per process): not a stall.
+* While every pool process runs a task that is still inside its hard time limit (plus a grace),
+  the pool is legitimately full and nothing is consumed (prefetch is 1 per process): not a stall.
+  One long task (a 30-minute contact import) doesn't count: the other process should consume.
 * Otherwise, if messages have been waiting on every check for ``stall_seconds`` and the worker
   has received no message in that time, the worker is stuck: the watchdog writes one line plus
   the stack of every thread to stderr, SIGKILLs the pool children and ends the process with
@@ -62,8 +65,13 @@ KOMBU_REDIS_SEP = "\x06\x16"
 KOMBU_REDIS_PRIORITY_STEPS = (0, 3, 6, 9)
 KOMBU_REDIS_UNACKED_KEY = "unacked"
 
+#: Seconds after a stall is declared before the process exits no matter what (a blocked stderr
+#: pipe or a held lock can't keep a stuck worker alive).
+BACKSTOP_SECONDS = 15.0
+
 STARTUP = "startup"
 BROKER_UNREACHABLE = "broker_unreachable"
+PROBE_FAILED = "probe_failed"
 IDLE = "idle"
 BUSY = "busy"
 WAITING = "waiting"
@@ -133,6 +141,21 @@ class BrokerUnreachable(Exception):
     """The watchdog's own probe could not get an answer from the broker."""
 
 
+class ProbeFailed(Exception):
+    """The probe failed for another reason than an unreachable broker (config, ACL, a bug)."""
+
+
+def is_unreachable_error(exc: BaseException) -> bool:
+    """Connection and timeout errors (redis-py's, or OSError incl. socket timeouts and TLS)."""
+    if isinstance(exc, OSError):
+        return True
+    try:
+        import redis
+    except ImportError:  # pragma: no cover - redis is a dependency
+        return False
+    return isinstance(exc, (redis.ConnectionError, redis.TimeoutError))
+
+
 def queue_keys(
     queue_names: Iterable[str],
     *,
@@ -187,7 +210,6 @@ class RedisQueueProbe:
             socket_connect_timeout=self._timeout,
             retry=Retry(NoBackoff(), 0),
             health_check_interval=0,
-            client_name="celery-watchdog",
             **self._ssl_options,
         )
 
@@ -203,7 +225,9 @@ class RedisQueueProbe:
             return ProbeResult(waiting=sum(int(n) for n in lengths), unacked=int(unacked))
         except Exception as exc:
             # Only the type: the text of a redis error can include the host or the URL.
-            raise BrokerUnreachable(type(exc).__name__) from None
+            if is_unreachable_error(exc):
+                raise BrokerUnreachable(type(exc).__name__) from None
+            raise ProbeFailed(type(exc).__name__) from None
         finally:
             if client is not None:
                 with contextlib.suppress(Exception):  # closing a broken connection may fail
@@ -220,22 +244,23 @@ def snapshot(requests) -> list | None:
     return None
 
 
-def has_running_task(
+def count_running_tasks(
     requests,
     *,
     now: float,
     default_hard_limit: float | None,
     grace: float,
-) -> bool:
-    """Whether any started task is still inside its hard time limit (plus ``grace``).
+) -> int | None:
+    """How many started tasks are still inside their hard time limit (plus ``grace``).
 
     ``requests`` are Celery ``Request`` objects (``celery.worker.state.active_requests``):
     ``time_start`` is the wall-clock start, ``time_limits`` is ``(hard, soft)`` from the message.
-    When the set can't be read this round, the answer is True (never restart on a guess).
+    None when the set can't be read this round.
     """
     items = snapshot(requests)
     if items is None:
-        return True
+        return None
+    running = 0
     for request in items:
         started = getattr(request, "time_start", None)
         if started is None:
@@ -247,8 +272,36 @@ def has_running_task(
         if not hard:
             hard = default_hard_limit or FALLBACK_HARD_LIMIT_SECONDS
         if now < started + float(hard) + grace:
-            return True
-    return False
+            running += 1
+    return running
+
+
+def pool_is_full(
+    requests,
+    *,
+    pool_size: int,
+    now: float,
+    default_hard_limit: float | None,
+    grace: float,
+) -> bool:
+    """Whether every pool process runs a task inside its time limit, so none can take more work.
+
+    With one long task and a free process the worker should still consume, so that is not full.
+    When the request set can't be read this round, the answer is True (never restart on a guess).
+    """
+    running = count_running_tasks(
+        requests, now=now, default_hard_limit=default_hard_limit, grace=grace
+    )
+    return running is None or running >= max(1, pool_size)
+
+
+def pool_size(pool, fallback: int) -> int:
+    """Number of pool processes now (``TaskPool.num_processes``), else ``fallback``."""
+    try:
+        size = int(pool.num_processes)
+    except Exception:
+        return fallback
+    return size if size > 0 else fallback
 
 
 @dataclass(frozen=True)
@@ -281,6 +334,7 @@ class Watchdog:
         self.last_progress: float | None = None
         self.waiting_since: float | None = None
         self._last_broker_warning: float | None = None
+        self._last_probe_error: float | None = None
 
     def note_progress(self) -> None:
         """The main process received a message (called from Celery signals, any thread)."""
@@ -305,11 +359,24 @@ class Watchdog:
                     exc,
                 )
             return BROKER_UNREACHABLE
+        except ProbeFailed as exc:
+            self.waiting_since = None
+            if (
+                self._last_probe_error is None
+                or now - self._last_probe_error >= self.settings.broker_warning_seconds
+            ):
+                self._last_probe_error = now
+                self._log.error(
+                    "Celery worker watchdog: the broker check failed (%s). It can't tell whether "
+                    "the worker is stuck, so it does nothing until the check works again.",
+                    exc,
+                )
+            return PROBE_FAILED
         if result.waiting <= 0:
             self.waiting_since = None
             return IDLE
         if self._is_busy():
-            # Both pool processes may hold long tasks; count again once they are done.
+            # Every pool process holds a task inside its limit; count again once one is done.
             self.waiting_since = None
             return BUSY
         progress = self.last_progress
@@ -413,6 +480,14 @@ def stall_line(report: StallReport, settings: WatchdogSettings) -> str:
     )
 
 
+def _start_backstop(exit_process: Callable[[int], None]) -> threading.Timer:
+    timer = threading.Timer(BACKSTOP_SECONDS, exit_process, (EXIT_CODE,))
+    timer.daemon = True
+    timer.name = "celery-worker-watchdog-backstop"
+    timer.start()
+    return timer
+
+
 def terminate_worker(
     report: StallReport,
     *,
@@ -422,8 +497,14 @@ def terminate_worker(
     kill: Callable[[int, int], None] = os.kill,
     exit_process: Callable[[int], None] = os._exit,
     stacks: Callable[[], str] = format_thread_stacks,
+    start_backstop: Callable[[Callable[[int], None]], object] | None = None,
 ) -> None:
-    """Log one line and the thread stacks, SIGKILL the pool children, then end this process."""
+    """Log one line and the thread stacks, SIGKILL the pool children, then end this process.
+
+    A backstop timer starts first and exits the process after ``BACKSTOP_SECONDS`` even if
+    writing blocks (a full stderr pipe) or anything else below hangs.
+    """
+    (start_backstop or _start_backstop)(exit_process)
     try:
         write(stall_line(report, settings))
         write(stacks())
@@ -499,9 +580,12 @@ def build_watchdog(consumer, settings: WatchdogSettings) -> Watchdog | None:
 
     from celery.worker import state
 
+    fallback_size = int(conf.worker_concurrency or os.cpu_count() or 1)
+
     def is_busy() -> bool:
-        return has_running_task(
+        return pool_is_full(
             state.active_requests,
+            pool_size=pool_size(pool, fallback_size),
             now=time.time(),
             default_hard_limit=conf.task_time_limit,
             grace=settings.busy_grace_seconds,
