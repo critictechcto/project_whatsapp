@@ -146,6 +146,18 @@ The login locks an account for 15 minutes after 5 failed attempts. The lock ends
 | Memory | 85% | 10 minutes |
 | Restart count | 2 | 30 minutes |
 
+**Worker watchdog.** `worker` restarts itself when it stops taking work. A thread in the worker (`backend/common/celery_watchdog.py`) asks Valkey every 30 seconds, over its own connection, how many tasks are waiting. If tasks have waited for 4 minutes, the worker received none of them and isn't running a task inside its time limit, the watchdog writes `Celery worker watchdog: no message received for ...` plus the stack of every thread to the `worker` log. It then kills the pool processes and exits with code 70, and App Platform starts a new container. The tasks it held come back after `visibility_timeout` (1 hour). It never restarts the worker while Valkey doesn't answer (the log says `the broker does not answer`), while the queue is empty (including when `scheduler` is down) or during the first 2 minutes. With the 5-minute heartbeat, a stuck worker is replaced within about 10 minutes. A restart also counts toward the *Restart count* alert. Settings, all optional (the defaults need nothing in the spec):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WORKER_WATCHDOG_ENABLED` | `true` | `false` turns it off |
+| `WORKER_WATCHDOG_STALL_SECONDS` | `240` | How long tasks may wait with nothing received |
+| `WORKER_WATCHDOG_CHECK_SECONDS` | `30` | Time between checks |
+| `WORKER_WATCHDOG_STARTUP_GRACE_SECONDS` | `120` | No checks after the worker starts |
+| `WORKER_WATCHDOG_PROBE_TIMEOUT_SECONDS` | `5` | Connect and read timeout of each check |
+
+The broker connections also have socket timeouts and TCP keepalive (`CELERY_BROKER_TRANSPORT_OPTIONS` in `config/settings/base.py`), so a connection whose network path died fails within about 90 seconds and Celery reconnects.
+
 ### Updating the spec
 
 App Platform does not read `.do/app.yaml` on push. It keeps its own copy. To change the spec:
@@ -275,6 +287,7 @@ Backend CI only runs when `backend/**` changes. Add a `workflow_dispatch` trigge
 | The Django admin address opens the dashboard | `DJANGO_ADMIN_PATH` doesn't start with `admin/`, so the routing sends it to `dashboard` |
 | People can't connect a number, send campaigns or invite, and the confirmation email never arrives | Email is broken while `EMAIL_VERIFICATION_REQUIRED_FROM` is set: empty it (step 3), then fix email |
 | Scheduled campaigns fire twice | `scheduler` has more than 1 instance; set it back to 1 |
+| `worker` restarts with exit code 70 | The watchdog found tasks waiting that the worker no longer took. The thread stacks in the `worker` log show where it was stuck. Restarts every few minutes mean the new worker gets stuck too: check Valkey and the log before the first restart |
 
 ## Cost
 
