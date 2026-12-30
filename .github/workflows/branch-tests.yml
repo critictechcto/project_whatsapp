@@ -152,7 +152,6 @@ jobs:
       # 127.0.0.1, not localhost: the iptables rules of the stall scenarios are IPv4.
       REDIS_URL: redis://127.0.0.1:6379/0
       DJANGO_SETTINGS_MODULE: tests.worker_watchdog.settings
-      WATCHDOG_CI_REDIS_CONTAINER: ${{ job.services.redis.id }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
@@ -164,9 +163,14 @@ jobs:
       - name: Versions
         run: uv run python -c "import celery, kombu, redis, billiard; print('celery', celery.__version__, 'kombu', kombu.__version__, 'redis-py', redis.__version__, 'billiard', billiard.__version__)"
       - name: Watchdog scenarios (idle, busy, broker down, stall)
+        # The job context (service container id) is allowed in step env, not in job env.
+        env:
+          WATCHDOG_CI_REDIS_CONTAINER: ${{ job.services.redis.id }}
         run: uv run python -m tests.worker_watchdog.drive idle busy broker-down stall
       - name: Half-open broker connection without the watchdog (report only)
         if: ${{ !cancelled() }}
+        env:
+          WATCHDOG_CI_REDIS_CONTAINER: ${{ job.services.redis.id }}
         run: uv run python -m tests.worker_watchdog.drive halfopen
 
   frontend:
