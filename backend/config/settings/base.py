@@ -354,12 +354,12 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {
     # An unacknowledged task goes back to the queue after an hour (redelivery after a lost
     # worker). Must stay above the 300 s hard time limit.
     "visibility_timeout": 3600,
-    # TCP connect plus TLS handshake.
+    # The TCP connect only. redis-py switches to socket_timeout before the TLS handshake.
     "socket_connect_timeout": 10,
-    # Bounds every blocking read or write (publish, ack, restore, a pub/sub read). Default None
-    # waits forever. Not the BRPOP wait: kombu reads BRPOP replies only once the socket is
-    # readable and BRPOP itself times out server-side after 1 s, so this can't cause reconnects
-    # on an idle queue. Commands normally answer in milliseconds; 30 s only fires on a dead link.
+    # Bounds every blocking read or write (TLS handshake, publish, ack, restore, a pub/sub read).
+    # Default None waits forever. Not the BRPOP wait: kombu reads BRPOP replies only once the
+    # socket is readable and BRPOP itself times out server-side after 1 s, so this can't cause
+    # reconnects on an idle queue. Commands answer in milliseconds; 30 s only fires on a dead link.
     "socket_timeout": 30,
     # Dead idle connections (the pub/sub one is idle most of the time) are noticed in about 90 s
     # instead of the kernel's 2 hours; TCP_USER_TIMEOUT covers unanswered writes (Linux).
