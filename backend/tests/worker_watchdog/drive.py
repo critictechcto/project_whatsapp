@@ -3,7 +3,7 @@
 CI only (Linux, a Redis service on 127.0.0.1:6379, passwordless sudo for iptables):
 
     DJANGO_SETTINGS_MODULE=tests.worker_watchdog.settings \\
-        uv run python -m tests.worker_watchdog.drive idle busy broker-down stall
+        uv run python -m tests.worker_watchdog.drive idle busy broker-down stall stall-blocked
     ... drive halfopen-baseline halfopen
 
 Scenarios (thresholds from settings.py: stall 12 s, checks every 1 s, 3 s startup grace):
@@ -15,6 +15,9 @@ Scenarios (thresholds from settings.py: stall 12 s, checks every 1 s, 3 s startu
 * ``stall``: the worker's established Redis connections are blackholed with iptables (packets
   dropped, no RST: a half-open connection), then work is queued. The watchdog must end the
   worker with exit 70, print the thread stacks and leave no pool process behind.
+* ``stall-blocked``: the same with the broker options production had before this branch (no
+  socket timeout) and a task finishing on the dead connection, so its acks_late ack blocks the
+  main thread in a socket read. The watchdog must still end the worker (it runs in a thread).
 * ``halfopen-baseline``: the same blackhole with the watchdog off and the broker options
   production had before this branch (only ``visibility_timeout``). Report only, capped at 300 s.
 * ``halfopen``: the same with the current broker options (timeouts, keepalive). Report only.
@@ -41,6 +44,7 @@ BROKER_URL = os.environ.get("REDIS_URL", "redis://127.0.0.1:6379/0")
 REDIS_CONTAINER = os.environ.get("WATCHDOG_CI_REDIS_CONTAINER", "")
 LOG_DIR = Path(os.environ.get("WATCHDOG_CI_LOG_DIR", "watchdog-logs"))
 STALL_LINE = "Celery worker watchdog: no message received"
+WATCHDOG_STARTED = "Celery worker watchdog started"
 QUEUE = "default"
 
 
@@ -223,6 +227,7 @@ def scenario_idle() -> None:
     worker = Worker("idle")
     try:
         worker.wait_ready()
+        check(worker.wait_for_log(WATCHDOG_STARTED, 10), "idle: the watchdog did not start")
         time.sleep(30)  # 2.5 x the stall threshold with nothing to do
         check(worker.alive(), "idle: the worker ended")
         check(STALL_LINE not in worker.log(), "idle: the watchdog fired on an idle queue")
@@ -236,6 +241,7 @@ def scenario_busy() -> None:
     worker = Worker("busy")
     try:
         worker.wait_ready()
+        check(worker.wait_for_log(WATCHDOG_STARTED, 10), "busy: the watchdog did not start")
         send(30, 30)  # both pool processes busy for 30 s
         time.sleep(2)
         send(0.1, 0.1, 0.1, 0.1)  # waits in the queue meanwhile
@@ -283,16 +289,34 @@ def scenario_broker_down() -> None:
         worker.close()
 
 
-def scenario_stall() -> None:
-    worker = Worker("stall")
+def main_thread_stack(log: str) -> str:
+    """The MainThread block of the watchdog's stack dump."""
+    after = log.split('Thread "MainThread"', 1)
+    if len(after) < 2:
+        return ""
+    return after[1].split('\nThread "', 1)[0]
+
+
+def blackhole_stall(name: str, *, env: dict[str, str] | None = None, running: float = 0) -> None:
+    """Blackhole the worker's broker connections with work queued; expect the watchdog exit.
+
+    ``running``: start a task of that many seconds first, so it finishes (and its acks_late ack
+    is sent) on the dead connection.
+    """
+    worker = Worker(name, env=env)
     try:
         worker.wait_ready()
+        check(worker.wait_for_log(WATCHDOG_STARTED, 10), f"{name}: the watchdog did not start")
         time.sleep(5)  # past the startup grace; connections settled
         children = worker.children()
-        check(len(children) >= 2, f"stall: expected 2 pool processes, found {sorted(children)}")
+        check(len(children) >= 2, f"{name}: expected 2 pool processes, found {sorted(children)}")
+        if running:
+            send(running)
+            check(worker.wait_for_log("watchdog_ci.nap[", 15), f"{name}: the task never arrived")
+            time.sleep(0.5)  # the child has started it
         ports = established_broker_ports(worker.pid)
-        check(bool(ports), "stall: no broker connection of the worker found")
-        print(f"stall: blackholing the worker's broker connections {ports}", flush=True)
+        check(bool(ports), f"{name}: no broker connection of the worker found")
+        print(f"{name}: blackholing the worker's broker connections {ports}", flush=True)
         with Blackhole(ports):
             sent_at = time.monotonic()
             send(0.1, 0.1, 0.1)
@@ -301,21 +325,40 @@ def scenario_stall() -> None:
             except subprocess.TimeoutExpired:
                 code = None
             took = time.monotonic() - sent_at
-        check(code == EXIT_CODE, f"stall: exit code {code}, expected {EXIT_CODE}")
+        check(code == EXIT_CODE, f"{name}: exit code {code}, expected {EXIT_CODE}")
         log = worker.log()
-        check(STALL_LINE in log, "stall: the watchdog line is missing")
-        check('Thread "MainThread"' in log, "stall: the thread stacks are missing")
-        check(took >= 12, f"stall: ended after {took:.0f}s, before the 12 s threshold")
+        check(STALL_LINE in log, f"{name}: the watchdog line is missing")
+        check('Thread "MainThread"' in log, f"{name}: the thread stacks are missing")
+        check(took >= 12, f"{name}: ended after {took:.0f}s, before the 12 s threshold")
+        # Celery's prefork children also get PR_SET_PDEATHSIG(SIGKILL) (celery/concurrency/
+        # prefork.py), so they would die with the main process anyway; this check can't tell
+        # the watchdog's own SIGKILL from that. The unit tests cover the watchdog's kill path.
         end = time.monotonic() + 10
         while time.monotonic() < end and not all(gone(pid) for pid in children):
             time.sleep(0.5)
         left = sorted(pid for pid in children if not gone(pid))
-        check(not left, f"stall: pool processes still running after the exit: {left}")
-        check("redis://" not in log.split(STALL_LINE, 1)[1], "stall: a broker URL was logged")
-        notice("Worker watchdog", f"stall: worker ended {took:.0f}s after work was queued")
+        check(not left, f"{name}: pool processes still running after the exit: {left}")
+        check("redis://" not in log.split(STALL_LINE, 1)[1], f"{name}: a broker URL was logged")
+        main = main_thread_stack(log.split(STALL_LINE, 1)[1])
+        blocked = any(mark in main for mark in ("recv", "_read_from_socket", "read_response"))
+        notice(
+            "Worker watchdog",
+            f"{name}: worker ended {took:.0f}s after work was queued; main thread "
+            + ("blocked in a socket read" if blocked else "not in a socket read"),
+        )
     finally:
         worker.close()
         flush_queue()
+
+
+def scenario_stall() -> None:
+    blackhole_stall("stall")
+
+
+def scenario_stall_blocked() -> None:
+    # The incident's shape: production's old broker options (no socket timeout) and a task that
+    # finishes on the dead connection, so the acks_late ack blocks the main thread in a read.
+    blackhole_stall("stall-blocked", env={"WATCHDOG_CI_BROKER_OPTIONS": "prod-before"}, running=3)
 
 
 def halfopen(name: str, label: str, *, limit: float, env: dict[str, str] | None = None) -> None:
@@ -371,6 +414,7 @@ SCENARIOS = {
     "busy": scenario_busy,
     "broker-down": scenario_broker_down,
     "stall": scenario_stall,
+    "stall-blocked": scenario_stall_blocked,
     "halfopen-baseline": scenario_halfopen_baseline,
     "halfopen": scenario_halfopen,
 }
