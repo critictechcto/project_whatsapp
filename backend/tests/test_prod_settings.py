@@ -6,6 +6,7 @@ can only be configured once per process. Nothing here connects to Postgres or Re
 
 import json
 import os
+import socket
 import ssl
 import subprocess
 import sys
@@ -84,6 +85,8 @@ print(json.dumps({
     "broker_transport": broker.transport_cls,
     "broker_cert_reqs": int(broker_ssl.get("ssl_cert_reqs", -1)),
     "broker_ca_certs": broker_ssl.get("ssl_ca_certs"),
+    "broker_transport_options": broker.transport_options,
+    "watchdog_enabled": settings.WORKER_WATCHDOG_ENABLED,
     "cert_required": int(ssl.CERT_REQUIRED),
 }))
 """
@@ -155,6 +158,22 @@ def test_prod_settings_load_with_tls_redis_and_pgbouncer_options():
     # CELERY_BROKER_URL defaults to REDIS_URL and gets verified TLS without URL query params.
     assert info["broker_transport"] == "rediss"
     assert info["broker_cert_reqs"] == required
+    # Broker connections fail fast on a dead network path instead of hanging (JSON keys are str).
+    options = info["broker_transport_options"]
+    assert options["visibility_timeout"] == 3600
+    assert options["socket_timeout"] == 30
+    assert options["socket_connect_timeout"] == 10
+    assert options["socket_keepalive"] is True
+    assert options["health_check_interval"] == 25
+    assert "retry_on_timeout" not in options
+    if sys.platform == "linux":
+        assert options["socket_keepalive_options"] == {
+            str(socket.TCP_KEEPIDLE): 60,
+            str(socket.TCP_KEEPINTVL): 10,
+            str(socket.TCP_KEEPCNT): 3,
+            str(socket.TCP_USER_TIMEOUT): 90_000,
+        }
+    assert info["watchdog_enabled"] is True
 
 
 def test_refresh_cookie_secure_turns_off_only_explicitly():
@@ -255,6 +274,7 @@ def test_bad_sample_rate_does_not_stop_the_process():
 # Starts the ASGI app, then asks for pages that need no database.
 _ROUTES_PROBE = """
 import json
+import socket
 import config.asgi
 from django.conf import settings
 from django.test import Client, override_settings

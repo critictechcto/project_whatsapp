@@ -4,9 +4,12 @@ Managed Redis/Valkey only accepts TLS (``rediss://``). redis-py verifies certifi
 but kombu (the Celery broker) silently falls back to ``CERT_NONE`` unless ``broker_use_ssl`` is
 set, so settings build every client's options from here to get the same verified TLS everywhere.
 
+It also holds the TCP keepalive options for long-lived Redis connections (the Celery broker).
+
 Import-light on purpose: ``config.settings`` imports it before Django is configured.
 """
 
+import socket
 import ssl
 from urllib.parse import urlsplit
 
@@ -40,3 +43,21 @@ def redis_ssl_options(url: str, *, cert_reqs: str = "required", ca_certs: str = 
     if ca_certs:
         options["ssl_ca_certs"] = ca_certs
     return options
+
+
+def tcp_keepalive_options(*, idle: int = 60, interval: int = 10, count: int = 3) -> dict[int, int]:
+    """redis-py ``socket_keepalive_options``: notice a dead peer in ``idle + interval * count`` s.
+
+    redis-py sets these on the TCP socket before the TLS handshake, so they work for ``rediss://``.
+    Without them ``socket_keepalive`` waits the kernel's 2 hours before the first probe.
+    ``TCP_USER_TIMEOUT`` (Linux) bounds the same detection when data is in flight unacknowledged,
+    for example a command written into a connection whose path silently died, where keepalive
+    probes are not sent. Options the platform lacks are left out (Windows or macOS dev machines).
+    """
+    wanted = {
+        "TCP_KEEPIDLE": idle,
+        "TCP_KEEPINTVL": interval,
+        "TCP_KEEPCNT": count,
+        "TCP_USER_TIMEOUT": (idle + interval * count) * 1000,  # milliseconds
+    }
+    return {getattr(socket, name): value for name, value in wanted.items() if hasattr(socket, name)}

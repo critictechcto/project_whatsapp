@@ -13,7 +13,7 @@ from django.core.exceptions import ImproperlyConfigured
 from common.cashfree import credentials_for as cashfree_credentials_for
 from common.enum_overrides import AppEnumNameOverrides
 from common.razorpay import credentials_for as razorpay_credentials_for
-from common.redis_tls import redis_ssl_options
+from common.redis_tls import redis_ssl_options, tcp_keepalive_options
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent  # backend/
 REPO_ROOT = BASE_DIR.parent
@@ -347,7 +347,31 @@ CELERY_BROKER_USE_SSL = (
     or None
 )
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
-CELERY_BROKER_TRANSPORT_OPTIONS = {"visibility_timeout": 3600}
+# Broker connection options (kombu's Redis transport passes them to redis-py). They make a
+# connection whose network path silently died (no FIN/RST, e.g. managed Valkey maintenance or a
+# NAT drop) fail with an error that kombu turns into a reconnect, instead of hanging forever:
+CELERY_BROKER_TRANSPORT_OPTIONS = {
+    # An unacknowledged task goes back to the queue after an hour (redelivery after a lost
+    # worker). Must stay above the 300 s hard time limit.
+    "visibility_timeout": 3600,
+    # TCP connect plus TLS handshake.
+    "socket_connect_timeout": 10,
+    # Bounds every blocking read or write (publish, ack, restore, a pub/sub read). Default None
+    # waits forever. Not the BRPOP wait: kombu reads BRPOP replies only once the socket is
+    # readable and BRPOP itself times out server-side after 1 s, so this can't cause reconnects
+    # on an idle queue. Commands normally answer in milliseconds; 30 s only fires on a dead link.
+    "socket_timeout": 30,
+    # Dead idle connections (the pub/sub one is idle most of the time) are noticed in about 90 s
+    # instead of the kernel's 2 hours; TCP_USER_TIMEOUT covers unanswered writes (Linux).
+    "socket_keepalive": True,
+    "socket_keepalive_options": tcp_keepalive_options(idle=60, interval=10, count=3),
+    # kombu's default, made explicit: redis-py PINGs a connection idle this long before using it,
+    # and kombu checks the pub/sub connection (and with kombu 5.7 also BRPOP) on this interval.
+    "health_check_interval": 25,
+    # retry_on_timeout stays off on purpose: with it redis-py silently reconnects a pub/sub
+    # connection without resubscribing and then blocks the worker forever (kombu issue #2957),
+    # and kombu turns off batched publishing because a retried pipeline could run twice.
+}
 CELERY_TASK_IGNORE_RESULT = True
 CELERY_TASK_DEFAULT_QUEUE = "default"
 CELERY_TASK_ACKS_LATE = True
