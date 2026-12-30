@@ -120,7 +120,7 @@ jobs:
   worker-watchdog:
     name: Worker watchdog (real broker)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: backend
@@ -167,11 +167,11 @@ jobs:
         env:
           WATCHDOG_CI_REDIS_CONTAINER: ${{ job.services.redis.id }}
         run: uv run python -m tests.worker_watchdog.drive idle busy broker-down stall
-      - name: Half-open broker connection without the watchdog (report only)
+      - name: Half-open broker connection without the watchdog, old options vs new (report only)
         if: ${{ !cancelled() }}
         env:
           WATCHDOG_CI_REDIS_CONTAINER: ${{ job.services.redis.id }}
-        run: uv run python -m tests.worker_watchdog.drive halfopen
+        run: uv run python -m tests.worker_watchdog.drive halfopen-baseline halfopen
 
   frontend:
     name: Frontend ${{ matrix.check }}

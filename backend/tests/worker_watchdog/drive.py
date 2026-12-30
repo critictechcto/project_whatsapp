@@ -3,7 +3,8 @@
 CI only (Linux, a Redis service on 127.0.0.1:6379, passwordless sudo for iptables):
 
     DJANGO_SETTINGS_MODULE=tests.worker_watchdog.settings \\
-        uv run python -m tests.worker_watchdog.drive idle busy broker-down stall halfopen
+        uv run python -m tests.worker_watchdog.drive idle busy broker-down stall
+    ... drive halfopen-baseline halfopen
 
 Scenarios (thresholds from settings.py: stall 12 s, checks every 1 s, 3 s startup grace):
 
@@ -14,8 +15,11 @@ Scenarios (thresholds from settings.py: stall 12 s, checks every 1 s, 3 s startu
 * ``stall``: the worker's established Redis connections are blackholed with iptables (packets
   dropped, no RST: a half-open connection), then work is queued. The watchdog must end the
   worker with exit 70, print the thread stacks and leave no pool process behind.
-* ``halfopen``: the same blackhole with the watchdog off. Report only: says whether kombu
-  noticed the dead connection by itself and how long it took. Never fails the job.
+* ``halfopen-baseline``: the same blackhole with the watchdog off and the broker options
+  production had before this branch (only ``visibility_timeout``). Report only, capped at 300 s.
+* ``halfopen``: the same with the current broker options (timeouts, keepalive). Report only.
+  Both say whether the worker got over the dead connection by itself and how long it took, and
+  never fail the job.
 """
 
 from __future__ import annotations
@@ -54,11 +58,15 @@ def notice(title: str, message: str) -> None:
 
 
 class Worker:
-    def __init__(self, name: str, *, watchdog: bool = True):
+    def __init__(self, name: str, *, watchdog: bool = True, env: dict[str, str] | None = None):
         self.name = name
         LOG_DIR.mkdir(exist_ok=True)
         self.log_path = LOG_DIR / f"{name}.log"
-        env = {**os.environ, "WORKER_WATCHDOG_ENABLED": "true" if watchdog else "false"}
+        env = {
+            **os.environ,
+            "WORKER_WATCHDOG_ENABLED": "true" if watchdog else "false",
+            **(env or {}),
+        }
         self.log_file = self.log_path.open("w")
         self.proc = subprocess.Popen(  # noqa: S603 - fixed arguments
             [
@@ -310,13 +318,13 @@ def scenario_stall() -> None:
         flush_queue()
 
 
-def scenario_halfopen() -> None:
+def halfopen(name: str, label: str, *, limit: float, env: dict[str, str] | None = None) -> None:
     """Report only: does the worker get over a half-open broker connection by itself?"""
     import celery
     import kombu
 
     versions = f"celery {celery.__version__}, kombu {kombu.__version__}, redis {redis.__version__}"
-    worker = Worker("halfopen", watchdog=False)
+    worker = Worker(name, watchdog=False, env=env)
     try:
         worker.wait_ready()
         time.sleep(5)
@@ -324,17 +332,17 @@ def scenario_halfopen() -> None:
         with Blackhole(ports):
             sent_at = time.monotonic()
             send(0.1)
-            recovered = worker.wait_for_log("succeeded in", 150)
+            recovered = worker.wait_for_log("succeeded in", limit)
             took = time.monotonic() - sent_at
         if recovered:
             notice(
                 "Half-open broker connection",
-                f"{versions}: the worker recovered by itself after {took:.0f}s",
+                f"{label}, {versions}: the worker recovered by itself after {took:.0f}s",
             )
         else:
             notice(
                 "Half-open broker connection",
-                f"{versions}: the worker did NOT recover within 150 s (alive: {worker.alive()})",
+                f"{label}, {versions}: no recovery within {limit:.0f}s (alive: {worker.alive()})",
             )
             if worker.alive():
                 # Where is it stuck? Celery prints every thread's stack on SIGUSR1.
@@ -345,11 +353,25 @@ def scenario_halfopen() -> None:
         flush_queue()
 
 
+def scenario_halfopen_baseline() -> None:
+    halfopen(
+        "halfopen-baseline",
+        "baseline (prod before this branch)",
+        limit=300,
+        env={"WATCHDOG_CI_BROKER_OPTIONS": "prod-before"},
+    )
+
+
+def scenario_halfopen() -> None:
+    halfopen("halfopen", "with the new broker options", limit=150)
+
+
 SCENARIOS = {
     "idle": scenario_idle,
     "busy": scenario_busy,
     "broker-down": scenario_broker_down,
     "stall": scenario_stall,
+    "halfopen-baseline": scenario_halfopen_baseline,
     "halfopen": scenario_halfopen,
 }
 

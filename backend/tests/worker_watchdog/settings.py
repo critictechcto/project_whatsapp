@@ -15,6 +15,11 @@ CELERY_TASK_ALWAYS_EAGER = False
 CELERY_TASK_EAGER_PROPAGATES = False
 CELERY_IMPORTS = ["tests.worker_watchdog.tasks"]
 
+# The half-open baseline: the broker options production ran with before this branch (only the
+# visibility timeout: no socket timeouts, no keepalive). Test-only switch, never in production.
+if os.environ.get("WATCHDOG_CI_BROKER_OPTIONS") == "prod-before":
+    CELERY_BROKER_TRANSPORT_OPTIONS = {"visibility_timeout": 3600}
+
 WORKER_WATCHDOG_ENABLED = os.environ.get("WORKER_WATCHDOG_ENABLED", "true") == "true"
 WORKER_WATCHDOG_STALL_SECONDS = float(os.environ.get("WORKER_WATCHDOG_STALL_SECONDS", "12"))
 WORKER_WATCHDOG_CHECK_SECONDS = float(os.environ.get("WORKER_WATCHDOG_CHECK_SECONDS", "1"))
