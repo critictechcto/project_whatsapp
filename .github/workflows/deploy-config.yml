@@ -6,7 +6,8 @@ name: Deploy config
 
 on:
   push:
-    branches: [main]
+    # worker-recovery: checks only (this workflow never deploys).
+    branches: [main, worker-recovery]
     paths:
       - 'backend/pyproject.toml'
       - 'backend/uv.lock'

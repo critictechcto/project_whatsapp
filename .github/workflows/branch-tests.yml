@@ -113,6 +113,62 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 ../.github/scripts/junit_annotations.py junit.xml "Backend tests ${{ matrix.shard }}" backend/
 
+  # A real prefork worker against a real Redis checks the worker watchdog (common/celery_watchdog.py):
+  # it must leave idle, busy and broker-down workers alone and end a stalled one (half-open broker
+  # connections made with iptables) without leaving pool processes behind. The last step only
+  # reports whether Celery/kombu get over a half-open connection by themselves.
+  worker-watchdog:
+    name: Worker watchdog (real broker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: upchatz
+          POSTGRES_PASSWORD: upchatz
+          POSTGRES_DB: upchatz
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U upchatz -d upchatz"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://upchatz:upchatz@localhost:5432/upchatz
+      # 127.0.0.1, not localhost: the iptables rules of the stall scenarios are IPv4.
+      REDIS_URL: redis://127.0.0.1:6379/0
+      DJANGO_SETTINGS_MODULE: tests.worker_watchdog.settings
+      WATCHDOG_CI_REDIS_CONTAINER: ${{ job.services.redis.id }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv python install
+      - run: uv sync --locked
+      - name: Versions
+        run: uv run python -c "import celery, kombu, redis, billiard; print('celery', celery.__version__, 'kombu', kombu.__version__, 'redis-py', redis.__version__, 'billiard', billiard.__version__)"
+      - name: Watchdog scenarios (idle, busy, broker down, stall)
+        run: uv run python -m tests.worker_watchdog.drive idle busy broker-down stall
+      - name: Half-open broker connection without the watchdog (report only)
+        if: ${{ !cancelled() }}
+        run: uv run python -m tests.worker_watchdog.drive halfopen
+
   frontend:
     name: Frontend ${{ matrix.check }}
     runs-on: ubuntu-latest
