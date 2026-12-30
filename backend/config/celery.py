@@ -4,11 +4,16 @@ import os
 
 from celery import Celery
 
+from common import celery_watchdog
+
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.dev")
 
 app = Celery("upchatz")
 app.config_from_object("django.conf:settings", namespace="CELERY")
 app.autodiscover_tasks()
+
+# Ends a worker that stopped consuming so the platform restarts it (no-op outside workers).
+celery_watchdog.connect_signals()
 
 
 def collect_beat_schedule(installed_apps) -> dict:

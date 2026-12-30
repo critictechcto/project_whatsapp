@@ -359,6 +359,26 @@ CELERY_TIMEZONE = TIME_ZONE
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
 CELERY_TASK_ALWAYS_EAGER = False
 
+# Worker watchdog (common/celery_watchdog.py): a thread in the worker's main process that ends the
+# worker (so App Platform restarts it) when messages have waited in its queues for
+# WORKER_WATCHDOG_STALL_SECONDS while it received none, it runs no task inside its time limit and
+# the broker answers. A broker outage never triggers it. Only active in a prefork `celery worker`
+# with a Redis broker; beat, the API and eager mode never start it. Tests turn it off.
+WORKER_WATCHDOG_ENABLED = env.bool("WORKER_WATCHDOG_ENABLED", default=True)
+# 4 minutes of waiting work and no message received. Long tasks don't count (240/300 s limits
+# are covered by the "running task inside its time limit" rule), so this only has to outlast a
+# broker reconnect (seconds). With beat's 5-minute heartbeat a stuck worker is ended within
+# about 10 minutes even when nobody sends anything.
+WORKER_WATCHDOG_STALL_SECONDS = env.float("WORKER_WATCHDOG_STALL_SECONDS", default=240.0)
+WORKER_WATCHDOG_CHECK_SECONDS = env.float("WORKER_WATCHDOG_CHECK_SECONDS", default=30.0)
+WORKER_WATCHDOG_STARTUP_GRACE_SECONDS = env.float(
+    "WORKER_WATCHDOG_STARTUP_GRACE_SECONDS", default=120.0
+)
+# Connect and read timeout of the watchdog's own broker probe (a fresh connection each check).
+WORKER_WATCHDOG_PROBE_TIMEOUT_SECONDS = env.float(
+    "WORKER_WATCHDOG_PROBE_TIMEOUT_SECONDS", default=5.0
+)
+
 # --- Meta / WhatsApp Cloud API --------------------------------------------------------------
 
 META_APP_ID = env("META_APP_ID", default="")
