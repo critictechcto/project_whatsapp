@@ -83,6 +83,13 @@ class RestrictionPause:
 
 
 _ACCOUNT_STATUS = "Check the account status in WhatsApp Manager."
+# UpChatz can't register a number again while it still has it as registered (the WhatsApp page
+# offers "Retry registration" only for failed or pending numbers), so the seller checks it at
+# Meta and contacts us.
+_CHECK_REGISTRATION = (
+    "Check the number's status in WhatsApp Manager and contact us, and we will help you register "
+    "it again."
+)
 # Never per-person codes (131026, 130472, 131049, 131050, 131047) nor 130497 (the recipient's
 # country): those fail one recipient and the campaign goes on.
 RESTRICTION_PAUSES = {
@@ -117,6 +124,37 @@ RESTRICTION_PAUSES = {
         "account",
         "Meta couldn't charge your payment method (error 131042).",
         "Fix the payment method at Meta, or add funds if you pay by UPI.",
+    ),
+    # "Phone number not registered on the WhatsApp Business Platform." UpChatz's own check
+    # (sending.check_phone_number) stops sends from a number it knows isn't registered before
+    # Meta is called, so Meta returns these only while UpChatz still has the number as registered.
+    "133010": RestrictionPause(
+        "number",
+        "Meta says this number isn't registered on WhatsApp any more (error 133010).",
+        _CHECK_REGISTRATION,
+    ),
+    # "Message failed to send due to a phone number registration error."
+    "131045": RestrictionPause(
+        "number",
+        "Meta couldn't send from this number because of a problem with its registration "
+        "(error 131045).",
+        _CHECK_REGISTRATION,
+    ),
+    # "The 555 business phone number used to send the request does not have an approved display
+    # name." Meta's 555 test numbers only; per number.
+    "131037": RestrictionPause(
+        "number",
+        "Meta hasn't approved the display name of this test number, so it can't send yet "
+        "(error 131037).",
+        "Change the number's display name in WhatsApp Manager and wait for Meta to approve it.",
+    ),
+    # "Business Account is in maintenance mode", for example during a throughput upgrade. The
+    # dispatch task retries it first (a TransientError); only the final failure pauses.
+    "131057": RestrictionPause(
+        "account",
+        "Meta is doing maintenance on this WhatsApp Business Account, for example raising its "
+        "sending speed (error 131057).",
+        "Wait a while for Meta to finish.",
     ),
 }
 # Dispatch-time policy failures that mean the contact should be skipped, not counted as failed.
@@ -1016,7 +1054,6 @@ def apply_delivery_update(event) -> bool:
         current = recipient.status
         new = event.status
         occurred_at = event.occurred_at
-        # When the failed message was sent (a webhook's own timestamp may come much later).
         # When the failed message was sent: our own send time when we have it (Meta's webhook
         # timestamps are whole seconds, so they can read earlier than a resume just before).
         attempted_at = recipient.sent_at or occurred_at

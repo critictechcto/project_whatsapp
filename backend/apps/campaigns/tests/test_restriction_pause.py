@@ -1,4 +1,5 @@
-"""Campaigns pause by themselves when Meta restricts the sending number or account."""
+"""Campaigns pause by themselves when Meta restricts the sending number or account, or reports
+another problem that stops every message from it."""
 
 from datetime import timedelta
 
@@ -9,10 +10,16 @@ from apps.campaigns import services, tasks
 from apps.campaigns.factories import CampaignFactory
 from apps.campaigns.models import Campaign, CampaignRecipient
 from apps.inbox.models import Message
-from apps.inbox.tasks import dispatch_message
+from apps.inbox.tasks import MAX_SEND_RETRIES, dispatch_message
 from apps.message_templates.factories import MessageTemplateFactory
 from apps.message_templates.models import MessageTemplate
-from apps.whatsapp.client.errors import AccountRestrictedError, PaymentRequiredError
+from apps.whatsapp.client.errors import (
+    AccountRestrictedError,
+    GraphAPIError,
+    PaymentRequiredError,
+    PhoneRegistrationError,
+    TransientError,
+)
 from apps.whatsapp.factories import PhoneNumberFactory
 from common import events
 
@@ -22,6 +29,9 @@ pytestmark = pytest.mark.django_db
 
 Status = Campaign.Status
 RecipientStatus = CampaignRecipient.Status
+# Approved later than the first five: the number is unregistered (133010, 131045), a test
+# number's display name isn't approved (131037) or the account is in maintenance (131057).
+NEW_CODES = ["133010", "131045", "131037", "131057"]
 
 
 def delivery(recipient, status, *, error_code="", at=None):
@@ -91,7 +101,7 @@ def pauses(monkeypatch):
 # --- Pausing from a failed-status webhook ----------------------------------------------------
 
 
-@pytest.mark.parametrize("code", ["131048", "131064", "131031", "368", "131042"])
+@pytest.mark.parametrize("code", ["131048", "131064", "131031", "368", "131042", *NEW_CODES])
 def test_a_restriction_pauses_the_campaign_and_keeps_untried_customers(
     started, deliver, pauses, code
 ):
@@ -123,14 +133,15 @@ def test_per_person_failures_never_pause(started, deliver, pauses, code):
     assert pauses == []
 
 
-def test_many_failures_make_one_pause_and_one_notice(started, deliver, pauses):
+@pytest.mark.parametrize("code", ["131048", *NEW_CODES])
+def test_many_failures_make_one_pause_and_one_notice(started, deliver, pauses, code):
     campaign = started(4)
     first, second = recipients(campaign, RecipientStatus.QUEUED)
 
-    deliver(delivery(first, "failed", error_code="131048"))
+    deliver(delivery(first, "failed", error_code=code))
     paused_at = reload(campaign).paused_at
-    deliver(delivery(second, "failed", error_code="131048"))
-    deliver(delivery(first, "failed", error_code="131048"))  # retry
+    deliver(delivery(second, "failed", error_code=code))
+    deliver(delivery(first, "failed", error_code=code))  # retry
 
     campaign = reload(campaign)
     assert campaign.status == Status.PAUSED
@@ -152,19 +163,20 @@ def test_paused_batches_send_nothing_more(started, deliver, fake_graph):
 # --- Late and replayed failures --------------------------------------------------------------
 
 
-def test_a_failure_from_before_the_resume_does_not_pause_again(started, deliver, pauses):
+@pytest.mark.parametrize("code", ["131048", *NEW_CODES])
+def test_a_failure_from_before_the_resume_does_not_pause_again(started, deliver, pauses, code):
     campaign = started(6)
     first, second = recipients(campaign, RecipientStatus.QUEUED)
     sent_before = timezone.now()
-    deliver(delivery(first, "failed", error_code="131048"))
+    deliver(delivery(first, "failed", error_code=code))
     services.resume(reload(campaign))
 
     # Meta's failed status for a message sent before the resume arrives late (or is replayed).
     deliver(
-        delivery(second, "failed", error_code="131048", at=sent_before),
+        delivery(second, "failed", error_code=code, at=sent_before),
     )
     deliver(
-        delivery(first, "failed", error_code="131048", at=sent_before),
+        delivery(first, "failed", error_code=code, at=sent_before),
     )
 
     campaign = reload(campaign)
@@ -266,6 +278,83 @@ def test_a_payment_error_at_send_pauses(started, commit, fake_graph):
     assert (campaign.status, campaign.last_error_code) == (Status.PAUSED, "131042")
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        PhoneRegistrationError("Not registered", http_status=400, code=133010),
+        GraphAPIError("Registration error", http_status=400, code=131045),
+        GraphAPIError("Display name not approved", http_status=400, code=131037),
+    ],
+    ids=["133010", "131045", "131037"],
+)
+def test_a_number_error_at_send_pauses_and_resume_sends_only_the_untried(
+    started, commit, fake_graph, pauses, error
+):
+    code = str(error.code)
+    campaign = started(4)
+    queued = recipients(campaign, RecipientStatus.QUEUED)
+    fake_graph.fail("send_message", error, times=len(queued))
+
+    for recipient in queued:
+        with commit():
+            dispatch_message.apply(args=[str(recipient.message_id)], throw=False)
+
+    campaign = reload(campaign)
+    assert campaign.status == Status.PAUSED
+    assert campaign.last_error_code == code
+    assert f"error {code}" in campaign.last_error
+    assert campaign.last_error.endswith("Then resume the campaign.")
+    assert len(fake_graph.calls_to("send_message")) == 2  # not retried
+    assert [r.status for r in recipients(campaign)] == ["failed", "failed", "pending", "pending"]
+    assert len(pauses) == 1
+
+    with commit():
+        services.resume(campaign)
+
+    assert len(fake_graph.calls_to("send_message")) == 4  # two refused, then the two untried
+    assert [r.status for r in recipients(campaign)] == ["failed", "failed", "sent", "sent"]
+    assert reload(campaign).status == Status.COMPLETED
+
+
+def test_maintenance_at_send_is_retried_and_pauses_only_on_the_last_failure(
+    started, commit, fake_graph, pauses
+):
+    campaign = started(4)
+    first, _ = recipients(campaign, RecipientStatus.QUEUED)
+    attempts = MAX_SEND_RETRIES + 1
+    fake_graph.fail(
+        "send_message", TransientError("Maintenance", http_status=500, code=131057), times=attempts
+    )
+
+    with commit():
+        dispatch_message.apply(args=[str(first.message_id)], throw=False)
+
+    assert len(fake_graph.calls_to("send_message")) == attempts
+    assert reload(first).status == RecipientStatus.FAILED
+    assert reload(first).error_code == "131057"
+    campaign = reload(campaign)
+    assert (campaign.status, campaign.last_error_code) == (Status.PAUSED, "131057")
+    assert "maintenance" in campaign.last_error
+    assert len(recipients(campaign, RecipientStatus.PENDING)) == 2
+    assert len(pauses) == 1
+
+
+def test_maintenance_that_ends_during_the_retries_does_not_pause(
+    started, commit, fake_graph, pauses
+):
+    campaign = started(4)
+    first, _ = recipients(campaign, RecipientStatus.QUEUED)
+    fake_graph.fail("send_message", TransientError("Maintenance", code=131057), times=2)
+
+    with commit():
+        dispatch_message.apply(args=[str(first.message_id)], throw=False)
+
+    assert len(fake_graph.calls_to("send_message")) == 3
+    assert reload(first).status == RecipientStatus.SENT
+    assert reload(campaign).status == Status.RUNNING
+    assert pauses == []
+
+
 # --- Other campaigns -------------------------------------------------------------------------
 
 
@@ -323,6 +412,35 @@ def test_an_account_restriction_stops_every_number_of_the_account(
     assert reload(campaign).status == Status.PAUSED
     assert reload(sibling).status == Status.PAUSED
     assert reload(elsewhere).status == Status.RUNNING
+
+
+@pytest.mark.parametrize(
+    ("code", "sibling_pauses"),
+    [("133010", False), ("131045", False), ("131037", False), ("131057", True)],
+)
+def test_new_codes_stop_their_number_or_account_only(
+    started, second_campaign, deliver, number, other_workspace, code, sibling_pauses
+):
+    campaign = started(4)
+    other = second_campaign()
+    sibling = second_campaign(
+        PhoneNumberFactory(waba=number.waba),
+        MessageTemplateFactory(waba=number.waba, status=MessageTemplate.Status.APPROVED),
+    )
+    elsewhere = CampaignFactory(
+        phone_number=PhoneNumberFactory(waba__workspace=other_workspace), status=Status.RUNNING
+    )
+    first, _ = recipients(campaign, RecipientStatus.QUEUED)
+
+    deliver(delivery(first, "failed", error_code=code))
+
+    assert reload(campaign).status == Status.PAUSED
+    assert reload(other).status == Status.PAUSED  # same number
+    assert reload(other).last_error_code == code
+    expected = Status.PAUSED if sibling_pauses else Status.RUNNING
+    assert reload(sibling).status == expected  # another number of the same account
+    assert reload(elsewhere).status == Status.RUNNING
+    assert reload(elsewhere).last_error_code == ""
 
 
 def test_a_failure_from_before_another_campaign_started_does_not_stop_it(
