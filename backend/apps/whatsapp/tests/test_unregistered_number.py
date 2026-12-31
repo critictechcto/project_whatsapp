@@ -36,10 +36,8 @@ def _clear_cache():
 
 @pytest.fixture
 def phone(workspace, fake_graph):
-    """A registered number, last read from Meta on the Cloud API, that Meta no longer has there."""
-    number = PhoneNumberFactory(
-        workspace=workspace, waba__workspace=workspace, platform_type="CLOUD_API"
-    )
+    """A registered number that Meta no longer has on the Cloud API."""
+    number = PhoneNumberFactory(workspace=workspace, waba__workspace=workspace)
     fake_graph.add_phone_number(
         number.waba.waba_id, number.phone_number_id, platform_type="NOT_APPLICABLE"
     )
@@ -283,26 +281,88 @@ def test_the_task_ignores_bad_input(phone, fake_graph, phone_pk, code, attempted
     assert fake_graph.calls_to("get_phone_number") == []
 
 
-@pytest.mark.parametrize("stored", ["NOT_APPLICABLE", "ON_PREMISE", "", "SOMETHING_NEW"])
-def test_a_number_not_last_read_on_the_cloud_api_is_never_marked(phone, report, fake_graph, stored):
-    """Only a change Meta's fresh answer shows counts: a number UpChatz already had stored with
-    another or no platform (never synced, or synced like this while working) is left alone."""
-    PhoneNumber.objects.filter(pk=phone.pk).update(platform_type=stored)
+def test_a_number_the_daily_refresh_already_read_as_not_applicable_is_marked(phone, report):
+    """Deregistered at Meta, stored as NOT_APPLICABLE by the nightly refresh, and a 133010 days
+    later: the number is marked."""
+    tasks.refresh_all_phone_numbers.apply()
+    assert reload(phone).platform_type == "NOT_APPLICABLE"
 
-    report(failure(failed_message(phone), "131045"))
-
-    assert reload(phone).registration_status == Registration.REGISTERED
-    assert fake_graph.calls_to("get_phone_number") == []
-
-
-def test_a_number_last_read_on_the_cloud_api_is_marked_when_meta_now_says_otherwise(phone, report):
-    assert phone.platform_type == "CLOUD_API"
-
-    report(failure(failed_message(phone), "131045"))
+    report(failure(failed_message(phone), "133010"))
 
     phone = reload(phone)
     assert phone.registration_status == Registration.FAILED
-    assert phone.last_error_code == 131045
+    assert phone.last_error_code == 133010
+
+
+def test_a_refresh_between_the_check_and_the_lock_still_marks(
+    phone, report, fake_graph, monkeypatch
+):
+    def refreshed():
+        PhoneNumber.objects.filter(pk=phone.pk).update(
+            platform_type="NOT_APPLICABLE", last_synced_at=timezone.now()
+        )
+
+    _during_the_check(fake_graph, monkeypatch, refreshed)
+
+    report(failure(failed_message(phone), "131045"))
+
+    assert reload(phone).registration_status == Registration.FAILED
+
+
+# --- Proof that the number still works -----------------------------------------------------------
+
+
+def accepted_message(phone, *, sent_at, status=Message.Status.SENT, other_number=False):
+    """An outbound message Meta accepted (it has a wamid) from ``phone`` (or a sibling number)."""
+    number = PhoneNumberFactory(waba=phone.waba) if other_number else phone
+    conversation = ConversationFactory(workspace=phone.workspace, phone_number=number)
+    return MessageFactory(conversation=conversation, status=status, sent_at=sent_at)
+
+
+@pytest.mark.parametrize(
+    "status", [Message.Status.SENT, Message.Status.DELIVERED, Message.Status.READ]
+)
+def test_a_later_message_meta_accepted_means_the_number_works(phone, report, fake_graph, status):
+    failed_at = timezone.now() - timedelta(minutes=10)
+    accepted_message(phone, sent_at=failed_at + timedelta(minutes=1), status=status)
+
+    report(failure(failed_message(phone, sent_at=failed_at), "133010"))
+
+    assert reload(phone).registration_status == Registration.REGISTERED
+    assert fake_graph.calls_to("get_phone_number") == []  # no need to ask Meta
+
+
+def test_a_message_meta_accepts_during_the_check_means_the_number_works(
+    phone, report, fake_graph, monkeypatch
+):
+    failed_at = timezone.now() - timedelta(minutes=10)
+    _during_the_check(
+        fake_graph, monkeypatch, lambda: accepted_message(phone, sent_at=timezone.now())
+    )
+
+    report(failure(failed_message(phone, sent_at=failed_at), "133010"))
+
+    assert len(fake_graph.calls_to("get_phone_number")) == 1
+    assert reload(phone).registration_status == Registration.REGISTERED  # re-checked under lock
+
+
+@pytest.mark.parametrize("which", ["failed_later", "accepted_before", "other_number", "no_wamid"])
+def test_messages_that_prove_nothing_dont_stop_the_mark(phone, report, which):
+    failed_at = timezone.now() - timedelta(minutes=10)
+    later = failed_at + timedelta(minutes=1)
+    if which == "failed_later":  # Meta accepted it, then reported it failed
+        accepted_message(phone, sent_at=later, status=Message.Status.FAILED)
+    elif which == "accepted_before":
+        accepted_message(phone, sent_at=failed_at - timedelta(minutes=1))
+    elif which == "other_number":
+        accepted_message(phone, sent_at=later, other_number=True)
+    else:
+        message = accepted_message(phone, sent_at=later)
+        Message.objects.filter(pk=message.pk).update(wamid=None)
+
+    report(failure(failed_message(phone, sent_at=failed_at), "133010"))
+
+    assert reload(phone).registration_status == Registration.FAILED
 
 
 def test_an_active_account_without_a_token_is_left_alone(phone, report, fake_graph):

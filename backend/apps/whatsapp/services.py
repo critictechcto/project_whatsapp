@@ -471,7 +471,9 @@ UNREGISTERED_ERROR_CODES = frozenset({"133010", "131045"})
 # the Cloud API confirm the error; CLOUD_API, an unknown value or no value changes nothing. Meta
 # doesn't document which of them a deregistered number shows.
 UNREGISTERED_PLATFORMS = frozenset({"NOT_APPLICABLE", "ON_PREMISE"})
-CLOUD_API_PLATFORM = "CLOUD_API"
+# A message accepted after a failure is created at most this long before it is sent (dispatch
+# retries take minutes): bounds the proof query to the (workspace, created_at) index.
+ACCEPTED_SINCE_LOOKBACK = timedelta(hours=1)
 UNREGISTERED_BY_META = (
     "Meta says this number isn't registered on WhatsApp any more. Choose Retry registration in "
     "the number's menu to register it again."
@@ -495,18 +497,35 @@ def _sent_before_registration(stored: Any, attempted_at: datetime) -> bool:
 def may_mark_unregistered(phone: PhoneNumber, attempted_at: datetime) -> bool:
     """Whether a 133010/131045 failure of a message sent at ``attempted_at`` may still mark
     ``phone`` failed: it is registered (not failed, pending or deregistered), not shared with the
-    WhatsApp Business app, its account is connected, nothing re-registered it since, and the
-    platform UpChatz last read from Meta is the Cloud API. A number already stored with another or
-    no platform is never marked: Meta's fresh answer couldn't show a change on it."""
+    WhatsApp Business app, its account is connected, nothing re-registered it since, and Meta
+    hasn't accepted a message from it since (proof that it still works)."""
     waba = phone.waba
     return (
         phone.registration_status == PhoneNumber.RegistrationStatus.REGISTERED
         and not phone.is_coexistence
-        and (phone.platform_type or "").strip().upper() == CLOUD_API_PLATFORM
         and waba.status != WhatsAppBusinessAccount.Status.DISCONNECTED
         and bool(waba.access_token)
         and not _sent_before_registration(phone.registration_attempts, attempted_at)
+        and not accepted_since(phone, attempted_at)
     )
+
+
+def accepted_since(phone: PhoneNumber, attempted_at: datetime) -> bool:
+    """Whether Meta accepted an outbound message from ``phone`` (it has a wamid and is sent,
+    delivered or read) sent after ``attempted_at``. An existence check bounded by the
+    (workspace, created_at) index; a message that failed later doesn't count."""
+    from apps.inbox.models import Message
+
+    Status = Message.Status
+    return Message.objects.filter(
+        workspace_id=phone.workspace_id,
+        created_at__gte=attempted_at - ACCEPTED_SINCE_LOOKBACK,
+        conversation__phone_number_id=phone.pk,
+        direction=Message.Direction.OUTBOUND,
+        wamid__isnull=False,
+        status__in=(Status.SENT, Status.DELIVERED, Status.READ),
+        sent_at__gt=attempted_at,
+    ).exists()
 
 
 def meta_shows_unregistered(phone: PhoneNumber, client: GraphClient | None = None) -> bool:

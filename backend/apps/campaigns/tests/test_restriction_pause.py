@@ -604,8 +604,6 @@ def test_an_unregistered_number_pauses_shows_retry_and_resume_waits_for_registra
     marks it failed (so the WhatsApp page offers Retry registration), and resume is refused with
     the existing not-registered error until the seller's Retry registration succeeds. Then the
     campaign resumes and sends only the customers not tried yet."""
-    # Last read from Meta on the Cloud API; Meta's data now says otherwise.
-    PhoneNumber.objects.filter(pk=number.pk).update(platform_type="CLOUD_API")
     fake_graph.add_phone_number(
         number.waba.waba_id, number.phone_number_id, platform_type="NOT_APPLICABLE"
     )
