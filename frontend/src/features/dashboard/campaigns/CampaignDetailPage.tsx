@@ -218,15 +218,16 @@ function lastErrorCode(text: string): string | null {
   return code && failureCodeInfo(code) ? code : null
 }
 
-/** Meta codes that pause campaigns on the number or account (docs/contracts/messaging-limits.md). */
-const RESTRICTION_CODES = new Set(['131048', '131064', '131031', '368', '131042'])
+/** Meta codes that pause campaigns on the number or account (docs/contracts/messaging-limits.md): restrictions,
+ * payment, registration (133010, 131045), a test number's display name (131037) and maintenance (131057). */
+const RESTRICTION_CODES = new Set(['131048', '131064', '131031', '368', '131042', '133010', '131045', '131037', '131057'])
 
 function isRestriction(code: string) {
   return RESTRICTION_CODES.has(code)
 }
 
 function noticeTitle(status: Campaign['status'], code: string | null): string {
-  if (status === 'paused') return code && isRestriction(code) ? 'Paused because Meta restricted sending' : 'Sending paused'
+  if (status === 'paused') return code && isRestriction(code) ? 'Paused because of a problem Meta reported' : 'Sending paused'
   if (status === 'failed') return 'Campaign stopped'
   return code && isRestriction(code) ? 'Meta stopped some messages' : 'Meta held back some messages'
 }

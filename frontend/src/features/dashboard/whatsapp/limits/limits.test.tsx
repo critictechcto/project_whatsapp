@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { ids, seedWaba } from '../../../../mocks/seed'
 import { renderDashboard, signIn } from '../../../../test/render'
-import { campaignIds } from '../../campaigns/mockState'
+import { campaignIds, findCampaign } from '../../campaigns/mockState'
 import { whatsappState } from '../mockState'
 import { audienceExceedsRoom, portfolioForNumber, type MessagingLimitPortfolio } from './api'
 import { freesUpSentence, limitHeadline, usedShare } from './copy'
@@ -211,7 +211,7 @@ describe('messaging limit elsewhere', () => {
     signIn()
     renderDashboard(`/app/w/${ids.sharmaSweets}/campaigns/${campaignIds.weekendCombo}`)
 
-    expect(await screen.findByText('Paused because Meta restricted sending')).toBeInTheDocument()
+    expect(await screen.findByText('Paused because of a problem Meta reported')).toBeInTheDocument()
     // The reason shows in the paused notice and again elsewhere on the page.
     expect(
       screen.getAllByText(/Meta limited sending from this number \(error 131048\)/).length,
@@ -220,5 +220,25 @@ describe('messaging limit elsewhere', () => {
     const links = screen.getAllByRole('link', { name: /See why and what to do about .*131048/ })
     expect(links[0]).toHaveAttribute('href', 'https://upchatz.com/help/message-not-delivered/#code-131048')
     expect(screen.getByRole('button', { name: 'Resume' })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['133010', "Meta says this number isn't registered on WhatsApp any more (error 133010)."],
+    ['131045', "Meta couldn't send from this number because of a problem with its registration (error 131045)."],
+    ['131037', "Meta hasn't approved the display name of this test number, so it can't send yet (error 131037)."],
+    ['131057', 'Meta is doing maintenance on this WhatsApp Business Account, for example raising its sending speed (error 131057).'],
+  ])('uses the same title for a campaign paused for error %s', async (code, what) => {
+    const record = findCampaign(ids.sharmaSweets, campaignIds.weekendCombo)!
+    record.campaign.last_error_code = code
+    record.campaign.last_error = `${what} UpChatz paused the campaign so the customers not sent yet aren't missed. Then resume the campaign.`
+    signIn()
+    renderDashboard(`/app/w/${ids.sharmaSweets}/campaigns/${campaignIds.weekendCombo}`)
+
+    expect(await screen.findByText('Paused because of a problem Meta reported')).toBeInTheDocument()
+    expect(screen.queryByText('Paused because Meta restricted sending')).not.toBeInTheDocument()
+    expect(screen.getByText(/Customers already tried are not sent again/)).toBeInTheDocument()
+    const links = screen.getAllByRole('link', { name: new RegExp(`See why and what to do about .*${code}`) })
+    const anchor = code === '131045' ? 'code-133010' : `code-${code}`
+    expect(links[0]).toHaveAttribute('href', `https://upchatz.com/help/message-not-delivered/#${anchor}`)
   })
 })

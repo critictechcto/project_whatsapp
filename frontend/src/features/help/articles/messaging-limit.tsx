@@ -3,8 +3,8 @@
 // (developers.facebook.com/documentation/business-messaging/whatsapp/messaging-limits: unique users
 // outside a customer service window in a moving 24 hours, per business portfolio, 250 → 2,000 →
 // 10,000 → 100,000 → unlimited, the scaling paths to 2,000 and automatic scaling), Meta's error code
-// reference (131048, 131064, 131049; no code is documented for going over the limit), and UpChatz's own
-// estimate and auto-pause (docs/contracts/messaging-limits.md).
+// reference (131048, 131064, 131049 and the other pause codes; no code is documented for going over
+// the limit), and UpChatz's own estimate and auto-pause (docs/contracts/messaging-limits.md).
 import { site } from '../../../config/site'
 import { Callout } from '../components/Callout'
 import { GuideLink, GuideSection, List, Ui } from '../components/prose'
@@ -125,10 +125,13 @@ export default function MessagingLimit() {
           </li>
         </List>
         <p>
-          When Meta reports one of these, or a restriction or payment problem on the account (131031, 368, 131042), during a
-          campaign, {site.name} pauses the campaign by itself and says why. Customers not sent yet stay in the campaign, and
-          customers whose message failed aren’t sent again. Other running campaigns on the same number, or the same account,
-          pause too. Fix the cause, then press <Ui>Resume</Ui> on the campaign: {site.name} never resumes by itself.
+          {site.name} pauses a campaign by itself and says why when Meta reports one of these during it. The same happens for a
+          restriction or payment problem on the account (131031, 368, 131042), a number that isn’t registered any more
+          (133010, 131045), a test number whose display name isn’t approved (131037), or maintenance on the account (131057).
+          For maintenance, {site.name} first tries the message again a few times. Customers not sent yet stay in the
+          campaign, and customers whose message failed aren’t sent again. Other running campaigns on the same number, or the
+          same account, pause too. Fix the cause, then press <Ui>Resume</Ui> on the campaign: {site.name} never resumes by
+          itself.
         </p>
       </GuideSection>
 

@@ -35,6 +35,19 @@ describe('failure code list', () => {
     for (const code of earlier) expect(failureCodeInfo(code), code).toBeDefined()
   })
 
+  it('says that the codes which pause campaigns pause them', () => {
+    // docs/contracts/messaging-limits.md: number- or account-level codes pause running campaigns.
+    for (const code of ['131048', '131064', '131031', '131042', '133010', '131045', '131037', '131057']) {
+      expect(failureCodeInfo(code)?.explanation, code).toMatch(/campaigns (on this (number|account) )?pause/i)
+    }
+    expect(failureHelpAnchor('131037')).toBe('code-131037')
+    expect(failureHelpAnchor('131045')).toBe('code-133010')
+    // Per-person codes never pause a campaign.
+    for (const code of ['131026', '130472', '131049', '131050', '131047']) {
+      expect(failureCodeInfo(code)?.explanation, code).not.toMatch(/pause/i)
+    }
+  })
+
   it('words the outcome: not delivered, not sent, or not confirmed', () => {
     expect(failureSummary(failureCodeInfo('131026')!)).toBe("Not delivered: the number isn't on WhatsApp or can't get messages.")
     expect(failureSummary(failureCodeInfo('plan_ended')!)).toBe('Not sent: your plan had ended')
