@@ -2,6 +2,7 @@ import { MessageSquare } from 'lucide-react'
 import { useState } from 'react'
 import { EmptyState, LazyTrendChart, Table, type Column } from '../../../../components/app'
 import { cn } from '../../../../lib/cn'
+import { FailureHelpLink } from '../../help/FailureHelpLink'
 import { useMessagesReport } from '../api'
 import { categoryLabel, failureLabel, formatNumber, formatRate, isKnownFailureCode, NOT_SENT_CODES, sourceLabel } from '../format'
 import { formatDayLabel, formatRangeLabel } from '../range'
@@ -156,6 +157,7 @@ export function MessagesReport({ range }: { range: DateRange }) {
                 <div className="min-w-0 flex-1">
                   <p className="text-sm text-ink">{failureLabel(row.error_code)}</p>
                   {row.error_code && isKnownFailureCode(row.error_code) && !NOT_SENT_CODES.has(row.error_code) && <p className="font-mono text-[12px] text-muted">Code {row.error_code}</p>}
+                  <FailureHelpLink code={row.error_code} reason={failureLabel(row.error_code)} className="mt-0.5" />
                 </div>
                 <div className="flex items-center gap-3 sm:w-64">
                   <ShareBar value={row.count} max={failureMax} tone="signal" />

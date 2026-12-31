@@ -4,9 +4,11 @@ import { Link, useParams } from 'react-router'
 import { api, unwrap } from '../../../api/client'
 import { errorMessage, isApiError } from '../../../api/errors'
 import { Button, buttonClasses, EmptyState, PageHeader, PageSpinner, StatusBadge, useToast } from '../../../components/app'
+import { failureCodeInfo } from '../../../components/app/whatsapp/failureCodes'
 import { formatDateTime, timeZoneName } from '../../../lib/datetime'
 import { useWorkspace } from '../../../lib/workspace'
 import { useEmailVerification } from '../auth/emailVerification'
+import { FailureHelpLink } from '../help/FailureHelpLink'
 import { EmailVerificationNotice } from '../auth/EmailVerificationNotice'
 import { campaignKeys, storeCampaign, useCampaign, useCampaignProgress, type Campaign } from './api'
 import { campaignError, type FriendlyError } from './campaignErrors'
@@ -148,6 +150,11 @@ export function CampaignDetailPage() {
       {data.last_error && (data.status === 'paused' || data.status === 'failed') && (
         <Notice tone="warning" title={data.status === 'paused' ? 'Sending paused' : 'Campaign stopped'}>
           {data.last_error}
+          {lastErrorCode(data.last_error) && (
+            <span className="mt-1 block">
+              <FailureHelpLink code={lastErrorCode(data.last_error)} reason={data.last_error} />
+            </span>
+          )}
         </Notice>
       )}
 
@@ -194,4 +201,10 @@ export function CampaignDetailPage() {
       </ConfirmDialog>
     </div>
   )
+}
+
+/** A Meta code named in a campaign's last error ("… (error 131049) …"), when the shared list knows it. */
+function lastErrorCode(text: string): string | null {
+  const code = /\b(1\d{5})\b/.exec(text)?.[1]
+  return code && failureCodeInfo(code) ? code : null
 }

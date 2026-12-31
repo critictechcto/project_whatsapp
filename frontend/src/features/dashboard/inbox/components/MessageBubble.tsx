@@ -8,6 +8,7 @@ import { isInteractiveMessage, toOrderCart, type InteractiveMessage, type OrderC
 import { OrderCartPreview } from '../../../../components/app/whatsapp/OrderCartPreview'
 import { WhatsAppText, type DeliveryStatus } from '../../../../components/app/whatsapp/WhatsAppMessagePreview'
 import { cn } from '../../../../lib/cn'
+import { FailureHelpLink } from '../../help/FailureHelpLink'
 import { formatBytes, type ConversationNote, type Message, type MessageReply, type MessageType } from '../api'
 import { downloadMessageMedia, useMediaObjectUrl } from '../hooks/misc'
 import type { OutboxEntry } from '../hooks/thread'
@@ -361,6 +362,9 @@ function DeliveryFailure({ message }: { message: Message }) {
         {message.error_code && !error.notSent && <span className="font-mono"> ({message.error_code})</span>}
       </p>
       {error.action && <p className="mt-0.5 text-ink-2">{error.action}</p>}
+      <p className="mt-0.5">
+        <FailureHelpLink code={message.error_code} reason={error.summary} />
+      </p>
     </>
   )
 }

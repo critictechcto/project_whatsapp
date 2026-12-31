@@ -329,7 +329,7 @@ function build(): CampaignRecord[] {
         step('delivered'),
         step('delivered'),
         step('failed', '131049'),
-        step('failed', '131049'),
+        step('failed', '130472'),
       ],
     },
     {

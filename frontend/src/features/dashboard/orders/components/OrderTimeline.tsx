@@ -6,6 +6,7 @@ import { describeDeliveryError } from '../../../../components/app/whatsapp/deliv
 import { cn } from '../../../../lib/cn'
 import { formatDateTime } from '../../../../lib/datetime'
 import { useWorkspace } from '../../../../lib/workspace'
+import { FailureHelpLink } from '../../help/FailureHelpLink'
 import { useNotificationStatusUpdates, useOrderEvents, type EventType, type Order, type OrderEvent } from '../api'
 import { eventActor, eventTitle } from '../labels'
 import { Notice } from './Notice'
@@ -56,6 +57,9 @@ function UndeliveredHint({ code }: { code: string }) {
         {code && !notSent && <span className="ml-1 font-mono text-[11px]">({code})</span>}
       </p>
       {action && <p className="text-ink-2">{action}</p>}
+      <p className="mt-0.5">
+        <FailureHelpLink code={code} reason={summary} />
+      </p>
     </div>
   )
 }

@@ -236,6 +236,10 @@ describe('analytics page', () => {
     const reasons = await screen.findByRole('list', { name: 'Failure reasons' }, slow)
     expect(within(reasons).getByText(failureLabel('131026'))).toBeInTheDocument()
     expect(within(reasons).getByText('Code 131026')).toBeInTheDocument()
+    expect(within(reasons).getByRole('link', { name: /See why and what to do about .*on WhatsApp.*131026/ })).toHaveAttribute(
+      'href',
+      'https://upchatz.com/help/message-not-delivered/#code-131026',
+    )
 
     await user.click(screen.getByRole('tab', { name: 'Campaigns' }))
     const link = await screen.findByRole('link', { name: 'Monsoon offer' }, slow)

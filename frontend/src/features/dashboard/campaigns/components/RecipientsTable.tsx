@@ -6,6 +6,7 @@ import { EmptyState, StatusBadge, statusInfo, Table, Tabs, type Column, type Tab
 import { describeDeliveryError } from '../../../../components/app/whatsapp/deliveryError'
 import { formatDateTime } from '../../../../lib/datetime'
 import { useWorkspace } from '../../../../lib/workspace'
+import { FailureHelpLink } from '../../help/FailureHelpLink'
 import { campaignKeys, recipientStatuses, type CampaignRecipient, type CampaignStatus, type RecipientStatus } from '../api'
 import { recipientDetail } from '../recipientText'
 import { Notice } from './Notice'
@@ -46,11 +47,15 @@ export function RecipientsTable({ campaignId, campaignStatus }: { campaignId: st
       className: 'min-w-56',
       cell: (recipient) => {
         const detail = recipientDetail(recipient)
+        const failure = recipient.status === 'failed' && recipient.error_code ? describeDeliveryError(recipient.error_code) : null
         return detail ? (
           <span className="text-[13px] leading-5 text-ink-2">
             {detail}
-            {recipient.error_code && !describeDeliveryError(recipient.error_code).notSent && (
-              <span className="ml-1.5 font-mono text-[11.5px] text-muted">({recipient.error_code})</span>
+            {failure && !failure.notSent && <span className="ml-1.5 font-mono text-[11.5px] text-muted">({recipient.error_code})</span>}
+            {failure && (
+              <span className="mt-1 block">
+                <FailureHelpLink code={recipient.error_code} reason={failure.summary} />
+              </span>
             )}
           </span>
         ) : (

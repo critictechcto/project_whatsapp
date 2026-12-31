@@ -156,6 +156,9 @@ describe('campaign report', () => {
     renderDashboard(`${base}/${campaignIds.monsoon}`)
     expect(await screen.findByText(/quality rating Meta reports/)).toBeInTheDocument()
     expect(await screen.findAllByText(/per-user marketing limit/)).not.toHaveLength(0)
+    const links = await screen.findAllByRole('link', { name: /See why and what to do about .*131049/ })
+    expect(links).not.toHaveLength(0)
+    for (const link of links) expect(link).toHaveAttribute('href', 'https://upchatz.com/help/message-not-delivered/#code-131049')
   })
 })
 

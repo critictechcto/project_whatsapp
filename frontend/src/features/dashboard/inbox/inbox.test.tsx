@@ -357,6 +357,10 @@ describe('commerce messages', () => {
     const confirmation = await findMessageRow(inboxMockIds.kabirConfirmation)
     expect(within(confirmation).getByText('Not delivered: there is a problem with your payment method at Meta.')).toBeInTheDocument()
     expect(within(confirmation).getByText(/Add or update the payment method in WhatsApp Manager/)).toBeInTheDocument()
+    expect(within(confirmation).getByRole('link', { name: /See why and what to do about .*payment method at Meta.*131042/ })).toHaveAttribute(
+      'href',
+      'https://upchatz.com/help/message-not-delivered/#code-131042',
+    )
     expect(within(confirmation).getByRole('link', { name: 'View order' })).toBeInTheDocument()
   })
 
