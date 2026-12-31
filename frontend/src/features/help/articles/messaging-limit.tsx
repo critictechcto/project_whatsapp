@@ -126,10 +126,9 @@ export default function MessagingLimit() {
         </List>
         <p>
           {site.name} pauses a campaign by itself and says why when Meta reports one of these during it. The same happens for a
-          restriction or payment problem on the account (131031, 368, 131042), a number that isn’t registered any more
+          restriction or payment problem on the account (131031, 368, 131042), a problem with the number’s registration
           (133010, 131045), a test number whose display name isn’t approved (131037), or maintenance on the account (131057).
-          For maintenance, {site.name} first tries the message again a few times. Customers not sent yet stay in the
-          campaign, and customers whose message failed aren’t sent again. Other running campaigns on the same number, or the
+          Customers not sent yet stay in the campaign, and customers whose message failed aren’t sent again. Other running campaigns on the same number, or the
           same account, pause too. Fix the cause, then press <Ui>Resume</Ui> on the campaign: {site.name} never resumes by
           itself.
         </p>

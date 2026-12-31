@@ -8,6 +8,7 @@
 // (…/whatsapp/support/experiments), the address messages page (…/messages/address-messages/) and the
 // pricing page (…/whatsapp/pricing). UpChatz's own codes: apps.inbox.sending and campaigns.tasks.
 import { failureCodes, type FailureCode } from '../../components/app/whatsapp/failureCodes'
+import { site } from '../../config/site'
 
 export type FailureGroupId =
   | 'customer'
@@ -264,7 +265,7 @@ export const failureSections: FailureSection[] = [
     group: 'your-account',
     means: 'Meta says your number isn’t registered to send messages on the WhatsApp Business Platform. When UpChatz already knows the number isn’t ready before sending, it shows Not sent instead.',
     why: 'For example, connecting didn’t finish, or the number was removed, deleted or registered somewhere else at Meta.',
-    todo: 'If UpChatz shows Not sent, open the WhatsApp page and finish connecting the number. If Meta reported the code, check the number’s status in WhatsApp Manager and contact us, and we will help you register it again. For 133010 and 131045, UpChatz pauses your running campaigns on this number, so the customers not sent yet aren’t missed. Resume them once the number is registered again.',
+    todo: `If UpChatz shows Not sent, open the WhatsApp page and finish connecting the number. If Meta reported the code, check the number’s status in WhatsApp Manager and contact us at ${site.email.support}; we’ll help you get it sending again. For 133010 and 131045, UpChatz pauses your running campaigns on this number, so the customers not sent yet aren’t missed. Resume them once the number can send again.`,
     resend: { answer: 'no', text: 'Not until the number is registered again.' },
     who: ['you'],
     guide: { slug: 'connect-whatsapp-number' },
@@ -423,7 +424,7 @@ export const failureSections: FailureSection[] = [
     group: 'meta-problem',
     means: 'Meta is working on your Messaging account (on some screens: WhatsApp Business Account).',
     why: 'For example, Meta may be raising how fast your number can send.',
-    todo: 'Wait, then try again later. UpChatz tries a message again a few times by itself. If it still fails, UpChatz pauses your running campaigns on this account, so the customers not sent yet aren’t missed. Resume them after a while.',
+    todo: 'Wait, then try again later. UpChatz pauses your running campaigns on this account when Meta reports this code, so the customers not sent yet aren’t missed. Resume them after a while. If Meta is still working on it, they pause again.',
     resend: { answer: 'wait', text: 'Later, when the work is done.' },
     who: ['wait'],
   },

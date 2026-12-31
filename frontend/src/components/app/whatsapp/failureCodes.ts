@@ -186,7 +186,7 @@ export const failureCodes: readonly FailureCode[] = [
     codes: ['133010', '131045', '33'],
     anchor: 'code-133010',
     reason: "your number isn't registered for sending",
-    explanation: "Meta says the number isn't registered any more. Check it in WhatsApp Manager and contact us. For 133010 and 131045, running campaigns pause.",
+    explanation: "Meta reports a problem with this number's registration. Check it in WhatsApp Manager and contact us. For 133010 and 131045, campaigns on this number pause.",
   },
   {
     codes: ['131037'],
@@ -224,7 +224,7 @@ export const failureCodes: readonly FailureCode[] = [
     codes: ['131057'],
     anchor: 'code-131057',
     reason: 'your WhatsApp Business Account is in maintenance',
-    explanation: 'Meta is working on the account, for example raising its sending speed. If retries fail, running campaigns on this account pause until you resume them.',
+    explanation: 'Meta is working on the account, for example raising its sending speed. Running campaigns on this account pause until you resume them.',
   },
   // Stopped by UpChatz before it reached WhatsApp (apps.inbox.sending, campaigns.tasks).
   {
