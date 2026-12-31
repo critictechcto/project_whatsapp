@@ -53,6 +53,23 @@ describe('WhatsApp', () => {
     expect(screen.getByRole('button', { name: 'Actions for +91 98290 11223' })).toBeInTheDocument()
   })
 
+  it('offers Retry registration once Meta confirmed the number is not registered (133010)', async () => {
+    signIn()
+    const seeded = whatsappState().numbers.find((number) => number.workspace_id === ids.sharmaSweets)!
+    // What the backend writes after Meta's 133010 and its own check of the number with Meta.
+    Object.assign(seeded, {
+      registration_status: 'failed',
+      last_error: "Meta says this number isn't registered on WhatsApp any more. Choose Retry registration in the number's menu to register it again.",
+      last_error_code: 133010,
+    })
+    const { user } = renderDashboard(`/app/w/${ids.sharmaSweets}/whatsapp`)
+
+    expect((await screen.findAllByText(/isn't registered on WhatsApp any more/)).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'Enter the two-step PIN' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: `Actions for ${seeded.display_phone_number}` }))
+    expect(await screen.findByRole('menuitem', { name: 'Retry registration' })).toBeInTheDocument()
+  })
+
   it('connects a number with Embedded Signup and follows setup to completion', async () => {
     signIn()
     const { user } = renderDashboard(`/app/w/${ids.kaveriClinic}/whatsapp`)

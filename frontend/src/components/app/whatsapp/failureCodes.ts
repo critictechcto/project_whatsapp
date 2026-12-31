@@ -186,7 +186,7 @@ export const failureCodes: readonly FailureCode[] = [
     codes: ['133010', '131045', '33'],
     anchor: 'code-133010',
     reason: "your number isn't registered for sending",
-    explanation: "Meta reports a problem with this number's registration. Check it in WhatsApp Manager and contact us. For 133010 and 131045, campaigns on this number pause.",
+    explanation: "Meta reports a problem with this number's registration. If it shows Failed on the WhatsApp page, retry there. Campaigns on this number pause (133010, 131045).",
   },
   {
     codes: ['131037'],
