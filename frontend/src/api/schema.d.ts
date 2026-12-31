@@ -2295,6 +2295,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/whatsapp/messaging-limits/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Under Meta's current rules a business portfolio can message a limited number of unique customers outside a customer service window in a moving 24 hours. Meta has no API for how much is used, so `used` and `remaining` are estimates counted from this workspace's template messages only. */
+        get: operations["whatsapp_messaging_limits_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/whatsapp/phone-numbers/": {
         parameters: {
             query?: never;
@@ -4298,6 +4315,79 @@ export interface components {
          * @enum {string}
          */
         MessageTypeEnum: "text" | "image" | "video" | "audio" | "document" | "sticker" | "location" | "contacts" | "interactive" | "button" | "reaction" | "template" | "order" | "unsupported";
+        MessagingLimitFreesUp: {
+            /**
+             * Format: date-time
+             * @description End of an hour from now. `count` customers' 24 hours end before this time.
+             */
+            until: string;
+            count: number;
+        };
+        /**
+         * @description * `ok` - ok
+         *     * `nearly_used` - nearly_used
+         *     * `used_up` - used_up
+         *     * `unlimited` - unlimited
+         *     * `unknown` - unknown
+         * @enum {string}
+         */
+        MessagingLimitLevelEnum: "ok" | "nearly_used" | "used_up" | "unlimited" | "unknown";
+        MessagingLimitNumber: {
+            /** Format: uuid */
+            id: string;
+            display_phone_number: string;
+            verified_name: string;
+        };
+        MessagingLimitPortfolio: {
+            /** @description The business portfolio id, or `waba:<account id>` when Meta gave none. */
+            key: string;
+            /** @description Meta business portfolio id; null when unknown. */
+            business_id: string | null;
+            /** @description Meta's tier string, e.g. `TIER_250`; null when unknown. */
+            limit_tier: string | null;
+            /** @description Customers per moving 24 hours; null when unlimited or unknown. */
+            limit: number | null;
+            limit_state: components["schemas"]["MessagingLimitStateEnum"];
+            /** @description Estimate: customers messaged from this workspace outside a customer service window in the last 24 hours. */
+            used: number;
+            /** @description Estimate; null when unlimited or unknown. */
+            remaining: number | null;
+            /**
+             * @description `nearly_used` from 80% of the limit, `used_up` at the limit.
+             *
+             *     * `ok` - ok
+             *     * `nearly_used` - nearly_used
+             *     * `used_up` - used_up
+             *     * `unlimited` - unlimited
+             *     * `unknown` - unknown
+             */
+            level: components["schemas"]["MessagingLimitLevelEnum"];
+            /**
+             * Format: date-time
+             * @description When the limit was last read from Meta.
+             */
+            limit_synced_at: string | null;
+            /**
+             * Format: date-time
+             * @description When the first counted customer's 24 hours end.
+             */
+            next_frees_up_at: string | null;
+            frees_up: components["schemas"]["MessagingLimitFreesUp"][];
+            numbers: components["schemas"]["MessagingLimitNumber"][];
+        };
+        /**
+         * @description * `known` - known
+         *     * `unlimited` - unlimited
+         *     * `unknown` - unknown
+         * @enum {string}
+         */
+        MessagingLimitStateEnum: "known" | "unlimited" | "unknown";
+        MessagingLimits: {
+            /** Format: date-time */
+            generated_at: string;
+            /** @description Empty when no number is connected. */
+            portfolios: components["schemas"]["MessagingLimitPortfolio"][];
+        };
         MetaCatalog: {
             /** Format: uuid */
             readonly id: string;
@@ -11269,6 +11359,28 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    whatsapp_messaging_limits_retrieve: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessagingLimits"];
+                };
             };
         };
     };

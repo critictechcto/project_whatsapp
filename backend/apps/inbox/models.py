@@ -221,6 +221,13 @@ class Message(TenantScopedModel):
             models.Index(fields=["conversation", "created_at"], name="inbox_msg_conv_created_idx"),
             # Analytics reports aggregate a workspace's messages by created_at.
             models.Index(fields=["workspace", "created_at"], name="inbox_msg_ws_created_idx"),
+            # The messaging limit estimate (``apps.whatsapp.usage``): template messages Meta
+            # accepted, by send time.
+            models.Index(
+                fields=["workspace", "sent_at"],
+                condition=Q(direction="outbound", type="template", wamid__isnull=False),
+                name="inbox_msg_tmpl_sent_idx",
+            ),
         ]
 
     def __str__(self) -> str:

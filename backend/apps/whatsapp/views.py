@@ -10,10 +10,11 @@ from common.routers import UUID_LOOKUP_REGEX
 from common.schema import EMAIL_NOT_VERIFIED_403
 from common.tenancy import WorkspaceScopedAPIView, WorkspaceScopedGenericViewSet
 
-from . import services
+from . import services, usage
 from .models import PhoneNumber, WhatsAppBusinessAccount
 from .serializers import (
     EmbeddedSignupSerializer,
+    MessagingLimitsSerializer,
     PhoneNumberSerializer,
     RetryRegistrationSerializer,
     SignupConfigSerializer,
@@ -56,6 +57,29 @@ class SignupConfigView(WorkspaceScopedAPIView):
             }
         ).data
         return Response(body)
+
+
+class MessagingLimitsView(WorkspaceScopedAPIView):
+    """Estimated use of Meta's messaging limit, per business portfolio (every plan, viewer and
+    up). An estimate from this workspace's own messages: see docs/contracts/messaging-limits.md.
+    Cached for a minute."""
+
+    queryset = PhoneNumber.objects.all()
+    serializer_class = MessagingLimitsSerializer
+    read_role = Role.VIEWER
+
+    @extend_schema(
+        responses={200: MessagingLimitsSerializer},
+        description=(
+            "Under Meta's current rules a business portfolio can message a limited number of "
+            "unique customers outside a customer service window in a moving 24 hours. Meta has "
+            "no API for how much is used, so `used` and `remaining` are estimates counted from "
+            "this workspace's template messages only."
+        ),
+    )
+    def get(self, request):
+        report = usage.messaging_limits(self.workspace)
+        return Response(MessagingLimitsSerializer(report).data)
 
 
 class EmbeddedSignupView(WorkspaceScopedAPIView):

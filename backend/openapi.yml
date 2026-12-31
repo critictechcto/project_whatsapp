@@ -6083,6 +6083,32 @@ paths:
         '403':
           description: '`insufficient_role`, or `email_not_verified`: the signed-in
             user must confirm their email first (`User.email_verification_required`)'
+  /api/v1/whatsapp/messaging-limits/:
+    get:
+      operationId: whatsapp_messaging_limits_retrieve
+      description: Under Meta's current rules a business portfolio can message a limited
+        number of unique customers outside a customer service window in a moving 24
+        hours. Meta has no API for how much is used, so `used` and `remaining` are
+        estimates counted from this workspace's template messages only.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      tags:
+      - whatsapp
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagingLimits'
+          description: ''
   /api/v1/whatsapp/phone-numbers/:
     get:
       operationId: whatsapp_phone_numbers_list
@@ -10954,6 +10980,145 @@ components:
         * `template` - template
         * `order` - order
         * `unsupported` - unsupported
+    MessagingLimitFreesUp:
+      type: object
+      properties:
+        until:
+          type: string
+          format: date-time
+          description: End of an hour from now. `count` customers' 24 hours end before
+            this time.
+        count:
+          type: integer
+          minimum: 1
+      required:
+      - count
+      - until
+    MessagingLimitLevelEnum:
+      enum:
+      - ok
+      - nearly_used
+      - used_up
+      - unlimited
+      - unknown
+      type: string
+      description: |-
+        * `ok` - ok
+        * `nearly_used` - nearly_used
+        * `used_up` - used_up
+        * `unlimited` - unlimited
+        * `unknown` - unknown
+    MessagingLimitNumber:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        display_phone_number:
+          type: string
+        verified_name:
+          type: string
+      required:
+      - display_phone_number
+      - id
+      - verified_name
+    MessagingLimitPortfolio:
+      type: object
+      properties:
+        key:
+          type: string
+          description: The business portfolio id, or `waba:<account id>` when Meta
+            gave none.
+        business_id:
+          type: string
+          nullable: true
+          description: Meta business portfolio id; null when unknown.
+        limit_tier:
+          type: string
+          nullable: true
+          description: Meta's tier string, e.g. `TIER_250`; null when unknown.
+        limit:
+          type: integer
+          nullable: true
+          description: Customers per moving 24 hours; null when unlimited or unknown.
+        limit_state:
+          $ref: '#/components/schemas/MessagingLimitStateEnum'
+        used:
+          type: integer
+          minimum: 0
+          description: 'Estimate: customers messaged from this workspace outside a
+            customer service window in the last 24 hours.'
+        remaining:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: Estimate; null when unlimited or unknown.
+        level:
+          allOf:
+          - $ref: '#/components/schemas/MessagingLimitLevelEnum'
+          description: |-
+            `nearly_used` from 80% of the limit, `used_up` at the limit.
+
+            * `ok` - ok
+            * `nearly_used` - nearly_used
+            * `used_up` - used_up
+            * `unlimited` - unlimited
+            * `unknown` - unknown
+        limit_synced_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the limit was last read from Meta.
+        next_frees_up_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the first counted customer's 24 hours end.
+        frees_up:
+          type: array
+          items:
+            $ref: '#/components/schemas/MessagingLimitFreesUp'
+        numbers:
+          type: array
+          items:
+            $ref: '#/components/schemas/MessagingLimitNumber'
+      required:
+      - business_id
+      - frees_up
+      - key
+      - level
+      - limit
+      - limit_state
+      - limit_synced_at
+      - limit_tier
+      - next_frees_up_at
+      - numbers
+      - remaining
+      - used
+    MessagingLimitStateEnum:
+      enum:
+      - known
+      - unlimited
+      - unknown
+      type: string
+      description: |-
+        * `known` - known
+        * `unlimited` - unlimited
+        * `unknown` - unknown
+    MessagingLimits:
+      type: object
+      properties:
+        generated_at:
+          type: string
+          format: date-time
+        portfolios:
+          type: array
+          items:
+            $ref: '#/components/schemas/MessagingLimitPortfolio'
+          description: Empty when no number is connected.
+      required:
+      - generated_at
+      - portfolios
     MetaCatalog:
       type: object
       properties:

@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from .models import PhoneNumber, WhatsAppBusinessAccount
+from .schema_enums import MESSAGING_LIMIT_LEVELS, MESSAGING_LIMIT_STATES
 
 META_ID_REGEX = r"^\d{1,64}$"
 
@@ -99,3 +100,62 @@ class WhatsAppBusinessAccountSerializer(serializers.ModelSerializer):
             "updated_at",
         )
         read_only_fields = fields
+
+
+# --- Messaging limit estimate (docs/contracts/messaging-limits.md) ------------------------------
+
+
+class MessagingLimitNumberSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    display_phone_number = serializers.CharField()
+    verified_name = serializers.CharField()
+
+
+class MessagingLimitFreesUpSerializer(serializers.Serializer):
+    until = serializers.DateTimeField(
+        help_text="End of an hour from now. `count` customers' 24 hours end before this time."
+    )
+    count = serializers.IntegerField(min_value=1)
+
+
+class MessagingLimitPortfolioSerializer(serializers.Serializer):
+    key = serializers.CharField(
+        help_text="The business portfolio id, or `waba:<account id>` when Meta gave none."
+    )
+    business_id = serializers.CharField(
+        allow_null=True, help_text="Meta business portfolio id; null when unknown."
+    )
+    limit_tier = serializers.CharField(
+        allow_null=True, help_text="Meta's tier string, e.g. `TIER_250`; null when unknown."
+    )
+    limit = serializers.IntegerField(
+        allow_null=True, help_text="Customers per moving 24 hours; null when unlimited or unknown."
+    )
+    limit_state = serializers.ChoiceField(choices=MESSAGING_LIMIT_STATES)
+    used = serializers.IntegerField(
+        min_value=0,
+        help_text="Estimate: customers messaged from this workspace outside a customer service "
+        "window in the last 24 hours.",
+    )
+    remaining = serializers.IntegerField(
+        allow_null=True, min_value=0, help_text="Estimate; null when unlimited or unknown."
+    )
+    level = serializers.ChoiceField(
+        choices=MESSAGING_LIMIT_LEVELS,
+        help_text="`nearly_used` from 80% of the limit, `used_up` at the limit.",
+    )
+    limit_synced_at = serializers.DateTimeField(
+        allow_null=True, help_text="When the limit was last read from Meta."
+    )
+    next_frees_up_at = serializers.DateTimeField(
+        allow_null=True, help_text="When the first counted customer's 24 hours end."
+    )
+    frees_up = MessagingLimitFreesUpSerializer(many=True)
+    numbers = MessagingLimitNumberSerializer(many=True)
+
+
+class MessagingLimitsSerializer(serializers.Serializer):
+    generated_at = serializers.DateTimeField()
+    portfolios = MessagingLimitPortfolioSerializer(
+        many=True, help_text="Empty when no number is connected."
+    )
