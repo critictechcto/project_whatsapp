@@ -94,7 +94,7 @@ export const failureCodes: readonly FailureCode[] = [
     codes: ['131064'],
     anchor: 'code-131064',
     reason: 'Meta limited your account because of template categories',
-    explanation: 'Meta found templates in the wrong category. The limit ends by itself after a while.',
+    explanation: 'Meta found templates in the wrong category and may lift the limit after a while. Running campaigns pause until you resume them.',
   },
   // The 24-hour window, the template or the message.
   {
@@ -168,13 +168,13 @@ export const failureCodes: readonly FailureCode[] = [
     codes: ['131048'],
     anchor: 'code-131048',
     reason: 'Meta limited sending from this number',
-    explanation: 'Meta may restrict sending when too many earlier messages were blocked or reported as spam.',
+    explanation: 'Meta may restrict sending after many blocks or spam reports. Running campaigns on this number pause until you resume them.',
   },
   {
     codes: ['131031', '368'],
     anchor: 'code-131031',
     reason: 'Meta has restricted or locked this WhatsApp Business Account',
-    explanation: 'Check the account status in WhatsApp Manager.',
+    explanation: 'Check the account status in WhatsApp Manager. Running campaigns on this account pause until you resume them.',
   },
   {
     codes: ['130497'],
@@ -199,7 +199,7 @@ export const failureCodes: readonly FailureCode[] = [
     codes: ['131042'],
     anchor: 'code-131042',
     reason: 'there is a problem with your payment method at Meta',
-    explanation: 'Add or fix the payment method at Meta, or add funds if you pay by UPI, then send again.',
+    explanation: 'Add or fix the payment method at Meta, or add funds if you pay by UPI. Running campaigns pause until you resume them.',
   },
   // A temporary problem at Meta.
   {

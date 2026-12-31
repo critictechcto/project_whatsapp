@@ -70,8 +70,9 @@ export default function WordsExplained() {
             they write again. {metaFees.serviceWindow}
           </Term>
           <Term name="Messaging limit">
-            Under Meta’s current rules, how many different people you can start conversations with in a rolling 24 hours.
-            Replies to customers who wrote to you don’t count.
+            Under Meta’s current rules, how many different customers your business portfolio can message outside an open
+            chat in a moving 24 hours. Replies to customers who wrote to you in the last 24 hours don’t count. See{' '}
+            <GuideLink slug="messaging-limit" />.
           </Term>
           <Term name="Quality rating">
             Meta’s rating of your number, from customer feedback such as blocks and reports. A low rating can lead Meta to
