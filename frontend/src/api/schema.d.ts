@@ -3123,7 +3123,7 @@ export interface components {
             readonly stats: components["schemas"]["CampaignStats"];
             readonly estimated_cost: components["schemas"]["CostEstimate"] | null;
             readonly last_error: string;
-            /** @description Meta's error code when Meta stopped messages (e.g. 131048 paused the campaign, 131049 held some back); empty otherwise. See docs/contracts/messaging-limits.md. */
+            /** @description Meta's error code when Meta stopped messages; empty otherwise. A problem with the sending number or account (e.g. 131048 a sending limit, 133010 the number isn't registered, 131057 maintenance) paused the campaign; 131049 held some back. See docs/contracts/messaging-limits.md. */
             readonly last_error_code: string;
             readonly created_by: components["schemas"]["UserSummary"];
             /** Format: date-time */

@@ -86,9 +86,9 @@ The display always says: it is an estimate; messages sent from other tools aren'
 
 The campaign review step compares the eligible audience with `remaining` for the campaign number's portfolio. When the audience is bigger, it shows a warning with two choices: a smaller audience, or scheduling for later. Launching is never blocked.
 
-## Campaigns pause when Meta restricts sending (`apps.campaigns.services`)
+## Campaigns pause when Meta restricts or stops sending (`apps.campaigns.services`)
 
-UpChatz doesn't hold sending back to stay under the limit, and it doesn't pause a campaign for nearing the limit. It pauses a running campaign when Meta reports a **number- or account-level restriction**. After such an error, every later message from that number or account would fail too.
+UpChatz doesn't hold sending back to stay under the limit, and it doesn't pause a campaign for nearing the limit. It pauses a running campaign when Meta reports a **number- or account-level problem**: a restriction, a registration problem, a test number without an approved display name, or maintenance. After such an error, every later message from that number or account would fail too.
 
 | Code | Meta's meaning | Scope | Before this change | Now |
 |---|---|---|---|---|
@@ -97,6 +97,10 @@ UpChatz doesn't hold sending back to stay under the limit, and it doesn't pause 
 | 131031 | Account **restricted or disabled** for a policy violation (also failed data verification) | account | recipient failed, campaign went on | **pauses** (same account) |
 | 368 | Account **restricted or disabled** for a policy violation | account | recipient failed, campaign went on | **pauses** (same account) |
 | 131042 | **Payment method** error | account | recipient failed, campaign went on | **pauses** (same account) |
+| 133010 | Phone number **not registered** on the WhatsApp Business Platform | number | recipient failed, campaign went on | **pauses** (same number) |
+| 131045 | Message failed to send due to a phone number **registration error** | number | recipient failed (unmapped code; retried first on HTTP 5xx), campaign went on | **pauses** (same number) |
+| 131037 | The **555 business phone number** has no approved display name (Meta's test numbers) | number | recipient failed (unmapped code), campaign went on | **pauses** (same number) |
+| 131057 | Business Account is in **maintenance mode** (for example a throughput upgrade) | account | recipient failed (unmapped code), campaign went on | retried first at send (mapped as `TransientError`); **pauses** (same account) on the final failure |
 | 130497 | Account can't message users **in certain countries** | recipient | recipient failed (mapped as an account restriction) | recipient failed; now mapped as a recipient error; never pauses |
 | 131026, 130472, 131049, 131050, 131047 | Per person | recipient | recipient failed | unchanged; never pauses |
 
@@ -107,12 +111,14 @@ Both paths go through `apply_delivery_update`, from `MessageDeliveryUpdated` wit
 
 Behaviour:
 
-- **What pauses.** Every `running` campaign of the workspace on the same number (131048) or the same WhatsApp Business Account (the account codes) that still has `pending` recipients. Scheduled campaigns aren't paused. They stop at their own first failure once they start. This keeps a campaign due tomorrow from being blocked by a restriction that may lift by then.
+- **What pauses.** Every `running` campaign of the workspace on the same number (131048, 133010, 131045, 131037) or the same WhatsApp Business Account (the account codes) that still has `pending` recipients. Scheduled campaigns aren't paused. They stop at their own first failure once they start. This keeps a campaign due tomorrow from being blocked by a restriction that may lift by then.
 - **What happens to recipients.** Untried recipients stay `pending`. Messages already queued in the inbox (in flight, at most one batch, `CAMPAIGN_BATCH_SIZE`) may still go out or fail. Recipients that failed stay `failed` and are never sent again by themselves.
 - **Where it runs.** The pause runs in the Celery task `campaigns.pause_for_restriction`, queued on commit. It retries on database errors, so a failure isn't lost.
 - **Duplicates.** Each campaign row is locked and paused only while `running`. Many failures make **one** pause, with one `last_error` and one `campaign.progress` frame.
 - **Late or replayed failures.** A failure is dated by the message's send time: the recipient's `sent_at`, else the event time. If it is earlier than the campaign's `started_at` or its new `resumed_at`, it doesn't pause that campaign. Webhook retries of the same status change nothing.
 - **Nothing left to send.** A campaign with no pending recipients isn't paused. Only the campaign whose message failed gets the reason as a note (`last_error`, `last_error_code`), if it has none, and it completes as usual. The same goes for a campaign that completed before Meta's failed status arrived.
+- **Retried errors.** An error the send task retries (131057, and any code Meta returns with HTTP 5xx) reaches campaigns only when the last retry fails (`inbox.tasks.MAX_SEND_RETRIES`), so a short maintenance never pauses. A failed-status webhook is already final.
+- **Registration.** UpChatz's own check (`sending.check_phone_number`) stops sends from a number it has as not registered before Meta is called. That path pauses with its own reason (`phone_number_not_registered`, `BLOCKING_ERROR_MESSAGES`), and Meta's 133010/131045 come only while UpChatz still has the number as `registered`, so one problem never gets both. UpChatz doesn't change the number's status on these codes, and the WhatsApp page offers "Retry registration" only for failed or pending numbers. The reason therefore asks the seller to check the number in WhatsApp Manager and contact us.
 - **Resume.** `resume` is manual only. It sets `resumed_at`, clears `last_error` and `last_error_code`, and sends only `pending` recipients, so nobody is sent twice. The message idempotency key is `campaign:<id>:recipient:<id>`.
 
 `Campaign` gains:
