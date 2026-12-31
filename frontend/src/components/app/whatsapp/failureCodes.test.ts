@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest'
+import { failureCodeInfo, failureCodes, failureHelpAnchor, failureLabelOf, failureSummary, isUpchatzCode, OTHER_CODE_ANCHOR } from './failureCodes'
+
+describe('failure code list', () => {
+  it('lists each code once, with an anchor and plain short text', () => {
+    const codes = failureCodes.flatMap((entry) => entry.codes)
+    expect(new Set(codes).size).toBe(codes.length)
+    for (const entry of failureCodes) {
+      expect(entry.codes.length).toBeGreaterThan(0)
+      expect(entry.anchor).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/)
+      expect(entry.anchor).not.toBe(OTHER_CODE_ANCHOR)
+      // A reason reads after "Not delivered:", so it starts lower case unless it starts with a name.
+      expect(entry.reason).toMatch(/^([a-z]|Meta |UpChatz )/)
+      expect(entry.reason).not.toMatch(/\.$/)
+      expect(entry.explanation).toMatch(/^[A-Z].*\.$/)
+      expect(entry.explanation.length).toBeLessThanOrEqual(160)
+    }
+  })
+
+  it('anchors Meta codes as code-<number>, and UpChatz codes without a number', () => {
+    for (const entry of failureCodes) {
+      if (isUpchatzCode(entry.codes[0])) {
+        for (const code of entry.codes) expect(code).toMatch(/^[a-z_]+$/)
+      } else {
+        expect(entry.anchor).toBe(`code-${entry.codes[0]}`)
+        for (const code of entry.codes) expect(code).toMatch(/^\d+$/)
+      }
+    }
+  })
+
+  it('knows every code the dashboard explained before, including 130472 in the inbox', () => {
+    const earlier = [
+      '131042', '131047', '470', '131026', '131049', '131050', '131048', '131056', '131031', '1026', '130472',
+      'plan_ended', 'trial_required', 'network_unknown', 'header_file_missing', 'media_unavailable', 'invalid_offer_code', 'invalid_parameters',
+    ]
+    for (const code of earlier) expect(failureCodeInfo(code), code).toBeDefined()
+  })
+
+  it('words the outcome: not delivered, not sent, or not confirmed', () => {
+    expect(failureSummary(failureCodeInfo('131026')!)).toBe("Not delivered: the number isn't on WhatsApp or can't get messages.")
+    expect(failureSummary(failureCodeInfo('plan_ended')!)).toBe('Not sent: your plan had ended')
+    expect(failureSummary(failureCodeInfo('network_unknown')!)).toBe("UpChatz couldn't confirm it was sent.")
+    expect(failureLabelOf(failureCodeInfo('131049')!)).toBe('Meta held this message back for this customer')
+    expect(failureLabelOf(failureCodeInfo('trial_required')!)).toBe("Not sent: the trial or a plan wasn't paid yet")
+  })
+
+  it('sends unknown or empty codes to the other-code section', () => {
+    expect(failureHelpAnchor('131026')).toBe('code-131026')
+    expect(failureHelpAnchor('368')).toBe('code-131031')
+    expect(failureHelpAnchor('999999')).toBe(OTHER_CODE_ANCHOR)
+    expect(failureHelpAnchor('')).toBe(OTHER_CODE_ANCHOR)
+    expect(failureHelpAnchor(null)).toBe(OTHER_CODE_ANCHOR)
+    expect(isUpchatzCode('131026')).toBe(false)
+    expect(isUpchatzCode('plan_ended')).toBe(true)
+    expect(isUpchatzCode('999999')).toBe(false)
+  })
+})

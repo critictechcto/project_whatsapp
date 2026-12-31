@@ -58,14 +58,16 @@ describe('formatting', () => {
   })
 
   it('labels common Meta failure codes and shows others raw', () => {
-    expect(failureLabel('131026')).toMatch(/undeliverable/i)
-    expect(failureLabel('131047')).toMatch(/24 hours/)
-    expect(failureLabel('131048')).toMatch(/spam rate limit/i)
-    expect(failureLabel('131049')).toMatch(/marketing limit/i)
+    // The same words as the inbox and campaigns (components/app/whatsapp/failureCodes.ts).
+    expect(failureLabel('131026')).toBe("The number isn't on WhatsApp or can't get messages")
+    expect(failureLabel('131047')).toMatch(/24-hour customer service window/)
+    expect(failureLabel('131048')).toMatch(/Meta limited sending from this number/)
+    expect(failureLabel('131049')).toMatch(/Meta held this message back/)
     expect(failureLabel('131050')).toMatch(/stopped marketing/i)
-    expect(failureLabel('131056')).toMatch(/pair rate limit/i)
+    expect(failureLabel('131056')).toMatch(/too many messages/i)
     expect(failureLabel('130472')).toMatch(/experiment/i)
-    expect(failureLabel('131000')).toBe('Error 131000')
+    expect(failureLabel('131000')).toBe('A temporary problem at Meta')
+    expect(failureLabel('999999')).toBe('Error 999999')
     expect(failureLabel('')).toBe('Unknown error')
   })
 

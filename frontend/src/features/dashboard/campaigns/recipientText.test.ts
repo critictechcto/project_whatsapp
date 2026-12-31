@@ -31,9 +31,21 @@ describe('header file errors', () => {
   it('explains a deleted header file in plain words', () => {
     for (const code of ['header_file_missing', 'media_unavailable']) {
       expect(recipientDetail({ status: 'failed', skip_reason: '', error_code: code })).toBe(
-        'Not sent: the header file was deleted. Upload it again and relaunch the campaign.',
+        "Not sent: the file was deleted or couldn't be read. Upload the file again, then send again.",
       )
     }
+  })
+})
+
+describe('Meta codes on recipients', () => {
+  it('uses the same words as the inbox, ending with what to do', () => {
+    expect(recipientDetail({ status: 'failed', skip_reason: 'per_user_marketing_limit', error_code: '131049' })).toBe(
+      "Not delivered: Meta held this message back for this customer. Meta didn't deliver it to keep engagement healthy, for example because of its per-user marketing limit. Wait at least 24 hours before you try again.",
+    )
+    expect(recipientDetail({ status: 'failed', skip_reason: '', error_code: '130472' })).toMatch(
+      /^Not delivered: the customer is part of a Meta experiment\. .*same error\.$/,
+    )
+    expect(recipientDetail({ status: 'failed', skip_reason: '', error_code: 'network_unknown' })).toMatch(/^UpChatz couldn't confirm it was sent\. /)
   })
 })
 

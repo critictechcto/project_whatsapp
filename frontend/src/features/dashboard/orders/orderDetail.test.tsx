@@ -221,8 +221,8 @@ describe('order detail', () => {
 
     const timeline = region('Timeline')
     expect(await within(timeline).findByText('Buyer notification not delivered')).toBeInTheDocument()
-    expect(within(timeline).getByText(/Not delivered: add a payment method in WhatsApp Manager\./)).toBeInTheDocument()
-    expect(within(timeline).getByText(/Add or update it in WhatsApp Manager/)).toBeInTheDocument()
+    expect(within(timeline).getByText(/Not delivered: there is a problem with your payment method at Meta\./)).toBeInTheDocument()
+    expect(within(timeline).getByText(/Add or update the payment method in WhatsApp Manager/)).toBeInTheDocument()
   })
 
   it('refreshes the timeline when a listed notification fails later', async () => {

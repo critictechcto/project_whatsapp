@@ -1,3 +1,4 @@
+import { failureCodeInfo, failureCodes, failureLabelOf } from '../../../components/app/whatsapp/failureCodes'
 import { formatNumber } from '../../../lib/format'
 import type { Schemas } from '../../../api/types'
 
@@ -44,30 +45,21 @@ export function rateDelta(current: DecimalRate, previous: DecimalRate): Delta {
   return { direction, text: `${text} pts` }
 }
 
-/** Plain-language labels of common Meta Cloud API error codes on failed messages. */
-export const failureCodeLabels: Record<string, string> = {
-  '131026': 'Message undeliverable (number not on WhatsApp or unable to receive)',
-  '131047': 'Re-engagement needed: more than 24 hours since the customer last replied',
-  '131048': 'Spam rate limit hit',
-  '131049': 'Per-user marketing limit reached',
-  '131050': 'Customer stopped marketing messages',
-  '131056': 'Too many messages to the same number (pair rate limit)',
-  '130472': "Customer's number is part of a Meta experiment",
-  // Stopped by UpChatz before reaching WhatsApp (billing-paid-trial.md, "When access ends").
-  plan_ended: 'Not sent: your plan had ended',
-  trial_required: "Not sent: the trial or a plan wasn't paid yet",
-  // The uploaded header file (or media file) was deleted before it could be sent.
-  header_file_missing: 'Not sent: the header file was deleted',
-  media_unavailable: 'Not sent: the file was deleted',
+/** Codes of messages UpChatz stopped itself: not WhatsApp errors, so no code is shown. */
+export const NOT_SENT_CODES: ReadonlySet<string> = new Set(
+  failureCodes.flatMap((entry) => ((entry.outcome ?? 'not_delivered') === 'not_delivered' ? [] : entry.codes)),
+)
+
+/** True when the shared list (`failureCodes.ts`) explains the code. */
+export function isKnownFailureCode(code: string): boolean {
+  return failureCodeInfo(code) !== undefined
 }
 
-/** Codes of messages UpChatz stopped itself: not WhatsApp errors, so no code is shown. */
-export const NOT_SENT_CODES: ReadonlySet<string> = new Set(['plan_ended', 'trial_required', 'header_file_missing', 'media_unavailable'])
-
-/** Label of a failure code; unknown codes show the raw code. */
+/** Label of a failure code, from the shared list; unknown codes show the raw code. */
 export function failureLabel(code: string): string {
   if (!code) return 'Unknown error'
-  return failureCodeLabels[code] ?? `Error ${code}`
+  const entry = failureCodeInfo(code)
+  return entry ? failureLabelOf(entry) : `Error ${code}`
 }
 
 export const sourceLabels: Record<AnalyticsSource, string> = {

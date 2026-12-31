@@ -355,8 +355,8 @@ describe('commerce messages', () => {
     )
 
     const confirmation = await findMessageRow(inboxMockIds.kabirConfirmation)
-    expect(within(confirmation).getByText('Not delivered: add a payment method in WhatsApp Manager.')).toBeInTheDocument()
-    expect(within(confirmation).getByText(/Add or update it in WhatsApp Manager/)).toBeInTheDocument()
+    expect(within(confirmation).getByText('Not delivered: there is a problem with your payment method at Meta.')).toBeInTheDocument()
+    expect(within(confirmation).getByText(/Add or update the payment method in WhatsApp Manager/)).toBeInTheDocument()
     expect(within(confirmation).getByRole('link', { name: 'View order' })).toBeInTheDocument()
   })
 

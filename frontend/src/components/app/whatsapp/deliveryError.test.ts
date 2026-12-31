@@ -4,9 +4,10 @@ import { describeDeliveryError } from './deliveryError'
 describe('describeDeliveryError', () => {
   it('explains the payment method error in plain language', () => {
     const error = describeDeliveryError('131042', 'Business eligibility payment issue')
-    expect(error.summary).toBe('Not delivered: add a payment method in WhatsApp Manager.')
+    expect(error.summary).toBe('Not delivered: there is a problem with your payment method at Meta.')
     expect(error.action).toMatch(/WhatsApp Manager/)
     expect(error.known).toBe(true)
+    expect(error.anchor).toBe('code-131042')
   })
 
   it('says "Not sent" for a message stopped because the plan had ended, not a Meta error', () => {
@@ -15,14 +16,23 @@ describe('describeDeliveryError', () => {
       action: 'Choose a plan to send messages again.',
       known: true,
       notSent: true,
+      anchor: 'plan-ended',
     })
     expect(describeDeliveryError('trial_required').notSent).toBe(true)
   })
 
-  it("falls back to Meta's message, then to a generic line", () => {
+  it("explains the Meta experiment code instead of showing Meta's raw text", () => {
+    const error = describeDeliveryError('130472', 'User’s number is part of an experiment')
+    expect(error.summary).toBe('Not delivered: the customer is part of a Meta experiment.')
+    expect(error.known).toBe(true)
+    expect(error.anchor).toBe('code-130472')
+  })
+
+  it("falls back to Meta's message, then to a generic line, and links to the other-code section", () => {
     expect(describeDeliveryError('999999', 'Something odd happened')).toEqual({
       summary: 'Not delivered: Something odd happened',
       known: false,
+      anchor: 'other-code',
     })
     expect(describeDeliveryError('', '  ').summary).toBe('Not delivered.')
     expect(describeDeliveryError(null).summary).toBe('Not delivered.')
