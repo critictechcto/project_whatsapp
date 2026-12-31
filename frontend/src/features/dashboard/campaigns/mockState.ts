@@ -321,7 +321,7 @@ function build(): CampaignRecord[] {
       createdAt: hoursAgo(80),
       startedAt: hoursAgo(50),
       lastError:
-        'Paused automatically because the quality rating Meta reports for +91 98290 11223 dropped to Low. Sending more marketing messages now could lower your messaging limit. Review recent customer feedback, then resume when you are ready.',
+        'Paused automatically because the quality rating Meta reports for +91 98290 11223 dropped to Low. Many blocks or reports can lead Meta to restrict sending from this number. Review recent customer feedback, then resume when you are ready.',
       progress: [
         read(),
         read(),

@@ -269,7 +269,7 @@ export function ImportWizardPage() {
                   ? `I confirm every contact in this file agreed to receive WhatsApp messages, including marketing messages, from ${workspace.name}.`
                   : `I confirm every contact in this file agreed to receive WhatsApp messages from ${workspace.name}.`
               }
-              description="WhatsApp requires businesses to get opt-in before messaging people. Messaging people who didn't agree can lead to blocks and reports, which can lower your number's quality rating and limits set by Meta."
+              description="WhatsApp requires businesses to get opt-in before messaging people. Messaging people who didn't agree can lead to blocks and reports, which can lower your number's quality rating and lead Meta to restrict sending from it."
               {...register('consentAttested')}
             />
             <div className="mt-2 pl-6">

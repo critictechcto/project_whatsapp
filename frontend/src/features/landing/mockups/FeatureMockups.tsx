@@ -134,7 +134,7 @@ export function AnalyticsMockup() {
   ]
   const failures = [
     ['Not a WhatsApp user', '214'],
-    ['Messaging limit reached', '98'],
+    ['Marketing message held back (131049)', '98'],
     ['Number opted out', '65'],
   ]
 

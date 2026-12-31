@@ -59,7 +59,7 @@ const stations = [
   },
   {
     title: site.name,
-    body: 'Checks opt-in and template approval, then queues the send and paces it for you. A campaign pauses if Meta restricts your number.',
+    body: 'Checks opt-in and template approval, then queues the send in batches. A campaign pauses if Meta restricts your number.',
   },
   {
     title: 'WhatsApp Cloud API',
@@ -206,7 +206,7 @@ function ChecksPanel({ step }: { step: number }) {
         ))}
       </ul>
       <p className="mt-auto border-t border-paper/10 pt-2 text-[10px] text-paper/60">
-        {step >= 3 ? 'Queued and paced' : 'Checking…'}
+        {step >= 3 ? 'Queued in batches' : 'Checking…'}
       </p>
     </div>
   )

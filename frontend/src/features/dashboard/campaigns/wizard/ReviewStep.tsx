@@ -155,8 +155,8 @@ export function ReviewStep({ campaignId, onEditStep }: ReviewStepProps) {
         >
           <p>
             This campaign goes to {formatNumber(preview.data.eligible)} customers, and about {formatNumber(portfolio.remaining ?? 0)} more can get a
-            message outside an open chat in the next 24 hours (an estimate). Meta may not deliver to the rest until room comes back, 24 hours
-            after each customer was messaged.
+            message outside an open chat right now (an estimate). Meta may not deliver to the rest until room comes back, 24 hours after each
+            customer was messaged.
           </p>
           <p className="mt-1">
             You can still launch it. Customers who already have an open chat with you don&apos;t use the limit, and {site.name} pauses the
@@ -169,7 +169,7 @@ export function ReviewStep({ campaignId, onEditStep }: ReviewStepProps) {
         <Checkbox
           {...register('consent')}
           label="I confirm these contacts agreed to receive WhatsApp messages from us"
-          description="Meta requires opt-in before a business messages people on WhatsApp. Messages people didn't ask for get blocked and reported, which can lower your number's quality rating and messaging limit."
+          description="Meta requires opt-in before a business messages people on WhatsApp. Messages people didn't ask for get blocked and reported, which can lower your number's quality rating and lead Meta to restrict sending from it."
           aria-invalid={Boolean(errors.consent)}
         />
         {errors.consent && (

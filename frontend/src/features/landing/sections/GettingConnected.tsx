@@ -49,8 +49,8 @@ const limits: Array<[string, string, string]> = [
   ['Replying to customers who message you', 'Not limited by tier', 'Not limited by tier'],
   [
     'Business-initiated messages',
-    'Up to 250 unique customers per 24 hours',
-    'Tiers of 2,000, 10K and 100K, then unlimited, raised as quality holds; shared across your business portfolio',
+    'Starts at 250 different customers outside an open chat in a moving 24 hours; 2,000 good-quality messages in 30 days can also raise it to 2,000',
+    'One way to reach 2,000; then 10K, 100K and unlimited as Meta raises it with good quality. Shared across your business portfolio',
   ],
   ['Phone numbers', 'A small number', 'More numbers per business'],
   ['Verified business badge', 'Not eligible', 'Eligible to apply'],

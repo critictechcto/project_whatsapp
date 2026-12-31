@@ -68,6 +68,14 @@ describe('messaging limit copy', () => {
     expect(text).toContain('24 hours after each customer was messaged, not at midnight')
     expect(text).toContain('12:10 PM')
     expect(text).toContain('About 10 free up in the next 3 hours')
+    expect(text).not.toContain('tomorrow')
+  })
+
+  it('says tomorrow when the next room comes back after midnight in the workspace time zone', () => {
+    // 10:30 PM in India; the next customer frees up at 12:30 AM there.
+    const now = Date.parse('2026-12-31T17:00:00Z')
+    const text = freesUpSentence(portfolio({ next_frees_up_at: '2026-12-31T19:00:00Z' }), 'Asia/Kolkata', now)
+    expect(text).toContain('The next one frees up at 12:30 AM tomorrow.')
   })
 
   it('warns only when a known limit has less room than the audience', () => {
@@ -91,8 +99,8 @@ describe('messaging limit on the WhatsApp page', () => {
     renderDashboard(whatsapp)
     const section = await limitSection()
 
-    expect(await section.findByText('About 9 of 1,000 customers left')).toBeInTheDocument()
-    expect(section.getByRole('meter')).toHaveAttribute('aria-valuenow', '991')
+    expect(await section.findByText('About 9 of 2,000 customers left')).toBeInTheDocument()
+    expect(section.getByRole('meter')).toHaveAttribute('aria-valuenow', '1991')
     expect(section.getByText(/^Nearly used/)).toBeInTheDocument()
     expect(section.getByText(/not at midnight/)).toBeInTheDocument()
     expect(section.getByText('Limit set by Meta')).toBeInTheDocument()
@@ -174,7 +182,7 @@ describe('messaging limit elsewhere', () => {
     renderDashboard(`/app/w/${ids.sharmaSweets}`)
     const section = await screen.findByRole('region', { name: 'Meta sending limit' })
 
-    expect(await within(section).findByText('About 9 of 1,000 customers left')).toBeInTheDocument()
+    expect(await within(section).findByText('About 9 of 2,000 customers left')).toBeInTheDocument()
     expect(screen.queryByText(/Messaging limit: up to/)).not.toBeInTheDocument()
   })
 
@@ -195,7 +203,7 @@ describe('messaging limit elsewhere', () => {
     signIn()
     renderDashboard(`/app/w/${ids.sharmaSweets}/campaigns/${campaignIds.navratri}/edit?step=review`)
 
-    expect(await screen.findByText('About 990 of 1,000 customers left')).toBeInTheDocument()
+    expect(await screen.findByText('About 1,990 of 2,000 customers left')).toBeInTheDocument()
     expect(screen.queryByText('This audience may be bigger than your sending limit')).not.toBeInTheDocument()
   })
 

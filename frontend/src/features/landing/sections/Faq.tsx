@@ -19,7 +19,7 @@ const faqs: AccordionItem[] = [
   {
     question: 'Does my business need to be verified by Meta?',
     answer:
-      'Not to start. Unverified businesses can message up to 250 unique customers per day with business-initiated messages, and reply to anyone who messages them. Verifying with documents like a GST certificate unlocks higher limits and more numbers.',
+      'Not to start. Under Meta’s current rules every new business can message up to 250 different customers outside an open chat in a moving 24 hours, and reply to anyone who messages them. Verifying your business, with documents like a GST certificate, is one way to reach 2,000; sending 2,000 good-quality messages in 30 days is another. Verification can also allow more numbers.',
   },
   {
     question: 'What will I pay in total?',

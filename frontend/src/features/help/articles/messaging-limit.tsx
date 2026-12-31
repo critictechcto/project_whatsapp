@@ -26,8 +26,11 @@ export default function MessagingLimit() {
           </li>
           <li>It counts people, not messages: three templates to the same customer count once.</li>
           <li>
-            Meta sets the limit for your whole business portfolio. Every number in the portfolio shares it, so one number can
-            use it all.
+            Meta sets the limit for your whole{' '}
+            <GuideLink slug="words-explained" hash="meta-words">
+              business portfolio
+            </GuideLink>
+            . Every number in the portfolio shares it, so one number can use it all.
           </li>
         </List>
       </GuideSection>
@@ -48,7 +51,7 @@ export default function MessagingLimit() {
         <p>
           On <Ui>Home</Ui> and on the <Ui>WhatsApp</Ui> page, {site.name} shows <em>Meta sending limit</em>, for example
           “About 180 of 250 customers left (last 24 hours)”, with a bar. When you review a campaign, it compares the
-          audience with what is left and warns you if the campaign is bigger. It never stops you from sending.
+          audience with what is left and warns you if the campaign is bigger. The warning never stops you from launching.
         </p>
         <Callout tone="important" title="It is an estimate">
           <p>
@@ -66,8 +69,8 @@ export default function MessagingLimit() {
 
       <GuideSection id="comes-back">
         <p>
-          The limit doesn’t reset at midnight. Each customer you messaged takes up room for 24 hours from that message, then
-          the room comes back. So room comes back bit by bit through the day, and {site.name} shows when the next customer
+          The limit doesn’t reset at midnight. Each customer you messaged takes up room for 24 hours from your last message
+          to them, then the room comes back. So room comes back bit by bit through the day, and {site.name} shows when the next customer
           frees up.
         </p>
         <p>
@@ -77,12 +80,11 @@ export default function MessagingLimit() {
       </GuideSection>
 
       <GuideSection id="raise">
-        <p>Under Meta’s current rules, a business portfolio reaches 2,000 by one of these paths:</p>
+        <p>Under Meta’s current rules, a business portfolio can reach 2,000 in either of these ways:</p>
         <List>
           <li>
             Verify your business with Meta. See <GuideLink slug="meta-business-verification" />.
           </li>
-          <li>If a company set up WhatsApp for you through Meta, it may be able to verify your business for you.</li>
           <li>
             Send 2,000 delivered template messages outside the 24-hour window, to different customers, within a moving 30 days,
             using templates with a high quality rating.
@@ -108,7 +110,7 @@ export default function MessagingLimit() {
           <li>
             <strong className="font-semibold text-ink">131048</strong>: Meta limited how many messages your number can send,
             often after many blocks or spam reports. See{' '}
-            <GuideLink slug="message-not-delivered" hash="your-account">
+            <GuideLink slug="message-not-delivered" hash="code-131048">
               error 131048
             </GuideLink>
             .
@@ -116,7 +118,7 @@ export default function MessagingLimit() {
           <li>
             <strong className="font-semibold text-ink">131064</strong>: Meta limited your account because some templates were
             in the wrong category. See{' '}
-            <GuideLink slug="message-not-delivered" hash="marketing-rules">
+            <GuideLink slug="message-not-delivered" hash="code-131064">
               error 131064
             </GuideLink>
             .
@@ -135,7 +137,7 @@ export default function MessagingLimit() {
           Error <strong className="font-semibold text-ink">131049</strong> is a different limit. Meta may hold back a
           marketing message for one person, for example when they already got many marketing messages from businesses.
           Meta publishes no number for it, it is not your account’s messaging limit, and it doesn’t pause your campaign. See{' '}
-          <GuideLink slug="message-not-delivered" hash="marketing-rules">
+          <GuideLink slug="message-not-delivered" hash="code-131049">
             error 131049
           </GuideLink>
           .

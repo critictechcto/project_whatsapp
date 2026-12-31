@@ -246,7 +246,7 @@ function CampaignWizard({ campaign }: { campaign: Campaign | null }) {
             </Link>
           }
           title={campaign ? 'Edit campaign' : 'New campaign'}
-          description={campaign ? `“${campaign.name}” is saved as a ${campaign.status} each time you change steps.` : 'Your draft is saved each time you move to another step.'}
+          description={campaign ? `Your changes to “${campaign.name}” are saved each time you change steps.` : 'Your draft is saved each time you move to another step.'}
         />
 
         <Stepper label="Campaign steps" steps={wizardSteps} current={current} onSelect={(index) => void goTo(index)} disabled={busy !== null || uploading} />

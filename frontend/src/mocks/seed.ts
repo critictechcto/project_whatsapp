@@ -214,7 +214,7 @@ export const seedPhoneNumber = {
   verified_name: 'Sharma Sweets',
   name_status: 'APPROVED',
   quality_rating: 'GREEN',
-  messaging_limit_tier: 'TIER_1K',
+  messaging_limit_tier: 'TIER_2K',
   throughput_level: 'STANDARD',
   platform_type: 'CLOUD_API',
   code_verification_status: 'VERIFIED',

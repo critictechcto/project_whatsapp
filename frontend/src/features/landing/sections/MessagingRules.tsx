@@ -249,7 +249,8 @@ export function MessagingRules() {
             <div id={id('r4-body')} className={body(4)}>
               <p className="mt-3 text-[15px] leading-relaxed text-muted">
                 Meta gives each number a quality rating based on how customers react. Many blocks or spam reports can
-                lower your sending limit or pause a template. Relevant, expected messages keep the rating high.
+                lead Meta to restrict sending from your number or pause a template. Relevant, expected messages keep the
+                rating high.
               </p>
               <p className="mt-4 border-t border-line-2 pt-4 text-[14px]">
                 <span className="font-medium">How we help:</span>{' '}

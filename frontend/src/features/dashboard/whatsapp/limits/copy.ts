@@ -33,7 +33,7 @@ export function levelSentence(portfolio: MessagingLimitPortfolio): string | null
     case 'used_up':
       return "Used up for now. Meta may not deliver to new customers outside an open chat until room comes back."
     case 'unknown':
-      return "Meta hasn't told us this account's limit yet. Refresh the number on the WhatsApp page to ask again."
+      return "Meta hasn't told us this account's limit yet. An admin can use Refresh from Meta on the WhatsApp page to ask again."
     case 'unlimited':
       return 'Under Meta’s current rules this portfolio can message any number of customers.'
     default:
@@ -44,7 +44,11 @@ export function levelSentence(portfolio: MessagingLimitPortfolio): string | null
 /** "Room comes back bit by bit … The next customer frees up at 3:40 pm." */
 export function freesUpSentence(portfolio: MessagingLimitPortfolio, timeZone: string, now = Date.now()): string | null {
   if (portfolio.level === 'unlimited' || !portfolio.next_frees_up_at) return null
-  const at = formatInZone(portfolio.next_frees_up_at, timeZone, 'h:mm a')
+  const time = formatInZone(portfolio.next_frees_up_at, timeZone, 'h:mm a')
+  // At most 24 hours ahead, so another day in the workspace's time zone is always tomorrow.
+  const sameDay =
+    formatInZone(portfolio.next_frees_up_at, timeZone, 'yyyy-MM-dd') === formatInZone(new Date(now).toISOString(), timeZone, 'yyyy-MM-dd')
+  const at = sameDay ? time : `${time} tomorrow`
   const soon = portfolio.frees_up
     .filter((bucket) => Date.parse(bucket.until) <= now + 3 * 3_600_000)
     .reduce((sum, bucket) => sum + bucket.count, 0)
@@ -55,7 +59,7 @@ export function freesUpSentence(portfolio: MessagingLimitPortfolio, timeZone: st
 export function unknownPortfolioSentence(portfolio: MessagingLimitPortfolio): string | null {
   return portfolio.business_id
     ? null
-    : "Meta didn't share which business portfolio this account belongs to, so its numbers are counted on their own."
+    : "Meta didn't share which business portfolio this account belongs to, so we count this account on its own. If it shares a portfolio with another account, the real figure may be higher."
 }
 
 /** Bar tone and its share (0–1) of the limit used. */

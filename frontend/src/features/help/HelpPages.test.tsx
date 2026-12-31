@@ -103,7 +103,12 @@ describe('help pages', () => {
       const route = helpRouteFor(pathname)
       expect(route.kind, href).not.toBe('not-found')
       if (hash) {
-        if (route.kind === 'guide') expect(route.guide.headings.map((heading) => heading.id), href).toContain(hash)
+        if (route.kind === 'guide') {
+          // The failure guide also has an anchor for every code (`#code-131048`).
+          const codeAnchors =
+            route.guide.slug === FAILURE_GUIDE_SLUG ? failureCodes.flatMap((entry) => [entry.anchor, ...entry.codes.map((code) => `code-${code}`)]) : []
+          expect([...route.guide.headings.map((heading) => heading.id), ...codeAnchors], href).toContain(hash)
+        }
         else expect(helpGuides.map((item) => item.topic), href).toContain(hash)
       }
     }

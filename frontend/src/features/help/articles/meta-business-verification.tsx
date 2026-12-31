@@ -12,14 +12,15 @@ export default function MetaBusinessVerification() {
     <>
       <GuideSection id="do-you-need-it">
         <p>
-          Not to start. You can connect your number and send right away. Under Meta’s current rules, a business can start
-          conversations with up to 250 different people in a rolling 24 hours; replies to customers who wrote to you don’t
-          count.
+          Not to start. You can connect your number and send right away. Under Meta’s current rules, every new business can
+          message up to 250 customers outside an open chat in a moving 24 hours; replies to customers who wrote to you in
+          the last 24 hours don’t count.
         </p>
         <p>
-          Business verification is one way to raise that limit to 2,000, then 10,000, 100,000 and unlimited as your
-          messages keep good quality. The limit is shared by every number in your business portfolio. Meta can still delay
-          or refuse an increase.
+          Verifying your business is one way to reach 2,000; sending 2,000 good-quality messages in 30 days is another.
+          After that, Meta may raise it to 10,000, 100,000 and unlimited as your messages keep good quality. The limit is
+          shared by every number in your business portfolio. Meta can still delay or refuse an increase. See{' '}
+          <GuideLink slug="messaging-limit" />.
         </p>
         <p>
           See your current limit in {site.name} on the WhatsApp page, or in WhatsApp Manager under{' '}

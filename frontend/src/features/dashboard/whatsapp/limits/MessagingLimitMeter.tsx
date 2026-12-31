@@ -2,6 +2,7 @@ import { useId } from 'react'
 import { Button, Skeleton } from '../../../../components/app'
 import { cn } from '../../../../lib/cn'
 import { formatDateTime } from '../../../../lib/datetime'
+import { formatNumber } from '../../../../lib/format'
 import { useWorkspace } from '../../../../lib/workspace'
 import { HelpLink } from '../../help/HelpLink'
 import { MESSAGING_LIMIT_GUIDE_SLUG, useMessagingLimits, type MessagingLimitPortfolio } from './api'
@@ -66,7 +67,7 @@ export function MessagingLimitMeter({ portfolio, compact = false, showNumbers = 
           aria-valuemin={0}
           aria-valuemax={portfolio.limit ?? 0}
           aria-valuenow={Math.min(portfolio.used, portfolio.limit ?? portfolio.used)}
-          aria-valuetext={`About ${portfolio.used} used of ${portfolio.limit}`}
+          aria-valuetext={`About ${formatNumber(portfolio.used)} used of ${formatNumber(portfolio.limit ?? 0)}`}
           className="h-2 w-full overflow-hidden rounded-full bg-paper-2"
         >
           <div className={cn('h-full rounded-full', barTones[tone])} style={{ width: `${Math.max(share * 100, portfolio.used > 0 ? 2 : 0)}%` }} />
@@ -89,6 +90,9 @@ export function MessagingLimitMeter({ portfolio, compact = false, showNumbers = 
         </p>
       )}
 
+      {compact && (
+        <p className="text-[12.5px] text-muted">Estimate: messages sent from other apps aren&apos;t counted. Replies to open chats don&apos;t use it.</p>
+      )}
       {!compact && (
         <details className="group mt-1 rounded-lg border border-line-2 bg-paper-2/40 px-3.5 text-[13px]">
           <summary className="flex min-h-10 cursor-pointer items-center font-medium text-ink pointer-coarse:min-h-11">How this is counted</summary>

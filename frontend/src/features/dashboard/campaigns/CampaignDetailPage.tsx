@@ -5,6 +5,7 @@ import { api, unwrap } from '../../../api/client'
 import { errorMessage, isApiError } from '../../../api/errors'
 import { Button, buttonClasses, EmptyState, PageHeader, PageSpinner, StatusBadge, useToast } from '../../../components/app'
 import { failureCodeInfo } from '../../../components/app/whatsapp/failureCodes'
+import { site } from '../../../config/site'
 import { formatDateTime, timeZoneName } from '../../../lib/datetime'
 import { useWorkspace } from '../../../lib/workspace'
 import { useEmailVerification } from '../auth/emailVerification'
@@ -154,8 +155,8 @@ export function CampaignDetailPage() {
           {data.status === 'paused' && errorCode && isRestriction(errorCode) && (
             <span className="mt-1 block">
               {can('admin')
-                ? 'Nothing more is sent until you resume. Customers already tried are not sent again.'
-                : 'Nothing more is sent until an admin resumes it.'}
+                ? `${site.name} sends nothing new until you resume. A few messages already on their way may still go out. Customers already tried are not sent again.`
+                : `${site.name} sends nothing new until an admin resumes it. A few messages already on their way may still go out.`}
             </span>
           )}
           {errorCode && (
