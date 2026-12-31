@@ -172,7 +172,9 @@ def _completed_campaign(workspace, phone_number, template, tag, contacts) -> Non
         )
     CampaignRecipient.objects.bulk_create(recipients)
     services.recompute_stats(campaign.pk)
-    Campaign.objects.filter(pk=campaign.pk).update(last_error=services.MARKETING_LIMIT_MESSAGE)
+    Campaign.objects.filter(pk=campaign.pk).update(
+        last_error=services.MARKETING_LIMIT_MESSAGE, last_error_code=services.MARKETING_LIMIT_ERROR
+    )
 
 
 def seed(workspace) -> None:

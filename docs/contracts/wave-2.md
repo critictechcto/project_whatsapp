@@ -77,7 +77,7 @@ Error codes: `whatsapp_not_connected`, `phone_number_not_registered`, `outside_s
 - `CampaignAudience`: `tag_ids: uuid[]`, `match` (`AudienceMatchEnum`), `contact_ids: uuid[]`.
 - `CampaignStats`: `total`, `skipped`, `queued`, `sent`, `delivered`, `read`, `failed`, `replied`.
 - `CostEstimate`: `currency` (`INR`), `amount` (decimal string), `note` (hedged text, "under Meta's current pricing").
-- `Campaign`: `id`, `name`, `status`, `template` (`CampaignTemplate`: `id`, `name`, `language`, `category`), `phone_number` (`ConversationPhoneNumber`), `audience`, `variable_mapping`, `scheduled_at`, `started_at`, `completed_at`, `consent_attested`, `stats`, `estimated_cost` (`CostEstimate` | null), `last_error`, `created_by` (`UserSummary`), `created_at`, `updated_at`.
+- `Campaign`: `id`, `name`, `status`, `template` (`CampaignTemplate`: `id`, `name`, `language`, `category`), `phone_number` (`ConversationPhoneNumber`), `audience`, `variable_mapping`, `scheduled_at`, `started_at`, `completed_at`, `consent_attested`, `stats`, `estimated_cost` (`CostEstimate` | null), `last_error`, `last_error_code` (Meta's code when Meta stopped messages, see `docs/contracts/messaging-limits.md`), `created_by` (`UserSummary`), `created_at`, `updated_at`.
 - `CampaignWriteRequest` (create/PATCH): `name`, `template_id`, `phone_number_id?`, `audience`, `variable_mapping`, `scheduled_at?`.
 - `AudiencePreview`: `total`, `eligible`, `skipped` (`AudienceSkipped`: `opted_out`, `not_opted_in`, `invalid`).
 - `LaunchCampaignRequest`: `consent_attested` (must be true), `scheduled_at?` (null = now).

@@ -122,10 +122,13 @@ _CODE_MAP: dict[int, type[GraphAPIError]] = {
     131026: RecipientUnavailableError,
     1026: RecipientUnavailableError,  # the recipient's client can't show this interactive type
     131049: RecipientUnavailableError,
+    # The account can't message people in the recipient's country: one recipient, not the account.
+    130497: RecipientUnavailableError,
+    # Number- or account-level: running campaigns pause (campaigns.services.RESTRICTION_PAUSES).
     131031: AccountRestrictedError,
     131048: AccountRestrictedError,
+    131064: AccountRestrictedError,
     368: AccountRestrictedError,
-    130497: AccountRestrictedError,
     131042: PaymentRequiredError,
 }
 

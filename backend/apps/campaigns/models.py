@@ -71,6 +71,9 @@ class Campaign(TenantScopedModel):
     started_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
     paused_at = models.DateTimeField(null=True, blank=True)
+    # The latest resume. A Meta restriction failure from a message sent before it can't pause
+    # the campaign again (late or replayed webhooks). NULL: never resumed, or old code.
+    resumed_at = models.DateTimeField(null=True, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
 
     consent_attested = models.BooleanField(default=False)
@@ -85,6 +88,10 @@ class Campaign(TenantScopedModel):
 
     estimated_cost = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
     last_error = models.TextField(blank=True)
+    # Meta's error code behind ``last_error`` when Meta stopped messages (131048, 131064, 131031,
+    # 368, 131042, 131049), so the dashboard can link the matching help. "" otherwise.
+    # ``db_default`` lets code without this column (mid-deploy) still insert campaigns.
+    last_error_code = models.CharField(max_length=16, blank=True, default="", db_default="")
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

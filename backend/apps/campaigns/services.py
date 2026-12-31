@@ -9,6 +9,7 @@ import logging
 import uuid
 from collections import Counter
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
 from functools import reduce
@@ -53,9 +54,71 @@ BATCH_LOCK_GRACE_SECONDS = 120
 
 MARKETING_LIMIT_ERROR = "131049"
 MARKETING_LIMIT_MESSAGE = (
-    "Meta did not deliver some messages because those recipients reached Meta's per-user "
-    "marketing message limit (error 131049). Meta may deliver to them in a later campaign."
+    "Meta held back some messages for those customers to keep engagement healthy, for example "
+    "because of its per-user marketing limit (error 131049). This affects only those customers, "
+    "so the campaign kept sending. Wait at least 24 hours before you message them again."
 )
+
+
+@dataclass(frozen=True)
+class RestrictionPause:
+    """A Meta error after which every later message from the same number (``number``) or
+    WhatsApp Business Account (``account``) would fail too, so running campaigns pause instead
+    of failing the rest of their audience. Meanings from Meta's error code reference."""
+
+    scope: str  # "number" or "account"
+    what: str
+    todo: str
+
+    @property
+    def pause_reason(self) -> str:
+        return (
+            f"{self.what} UpChatz paused the campaign so the customers not sent yet aren't "
+            f"missed. {self.todo} Then resume the campaign."
+        )
+
+    @property
+    def note(self) -> str:
+        return f"{self.what} Some messages of this campaign were not delivered. {self.todo}"
+
+
+_ACCOUNT_STATUS = "Check the account status in WhatsApp Manager."
+# Never per-person codes (131026, 130472, 131049, 131050, 131047) nor 130497 (the recipient's
+# country): those fail one recipient and the campaign goes on.
+RESTRICTION_PAUSES = {
+    # "restrictions on how many messages can be sent from this phone number"
+    "131048": RestrictionPause(
+        "number",
+        "Meta limited sending from this number (error 131048).",
+        "Check the number's quality rating in WhatsApp Manager and wait for Meta to lift the "
+        "limit.",
+    ),
+    # "this account has reached its messaging limit due to template classification violations"
+    "131064": RestrictionPause(
+        "account",
+        "Meta limited your account's messages because some templates are in the wrong category "
+        "(error 131064).",
+        "Check that each template's category fits its content. Meta ends the limit by itself "
+        "after a while.",
+    ),
+    # "restricted or disabled for violating a platform policy"
+    "131031": RestrictionPause(
+        "account",
+        "Meta has restricted or locked this WhatsApp Business Account (error 131031).",
+        _ACCOUNT_STATUS,
+    ),
+    "368": RestrictionPause(
+        "account",
+        "Meta has restricted this WhatsApp Business Account for a policy reason (error 368).",
+        _ACCOUNT_STATUS,
+    ),
+    # "an error related to your payment method"
+    "131042": RestrictionPause(
+        "account",
+        "Meta couldn't charge your payment method (error 131042).",
+        "Fix the payment method at Meta, or add funds if you pay by UPI.",
+    ),
+}
 # Dispatch-time policy failures that mean the contact should be skipped, not counted as failed.
 POLICY_SKIP_CODES = {
     "contact_opted_out": SkipReason.OPTED_OUT,
@@ -664,6 +727,7 @@ def launch(campaign: Campaign, *, actor, scheduled_at=UNSET) -> Campaign:
         campaign.attested_by = actor
         campaign.attested_at = now
         campaign.last_error = ""
+        campaign.last_error_code = ""
         if schedule:
             campaign.status = CampaignStatus.SCHEDULED
             campaign.scheduled_at = when
@@ -678,14 +742,16 @@ def launch(campaign: Campaign, *, actor, scheduled_at=UNSET) -> Campaign:
     return campaign
 
 
-def set_paused(campaign: Campaign, reason: str | None = None) -> None:
-    """Pause a locked campaign. ``reason`` (automatic pauses) replaces ``last_error``."""
+def set_paused(campaign: Campaign, reason: str | None = None, *, code: str = "") -> None:
+    """Pause a locked campaign. ``reason`` (automatic pauses) replaces ``last_error``, and
+    ``code`` (Meta's error code, when Meta caused it) ``last_error_code``."""
     campaign.status = CampaignStatus.PAUSED
     campaign.paused_at = timezone.now()
     fields = ["status", "paused_at", "updated_at"]
     if reason is not None:
         campaign.last_error = reason[:2000]
-        fields.append("last_error")
+        campaign.last_error_code = code[:16]
+        fields += ["last_error", "last_error_code"]
     campaign.save(update_fields=fields)
     broadcast_progress(campaign.pk, force=True)
 
@@ -713,6 +779,60 @@ def pause_active(campaign_ids, reason: str) -> int:
     return paused
 
 
+def pause_for_restriction(campaign_id, code: str, *, attempted_at) -> int:
+    """Meta refused a message of ``campaign_id`` with a number- or account-level restriction.
+
+    Pause every running campaign of the workspace on the same number (or account) that still has
+    customers to send to; its untried recipients stay pending and nothing is sent again by
+    itself. Scheduled campaigns stop at their own first failure. Idempotent and race-safe:
+    each campaign is locked and paused only while running, so many failures make one pause and
+    one notice, and a failure sent before a campaign started or was last resumed (a late or
+    replayed webhook) never pauses it. A campaign with nothing left to send gets a note instead.
+    Returns the number of campaigns paused."""
+    rule = RESTRICTION_PAUSES[code]
+    source = Campaign.objects.filter(pk=campaign_id).select_related("phone_number").first()
+    if source is None:
+        return 0
+    same = (
+        Q(phone_number_id=source.phone_number_id)
+        if rule.scope == "number"
+        else Q(phone_number__waba_id=source.phone_number.waba_id)
+    )
+    candidates = Campaign.objects.filter(
+        same, workspace_id=source.workspace_id, status=CampaignStatus.RUNNING
+    ).values_list("pk", flat=True)
+    paused = 0
+    for candidate_id in list(candidates):
+        with transaction.atomic():
+            campaign = Campaign.objects.select_for_update().filter(pk=candidate_id).first()
+            if campaign is None or campaign.status != CampaignStatus.RUNNING:
+                continue
+            since = max(
+                (at for at in (campaign.started_at, campaign.resumed_at) if at), default=None
+            )
+            if since is not None and attempted_at < since:
+                continue  # sent before this campaign started or was resumed
+            pending = CampaignRecipient.objects.filter(
+                campaign=campaign, status=RecipientStatus.PENDING
+            ).exists()
+            if pending:
+                set_paused(campaign, rule.pause_reason, code=code)
+                paused += 1
+            elif not campaign.last_error:
+                Campaign.objects.filter(pk=campaign.pk).update(
+                    last_error=rule.note, last_error_code=code, updated_at=timezone.now()
+                )
+    # A finished campaign (its last messages failed after it completed) only gets the note.
+    Campaign.objects.filter(
+        pk=source.pk,
+        status__in=(CampaignStatus.COMPLETED, CampaignStatus.FAILED),
+        last_error="",
+    ).update(last_error=rule.note, last_error_code=code, updated_at=timezone.now())
+    if paused:
+        logger.info("Paused %d campaign(s) after Meta error %s", paused, code)
+    return paused
+
+
 def resume(campaign: Campaign) -> Campaign:
     with transaction.atomic():
         campaign = _lock(campaign.pk)
@@ -732,7 +852,9 @@ def resume(campaign: Campaign) -> Campaign:
             campaign.status = CampaignStatus.RUNNING
             campaign.started_at = campaign.started_at or now
         campaign.paused_at = None
+        campaign.resumed_at = now
         campaign.last_error = ""
+        campaign.last_error_code = ""
         campaign.save()
         broadcast_progress(campaign.pk, force=True)
         if campaign.status == CampaignStatus.RUNNING:
@@ -884,6 +1006,8 @@ def apply_delivery_update(event) -> bool:
         current = recipient.status
         new = event.status
         occurred_at = event.occurred_at
+        # When the failed message was sent (a webhook's own timestamp may come much later).
+        attempted_at = min(at for at in (recipient.sent_at, occurred_at) if at is not None)
         updates: dict[str, Any] = {}
 
         if new == RecipientStatus.FAILED and current == RecipientStatus.QUEUED:
@@ -918,7 +1042,7 @@ def apply_delivery_update(event) -> bool:
                 )
                 if limit:
                     Campaign.objects.filter(pk=campaign_id, last_error="").update(
-                        last_error=MARKETING_LIMIT_MESSAGE
+                        last_error=MARKETING_LIMIT_MESSAGE, last_error_code=MARKETING_LIMIT_ERROR
                     )
                 pause_reason = BLOCKING_ERROR_MESSAGES.get(error_code)
             elif current == RecipientStatus.FAILED:
@@ -937,6 +1061,8 @@ def apply_delivery_update(event) -> bool:
     broadcast_progress(campaign_id)
     if pause_reason:
         pause_active([campaign_id], pause_reason)
+    if target == RecipientStatus.FAILED and error_code in RESTRICTION_PAUSES:
+        pause_for_restriction(campaign_id, error_code, attempted_at=attempted_at)
     if current == RecipientStatus.QUEUED:
         complete_if_done(campaign_id)
     return True

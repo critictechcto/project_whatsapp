@@ -8137,6 +8137,11 @@ components:
         last_error:
           type: string
           readOnly: true
+        last_error_code:
+          type: string
+          readOnly: true
+          description: Meta's error code when Meta stopped messages (e.g. 131048 paused
+            the campaign, 131049 held some back); empty otherwise. See docs/contracts/messaging-limits.md.
         created_by:
           allOf:
           - $ref: '#/components/schemas/UserSummary'
@@ -8158,6 +8163,7 @@ components:
       - estimated_cost
       - id
       - last_error
+      - last_error_code
       - name
       - phone_number
       - scheduled_at

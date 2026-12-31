@@ -1,0 +1,350 @@
+"""Campaigns pause by themselves when Meta restricts the sending number or account."""
+
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from apps.campaigns import services, tasks
+from apps.campaigns.factories import CampaignFactory
+from apps.campaigns.models import Campaign, CampaignRecipient
+from apps.inbox.models import Message
+from apps.inbox.tasks import dispatch_message
+from apps.message_templates.factories import MessageTemplateFactory
+from apps.message_templates.models import MessageTemplate
+from apps.whatsapp.client.errors import AccountRestrictedError, PaymentRequiredError
+from apps.whatsapp.factories import PhoneNumberFactory
+from common import events
+
+from .conftest import tag_audience
+
+pytestmark = pytest.mark.django_db
+
+Status = Campaign.Status
+RecipientStatus = CampaignRecipient.Status
+
+
+def delivery(recipient, status, *, error_code="", at=None):
+    message = recipient.message
+    return events.MessageDeliveryUpdated(
+        workspace_id=message.workspace_id,
+        message_id=message.pk,
+        conversation_id=message.conversation_id,
+        source="campaign",
+        source_ref=str(recipient.campaign_id),
+        status=status,
+        error_code=error_code,
+        occurred_at=at or timezone.now(),
+    )
+
+
+def recipients(campaign, status=None):
+    rows = CampaignRecipient.objects.filter(campaign=campaign).select_related("message")
+    if status:
+        rows = rows.filter(status=status)
+    return list(rows.order_by("created_at", "pk"))
+
+
+def reload(instance):
+    instance.refresh_from_db()
+    return instance
+
+
+@pytest.fixture
+def started(launched, settings):
+    """``started(count)`` -> running campaign whose first batch (2) is queued, rest pending."""
+    settings.CAMPAIGN_BATCH_SIZE = 2
+
+    def make(count=4, **fields):
+        campaign, _ = launched(count, **fields)
+        tasks.send_batch.apply(args=[str(campaign.pk)])  # no commit: nothing dispatched yet
+        return reload(campaign)
+
+    return make
+
+
+@pytest.fixture
+def pauses(monkeypatch):
+    """Every call to ``services.set_paused``: one per pause, each sends one realtime notice."""
+    calls = []
+    original = services.set_paused
+
+    def spy(campaign, reason=None, **kwargs):
+        calls.append((campaign.pk, reason, kwargs.get("code", "")))
+        return original(campaign, reason, **kwargs)
+
+    monkeypatch.setattr(services, "set_paused", spy)
+    return calls
+
+
+# --- Pausing from a failed-status webhook ----------------------------------------------------
+
+
+@pytest.mark.parametrize("code", ["131048", "131064", "131031", "368", "131042"])
+def test_a_restriction_pauses_the_campaign_and_keeps_untried_customers(started, emit, pauses, code):
+    campaign = started(4)
+    first, second = recipients(campaign, RecipientStatus.QUEUED)
+
+    emit(events.message_delivery_updated, delivery(first, "failed", error_code=code))
+
+    campaign = reload(campaign)
+    assert campaign.status == Status.PAUSED
+    assert campaign.last_error_code == code
+    assert f"error {code}" in campaign.last_error
+    assert "paused" in campaign.last_error
+    assert reload(first).status == RecipientStatus.FAILED
+    assert reload(second).status == RecipientStatus.QUEUED  # in flight: may still finish
+    assert len(recipients(campaign, RecipientStatus.PENDING)) == 2
+    assert len(pauses) == 1
+
+
+@pytest.mark.parametrize("code", ["131026", "130472", "131049", "131050", "131047", "130497"])
+def test_per_person_failures_never_pause(started, emit, pauses, code):
+    campaign = started(4)
+    first, _ = recipients(campaign, RecipientStatus.QUEUED)
+
+    emit(events.message_delivery_updated, delivery(first, "failed", error_code=code))
+
+    campaign = reload(campaign)
+    assert campaign.status == Status.RUNNING
+    assert pauses == []
+
+
+def test_many_failures_make_one_pause_and_one_notice(started, emit, pauses):
+    campaign = started(4)
+    first, second = recipients(campaign, RecipientStatus.QUEUED)
+
+    emit(events.message_delivery_updated, delivery(first, "failed", error_code="131048"))
+    paused_at = reload(campaign).paused_at
+    emit(events.message_delivery_updated, delivery(second, "failed", error_code="131048"))
+    emit(events.message_delivery_updated, delivery(first, "failed", error_code="131048"))  # retry
+
+    campaign = reload(campaign)
+    assert campaign.status == Status.PAUSED
+    assert campaign.paused_at == paused_at
+    assert len(pauses) == 1
+    assert reload(second).status == RecipientStatus.FAILED
+
+
+def test_paused_batches_send_nothing_more(started, emit, fake_graph):
+    campaign = started(4)
+    first, _ = recipients(campaign, RecipientStatus.QUEUED)
+    emit(events.message_delivery_updated, delivery(first, "failed", error_code="131048"))
+
+    assert tasks.send_batch.apply(args=[str(campaign.pk)]).get() == 0
+    assert len(recipients(campaign, RecipientStatus.PENDING)) == 2
+    assert fake_graph.calls_to("send_message") == []
+
+
+# --- Late and replayed failures --------------------------------------------------------------
+
+
+def test_a_failure_from_before_the_resume_does_not_pause_again(started, emit, pauses):
+    campaign = started(6)
+    first, second = recipients(campaign, RecipientStatus.QUEUED)
+    sent_before = timezone.now()
+    emit(events.message_delivery_updated, delivery(first, "failed", error_code="131048"))
+    services.resume(reload(campaign))
+
+    # Meta's failed status for a message sent before the resume arrives late (or is replayed).
+    emit(
+        events.message_delivery_updated,
+        delivery(second, "failed", error_code="131048", at=sent_before),
+    )
+    emit(
+        events.message_delivery_updated,
+        delivery(first, "failed", error_code="131048", at=sent_before),
+    )
+
+    campaign = reload(campaign)
+    assert campaign.status == Status.RUNNING
+    assert campaign.resumed_at is not None
+    assert (campaign.last_error, campaign.last_error_code) == ("", "")
+    assert len(pauses) == 1
+
+
+def test_a_failure_after_the_resume_pauses_again(started, emit, pauses):
+    campaign = started(6)
+    first, _ = recipients(campaign, RecipientStatus.QUEUED)
+    emit(events.message_delivery_updated, delivery(first, "failed", error_code="131048"))
+    services.resume(reload(campaign))
+    tasks.send_batch.apply(args=[str(campaign.pk)])  # queues the next two
+    third, _ = recipients(campaign, RecipientStatus.QUEUED)[-2:]
+
+    emit(
+        events.message_delivery_updated,
+        delivery(third, "failed", error_code="131048", at=timezone.now() + timedelta(seconds=1)),
+    )
+
+    assert reload(campaign).status == Status.PAUSED
+    assert len(pauses) == 2
+
+
+def test_a_campaign_with_nothing_left_to_send_gets_a_note_not_a_pause(launched, emit, pauses):
+    campaign, _ = launched(2)
+    tasks.send_batch.apply(args=[str(campaign.pk)])
+    first, second = recipients(campaign)
+
+    emit(events.message_delivery_updated, delivery(first, "failed", error_code="131048"))
+    emit(events.message_delivery_updated, delivery(second, "delivered"))
+
+    campaign = reload(campaign)
+    assert campaign.status == Status.COMPLETED
+    assert campaign.last_error_code == "131048"
+    assert "error 131048" in campaign.last_error
+    assert pauses == []
+
+
+def test_a_finished_campaign_gets_the_note(launched, emit, pauses):
+    campaign, _ = launched(2)
+    tasks.send_batch.apply(args=[str(campaign.pk)])
+    first, second = recipients(campaign)
+    emit(events.message_delivery_updated, delivery(first, "delivered"))
+    emit(events.message_delivery_updated, delivery(second, "sent"))
+    assert reload(campaign).status == Status.COMPLETED
+
+    # Meta's failed status for a message it had accepted arrives after the campaign finished.
+    emit(events.message_delivery_updated, delivery(second, "failed", error_code="131042"))
+
+    campaign = reload(campaign)
+    assert campaign.status == Status.COMPLETED
+    assert campaign.last_error_code == "131042"
+    assert "error 131042" in campaign.last_error
+    assert pauses == []
+
+
+# --- The immediate error at send -------------------------------------------------------------
+
+
+def test_an_error_at_send_pauses_and_resume_sends_only_the_untried(
+    started, commit, fake_graph, pauses
+):
+    campaign = started(4)
+    queued = recipients(campaign, RecipientStatus.QUEUED)
+    fake_graph.fail(
+        "send_message", AccountRestrictedError("Restricted", code=131048), times=len(queued)
+    )
+
+    for recipient in queued:
+        with commit():
+            dispatch_message.apply(args=[str(recipient.message_id)])
+
+    campaign = reload(campaign)
+    assert campaign.status == Status.PAUSED
+    assert campaign.last_error_code == "131048"
+    assert [r.status for r in recipients(campaign)] == ["failed", "failed", "pending", "pending"]
+    assert len(pauses) == 1
+
+    with commit():
+        services.resume(campaign)
+
+    assert len(fake_graph.calls_to("send_message")) == 4  # two refused, then the two untried
+    assert Message.objects.filter(source="campaign").count() == 4
+    assert [r.status for r in recipients(campaign)] == ["failed", "failed", "sent", "sent"]
+    assert reload(campaign).status == Status.COMPLETED
+
+
+def test_a_payment_error_at_send_pauses(started, commit, fake_graph):
+    campaign = started(4)
+    first, _ = recipients(campaign, RecipientStatus.QUEUED)
+    fake_graph.fail("send_message", PaymentRequiredError("Payment", code=131042))
+
+    with commit():
+        dispatch_message.apply(args=[str(first.message_id)])
+
+    campaign = reload(campaign)
+    assert (campaign.status, campaign.last_error_code) == (Status.PAUSED, "131042")
+
+
+# --- Other campaigns -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def second_campaign(number, template, tag, make_contact):
+    """``second_campaign(phone_number, template)`` -> another running campaign with pending."""
+
+    def make(phone_number=number, campaign_template=template, **launch):
+        make_contact()
+        campaign = CampaignFactory(
+            phone_number=phone_number, template=campaign_template, audience=tag_audience(tag)
+        )
+        services.launch(campaign, actor=None, **launch)
+        return reload(campaign)
+
+    return make
+
+
+def test_other_running_campaigns_on_the_number_stop_too(started, second_campaign, emit, number):
+    campaign = started(4)
+    other = second_campaign()
+    sibling_number = PhoneNumberFactory(waba=number.waba)
+    sibling = second_campaign(
+        sibling_number,
+        MessageTemplateFactory(waba=number.waba, status=MessageTemplate.Status.APPROVED),
+    )
+    scheduled = second_campaign(scheduled_at=timezone.now() + timedelta(days=1))
+    first, _ = recipients(campaign, RecipientStatus.QUEUED)
+
+    emit(events.message_delivery_updated, delivery(first, "failed", error_code="131048"))
+
+    assert reload(campaign).status == Status.PAUSED
+    assert reload(other).status == Status.PAUSED
+    assert reload(other).last_error_code == "131048"
+    assert reload(sibling).status == Status.RUNNING  # another number: 131048 is per number
+    assert reload(scheduled).status == Status.SCHEDULED  # stops at its own first failure
+
+
+def test_an_account_restriction_stops_every_number_of_the_account(
+    started, second_campaign, emit, number, other_workspace
+):
+    campaign = started(4)
+    sibling_number = PhoneNumberFactory(waba=number.waba)
+    sibling = second_campaign(
+        sibling_number,
+        MessageTemplateFactory(waba=number.waba, status=MessageTemplate.Status.APPROVED),
+    )
+    elsewhere = CampaignFactory(
+        phone_number=PhoneNumberFactory(waba__workspace=other_workspace), status=Status.RUNNING
+    )
+    first, _ = recipients(campaign, RecipientStatus.QUEUED)
+
+    emit(events.message_delivery_updated, delivery(first, "failed", error_code="131031"))
+
+    assert reload(campaign).status == Status.PAUSED
+    assert reload(sibling).status == Status.PAUSED
+    assert reload(elsewhere).status == Status.RUNNING
+
+
+def test_a_failure_from_before_another_campaign_started_does_not_stop_it(
+    started, second_campaign, emit
+):
+    campaign = started(4)
+    first, _ = recipients(campaign, RecipientStatus.QUEUED)
+    Campaign.objects.filter(pk=campaign.pk).update(
+        started_at=timezone.now() - timedelta(minutes=10)
+    )
+    sent_at = timezone.now() - timedelta(minutes=5)
+    other = second_campaign()
+
+    emit(
+        events.message_delivery_updated,
+        delivery(first, "failed", error_code="131048", at=sent_at),
+    )
+
+    assert reload(campaign).status == Status.PAUSED
+    assert reload(other).status == Status.RUNNING
+
+
+# --- API -------------------------------------------------------------------------------------
+
+
+def test_the_api_shows_the_code(started, emit, auth_client):
+    campaign = started(4)
+    first, _ = recipients(campaign, RecipientStatus.QUEUED)
+    emit(events.message_delivery_updated, delivery(first, "failed", error_code="131064"))
+
+    body = auth_client().get(f"/api/v1/campaigns/{campaign.pk}/").json()
+
+    assert body["status"] == "paused"
+    assert body["last_error_code"] == "131064"
+    assert "error 131064" in body["last_error"]

@@ -82,3 +82,38 @@ Queries: one query for the workspace's numbers, then one aggregate query per por
 The display always says: it is an estimate; messages sent from other tools aren't counted; replies inside the 24-hour window don't use the limit; room comes back 24 hours after each customer was messaged, not at midnight; the limit is set by Meta. It is kept separate from error 131049, Meta's per-person marketing limit, for which Meta publishes no number.
 
 The campaign review step compares the eligible audience with `remaining` for the campaign number's portfolio. When the audience is bigger, it shows a warning with two choices: a smaller audience, or scheduling for later. Launching is never blocked.
+
+## Campaigns pause when Meta restricts sending (`apps.campaigns.services`)
+
+UpChatz doesn't hold sending back to stay under the limit, and it doesn't pause a campaign for nearing the limit. It pauses a running campaign when Meta reports a **number- or account-level restriction**. After such an error, every later message from that number or account would fail too.
+
+| Code | Meta's meaning | Scope | Before this change | Now |
+|---|---|---|---|---|
+| 131048 | Restrictions on how many messages can be sent **from this phone number** | number | recipient failed, campaign went on | **pauses** running campaigns on the same number |
+| 131064 | Account reached its messaging limit due to **template classification violations** | account | recipient failed (unmapped code), campaign went on | **pauses** running campaigns on the same account |
+| 131031 | Account **restricted or disabled** for a policy violation (also failed data verification) | account | recipient failed, campaign went on | **pauses** (same account) |
+| 368 | Account **restricted or disabled** for a policy violation | account | recipient failed, campaign went on | **pauses** (same account) |
+| 131042 | **Payment method** error | account | recipient failed, campaign went on | **pauses** (same account) |
+| 130497 | Account can't message users **in certain countries** | recipient | recipient failed (mapped as an account restriction) | recipient failed; now mapped as a recipient error; never pauses |
+| 131026, 130472, 131049, 131050, 131047 | Per person | recipient | recipient failed | unchanged; never pauses |
+
+Both paths go through `apply_delivery_update`, from `MessageDeliveryUpdated` with `status = failed`:
+
+- the immediate API error when `inbox.dispatch_message` calls Meta;
+- the later failed-status webhook.
+
+Behaviour:
+
+- **What pauses.** Every `running` campaign of the workspace on the same number (131048) or the same WhatsApp Business Account (the account codes) that still has `pending` recipients. Scheduled campaigns aren't paused. They stop at their own first failure once they start. This keeps a campaign due tomorrow from being blocked by a restriction that may lift by then.
+- **What happens to recipients.** Untried recipients stay `pending`. Messages already queued in the inbox (in flight, at most one batch, `CAMPAIGN_BATCH_SIZE`) may still go out or fail. Recipients that failed stay `failed` and are never sent again by themselves.
+- **Duplicates.** Each campaign row is locked and paused only while `running`. Many failures make **one** pause, with one `last_error` and one `campaign.progress` frame.
+- **Late or replayed failures.** A failure is dated by the message's send time: the recipient's `sent_at`, else the event time. If it is earlier than the campaign's `started_at` or its new `resumed_at`, it doesn't pause that campaign. Webhook retries of the same status change nothing.
+- **Nothing left to send.** A campaign with no pending recipients isn't paused. It gets the reason as a note (`last_error`, `last_error_code`) if it has none, and it completes as usual. The same goes for a campaign that completed before Meta's failed status arrived.
+- **Resume.** `resume` is manual only. It sets `resumed_at`, clears `last_error` and `last_error_code`, and sends only `pending` recipients, so nobody is sent twice. The message idempotency key is `campaign:<id>:recipient:<id>`.
+
+`Campaign` gains:
+
+- `resumed_at`: nullable; not in the API;
+- `last_error_code`: string, `""` by default, in the API. It holds Meta's code when Meta stopped messages: one of the pause codes above, or `131049` for the per-person marketing note.
+
+The dashboard links `last_error_code` to its section of `/help/message-not-delivered/` with `failureHelpAnchor`. `last_error` says what happened, that the campaign paused, what to do and "Then resume the campaign". Migration `campaigns.0002` is additive: `last_error_code` has a database default and `resumed_at` is nullable.

@@ -126,6 +126,11 @@ class CampaignSerializer(serializers.Serializer):
         read_only=True, allow_null=True, source="estimated_cost_summary"
     )
     last_error = serializers.CharField(read_only=True)
+    last_error_code = serializers.CharField(
+        read_only=True,
+        help_text="Meta's error code when Meta stopped messages (e.g. 131048 paused the campaign, "
+        "131049 held some back); empty otherwise. See docs/contracts/messaging-limits.md.",
+    )
     created_by = UserSummarySerializer(read_only=True)
     created_at = serializers.DateTimeField(read_only=True)
     updated_at = serializers.DateTimeField(read_only=True)
