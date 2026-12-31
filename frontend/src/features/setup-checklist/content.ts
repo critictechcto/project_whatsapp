@@ -73,7 +73,7 @@ export const checklistSections: ChecklistSection[] = [
       {
         id: 'payment-method',
         title: 'A payment method in WhatsApp Manager',
-        detail: `Add it at Meta, in WhatsApp Manager or Business Suite’s Billing & payments. ${metaFees.billedByMeta}`,
+        detail: `Add it at Meta, in WhatsApp Manager or Business Suite’s Billing & payments, once your number is connected (or when Meta asks while you connect it). Don’t add money anywhere else first. ${metaFees.billedByMeta}`,
         guide: 'meta-payment-method',
       },
     ],

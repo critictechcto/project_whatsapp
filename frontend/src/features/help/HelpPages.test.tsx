@@ -139,6 +139,22 @@ describe('help pages', () => {
     expect(within(main).getByRole('heading', { level: 3, name: /131026/ })).toHaveTextContent("The number isn't on WhatsApp")
   })
 
+  it('warns not to pay Meta before connecting, and explains a payment that went missing without promising a refund', async () => {
+    const payment = await renderGuide(guideBySlug('meta-payment-method')!)
+    const main = screen.getByRole('main')
+    expect(main).toHaveTextContent(/Warning: Don’t pay before you connect/)
+    const section = document.getElementById('paid-twice')!.closest('section')!
+    expect(section).toHaveTextContent(/UPI transaction number/)
+    expect(section).toHaveTextContent(/Meta’s pages don’t describe refunds/)
+    expect(section.textContent).not.toMatch(/₹\s?\d|will be refunded|we refund/i)
+    payment.unmount()
+    for (const slug of ['meta-business-portfolio', 'connect-whatsapp-number']) {
+      const view = await renderGuide(guideBySlug(slug)!)
+      expect(screen.getByRole('main'), slug).toHaveTextContent(/Pay only when Meta asks while you connect/)
+      view.unmount()
+    }
+  })
+
   it('never says the app keeps working on a connected number, nor calls the trial free', async () => {
     for (const guide of helpGuides) {
       const view = await renderGuide(guide)

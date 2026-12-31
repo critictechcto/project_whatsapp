@@ -31,6 +31,14 @@ export default function MetaPaymentMethod() {
           <li>You need to be an admin of the business portfolio at Meta.</li>
           <li>Use a computer: Meta’s billing pages are easiest there.</li>
         </List>
+        <Callout tone="warning" title="Don’t pay before you connect">
+          <p>
+            Pay Meta only when Meta asks while you connect your number, or after you connect it, for the Messaging account of
+            that number as shown below. Don’t add money anywhere else first, such as an ad account or right after you
+            create a business portfolio. Under Meta’s current rules, prepaid money belongs to one account and isn’t shared
+            with your other accounts.
+          </p>
+        </Callout>
       </GuideSection>
 
       <GuideSection id="choose-upi-or-card">
@@ -119,7 +127,8 @@ export default function MetaPaymentMethod() {
         <Callout tone="tip" title="Keep the balance topped up">
           <p>
             The balance must cover Meta’s charges plus GST, and it isn’t shared between accounts. When it runs out, Meta
-            may stop delivering your messages.
+            may stop delivering your messages. Under Meta’s current rules, Meta charges only for messages that are
+            delivered, not for messages that fail: <GuideLink slug="message-not-delivered" />.
           </p>
         </Callout>
       </GuideSection>
@@ -132,6 +141,39 @@ export default function MetaPaymentMethod() {
         <p>
           In {site.name}, the Home step <Ui>Add a payment method in WhatsApp Manager</Ui> can’t check Meta for you: press{' '}
           <Ui>Mark as done</Ui> once you have added it.
+        </p>
+      </GuideSection>
+
+      <GuideSection id="paid-twice">
+        <p>
+          Meta asked you to pay again, or you paid and can’t see the money? The first payment may have gone to another
+          account, such as an ad account or an account in another business portfolio. Check like this:
+        </p>
+        <List ordered>
+          <li>
+            Open{' '}
+            <TextLink href="https://business.facebook.com/billing_hub/accounts/" external>
+              Meta’s billing hub
+            </TextLink>{' '}
+            and its <Ui>Accounts</Ui> list.
+          </li>
+          <li>Check that the right business portfolio is selected. If you have more than one, check each of them.</li>
+          <li>Open every account in the list: your WhatsApp Messaging accounts and your ad accounts.</li>
+          <li>
+            In each one, look at <Ui>Available funds</Ui> and the list of payments.
+          </li>
+          <li>Keep the receipt from your UPI app, with the UPI transaction number.</li>
+          <li>
+            If you still can’t find the money, contact{' '}
+            <TextLink href="https://business.facebook.com/direct-support/" external>
+              Meta’s direct support
+            </TextLink>{' '}
+            about billing, and give them the UPI transaction number, the amount and the date.
+          </li>
+        </List>
+        <p>
+          Meta’s pages don’t describe refunds, or moving money from one account to another. Only Meta can say what is
+          possible for your payment, and {site.name} can’t see or move money in your Meta accounts.
         </p>
       </GuideSection>
 

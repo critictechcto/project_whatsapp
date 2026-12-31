@@ -67,6 +67,12 @@ export default function MetaBusinessPortfolio() {
           Under Meta’s current rules, one person can create up to two portfolios. The person who creates one gets full
           control of it.
         </p>
+        <Callout tone="warning" title="Don’t pay yet">
+          <p>
+            Don’t add money or a card to the new portfolio yet. Pay only when Meta asks while you connect your number, or
+            after you connect it: <GuideLink slug="meta-payment-method" hash="before-you-start" />.
+          </p>
+        </Callout>
       </GuideSection>
 
       <GuideSection id="already-have-one">

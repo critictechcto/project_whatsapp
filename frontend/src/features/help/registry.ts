@@ -259,15 +259,16 @@ export const helpGuides: HelpGuide[] = [
     description:
       'Meta bills its message charges to your own WhatsApp Business Account. How to add a card or another payment method in Meta’s billing settings.',
     topic: 'payments',
-    keywords: ['card', 'credit card', 'debit card', 'payment method', 'billing', 'Meta charges', 'message charges', 'fees', 'invoice', 'UPI', 'prepaid', 'balance', 'add funds', 'RuPay'],
+    keywords: ['card', 'credit card', 'debit card', 'payment method', 'billing', 'Meta charges', 'message charges', 'fees', 'invoice', 'UPI', 'prepaid', 'balance', 'add funds', 'RuPay', 'paid twice', 'pay again', 'money missing', 'refund', 'UPI transaction', 'available funds'],
     status: 'published',
-    lastChecked: '2026-12-25',
+    lastChecked: '2026-12-31',
     headings: [
       { id: 'before-you-start', title: 'Before you start' },
       { id: 'choose-upi-or-card', title: 'UPI prepaid or card' },
       { id: 'add-card', title: 'Add a card' },
       { id: 'add-upi', title: 'Add funds by UPI' },
       { id: 'without-payment', title: 'Without a payment method' },
+      { id: 'paid-twice', title: 'Paid twice, or can’t find your money?' },
       { id: 'problems', title: 'If something doesn’t work' },
       { id: 'next', title: 'What to do next' },
     ],

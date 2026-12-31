@@ -32,6 +32,10 @@ export default function ConnectWhatsappNumber() {
             {site.name} may ask you to confirm your email first: see{' '}
             <GuideLink slug="create-upchatz-account" hash="confirm-email" />.
           </li>
+          <li>
+            Don’t pay Meta before you connect. Pay only when Meta asks while you connect, or afterwards for this number’s
+            account, not anywhere else first: see <GuideLink slug="meta-payment-method" hash="before-you-start" />.
+          </li>
         </List>
       </GuideSection>
 
@@ -156,7 +160,8 @@ export default function ConnectWhatsappNumber() {
         <Callout tone="important" title="Next: add a payment method with Meta">
           <p>
             {site.name} shows this reminder with an <Ui>Open WhatsApp Manager</Ui> button. Meta bills its message charges to
-            your own account, so add a payment method now: <GuideLink slug="meta-payment-method" />.
+            your own account, so add a payment method now: <GuideLink slug="meta-payment-method" />. Add it to the Messaging account of
+            this number, not to an ad account or another account.
           </p>
         </Callout>
       </GuideSection>
