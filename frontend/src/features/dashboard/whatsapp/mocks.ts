@@ -3,7 +3,7 @@ import type { Schemas } from '../../../api/types'
 import { emailNotVerified } from '../../../mocks/emailVerification'
 import { authorize, errorResponse, http, mockDelay, notFound, nowIso, paginate, uuid, validationError } from '../../../mocks/utils'
 import type { AreaMockHandlers } from '../registry/types'
-import { phoneNumbersFor, whatsappState, type MockAccount, type MockPhoneNumber } from './mockState'
+import { defaultMessagingLimitUsed, phoneNumbersFor, whatsappState, type MockAccount, type MockPhoneNumber } from './mockState'
 
 /**
  * WhatsApp onboarding and phone-number handlers. Embedded Signup creates an account that moves
@@ -70,6 +70,68 @@ function onboardingUnfinished(accountId: string) {
   )
 }
 
+const TIER_LIMITS: Record<string, number> = {
+  TIER_50: 50,
+  TIER_250: 250,
+  TIER_1K: 1_000,
+  TIER_2K: 2_000,
+  TIER_10K: 10_000,
+  TIER_100K: 100_000,
+}
+
+/** The estimate the backend builds in apps.whatsapp.usage, from the mock's own numbers. */
+function messagingLimits(workspaceId: string): Schemas['MessagingLimits'] {
+  const now = Date.now()
+  const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString()
+  const state = whatsappState()
+  const groups = new Map<string, { account: MockAccount; numbers: MockPhoneNumber[] }>()
+  for (const number of phoneNumbersFor(workspaceId)) {
+    const account = state.accounts.find((candidate) => candidate.id === number.waba)
+    if (!account || account.status === 'disconnected' || number.registration_status === 'deregistered') continue
+    const key = account.business_id || `waba:${account.id}`
+    const group = groups.get(key) ?? { account, numbers: [] }
+    group.numbers.push(number)
+    groups.set(key, group)
+  }
+  const portfolios = [...groups.entries()].map(([key, { account, numbers }]): Schemas['MessagingLimitPortfolio'] => {
+    const tier = numbers.map((number) => number.messaging_limit_tier).find((value) => /^TIER_[A-Z0-9_]+$/.test(value) && value !== 'TIER_NOT_SET') ?? ''
+    const unlimited = tier === 'TIER_UNLIMITED'
+    const limit = TIER_LIMITS[tier] ?? null
+    const used = state.limitUsed[key] ?? defaultMessagingLimitUsed(limit)
+    const level = unlimited
+      ? 'unlimited'
+      : limit === null
+        ? 'unknown'
+        : used >= limit
+          ? 'used_up'
+          : used >= limit * 0.8
+            ? 'nearly_used'
+            : 'ok'
+    const frees = used > 0 ? [Math.ceil(used * 0.1), Math.ceil(used * 0.2), used - Math.ceil(used * 0.1) - Math.ceil(used * 0.2)] : []
+    return {
+      key,
+      business_id: account.business_id || null,
+      limit_tier: tier || null,
+      limit,
+      limit_state: unlimited ? 'unlimited' : limit === null ? 'unknown' : 'known',
+      used,
+      remaining: limit === null ? null : Math.max(limit - used, 0),
+      level,
+      limit_synced_at: numbers[0].last_synced_at,
+      next_frees_up_at: used > 0 ? at(40) : null,
+      frees_up: frees
+        .map((count, index) => ({ until: at([60, 180, 1380][index]), count }))
+        .filter((bucket) => bucket.count > 0),
+      numbers: numbers.map((number) => ({
+        id: number.id,
+        display_phone_number: number.display_phone_number,
+        verified_name: number.verified_name,
+      })),
+    }
+  })
+  return { generated_at: new Date(now).toISOString(), portfolios }
+}
+
 function randomDigits(length: number) {
   let digits = ''
   for (let i = 0; i < length; i++) digits += Math.floor(Math.random() * 10)
@@ -77,6 +139,12 @@ function randomDigits(length: number) {
 }
 
 export const handlers: AreaMockHandlers = [
+  http.get('/api/v1/whatsapp/messaging-limits/', ({ request, response }) => {
+    const ctx = authorize(request)
+    if (ctx instanceof Response) return response.untyped(ctx)
+    return response(200).json(messagingLimits(ctx.workspace.id))
+  }),
+
   http.get('/api/v1/whatsapp/signup-config/', ({ request, response }) => {
     const ctx = authorize(request)
     if (ctx instanceof Response) return response.untyped(ctx)

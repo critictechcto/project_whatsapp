@@ -8,6 +8,7 @@ import { Notice } from '../settings/ui/Notice'
 import { SectionCard } from '../settings/ui/SectionCard'
 import { AccountCard } from './AccountCard'
 import { ConnectWhatsAppDialog } from './ConnectWhatsAppDialog'
+import { MessagingLimitPanel } from './limits/MessagingLimitMeter'
 import { tierExplanation } from './meta'
 import { useWhatsAppAccounts } from './queries'
 import { HelpLink } from '../help/HelpLink'
@@ -53,7 +54,18 @@ export function WhatsAppPage() {
           {actionErrorMessage(accounts.error)}
         </Notice>
       ) : hasAccounts ? (
-        accounts.data.map((account) => <AccountCard key={account.id} account={account} />)
+        <>
+          <SectionCard
+            id="whatsapp-limit"
+            title="Meta sending limit"
+            description="How many different customers you can still message outside an open chat, in a moving 24 hours."
+          >
+            <MessagingLimitPanel />
+          </SectionCard>
+          {accounts.data.map((account) => (
+            <AccountCard key={account.id} account={account} />
+          ))}
+        </>
       ) : (
         <div className="rounded-xl border border-line bg-card">
           <EmptyState

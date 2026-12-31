@@ -82,6 +82,7 @@ export function CampaignDetailPage() {
   const actions = can('admin') ? allowedActions[data.status] : []
   const copy = pending ? actionCopy[pending] : null
   const zone = timeZoneName(timeZone)
+  const errorCode = (data.last_error_code && failureCodeInfo(data.last_error_code) ? data.last_error_code : null) ?? lastErrorCode(data.last_error)
 
   const schedule: { label: string; value: string }[] = [
     { label: 'Scheduled for', value: data.scheduled_at ? formatDateTime(data.scheduled_at, timeZone) : data.status === 'draft' ? 'Not set' : 'Sent on launch' },
@@ -147,12 +148,19 @@ export function CampaignDetailPage() {
         </Notice>
       )}
 
-      {data.last_error && (data.status === 'paused' || data.status === 'failed') && (
-        <Notice tone="warning" title={data.status === 'paused' ? 'Sending paused' : 'Campaign stopped'}>
+      {data.last_error && (data.status === 'paused' || data.status === 'failed' || errorCode) && (
+        <Notice tone="warning" title={noticeTitle(data.status, errorCode)}>
           {data.last_error}
-          {lastErrorCode(data.last_error) && (
+          {data.status === 'paused' && errorCode && isRestriction(errorCode) && (
             <span className="mt-1 block">
-              <FailureHelpLink code={lastErrorCode(data.last_error)} reason={data.last_error} />
+              {can('admin')
+                ? 'Nothing more is sent until you resume. Customers already tried are not sent again.'
+                : 'Nothing more is sent until an admin resumes it.'}
+            </span>
+          )}
+          {errorCode && (
+            <span className="mt-1 block">
+              <FailureHelpLink code={errorCode} reason={data.last_error} />
             </span>
           )}
         </Notice>
@@ -205,6 +213,19 @@ export function CampaignDetailPage() {
 
 /** A Meta code named in a campaign's last error ("… (error 131049) …"), when the shared list knows it. */
 function lastErrorCode(text: string): string | null {
-  const code = /\b(1\d{5})\b/.exec(text)?.[1]
+  const code = /\b(1\d{5}|368)\b/.exec(text)?.[1]
   return code && failureCodeInfo(code) ? code : null
+}
+
+/** Meta codes that pause campaigns on the number or account (docs/contracts/messaging-limits.md). */
+const RESTRICTION_CODES = new Set(['131048', '131064', '131031', '368', '131042'])
+
+function isRestriction(code: string) {
+  return RESTRICTION_CODES.has(code)
+}
+
+function noticeTitle(status: Campaign['status'], code: string | null): string {
+  if (status === 'paused') return code && isRestriction(code) ? 'Paused because Meta restricted sending' : 'Sending paused'
+  if (status === 'failed') return 'Campaign stopped'
+  return code && isRestriction(code) ? 'Meta stopped some messages' : 'Meta held back some messages'
 }

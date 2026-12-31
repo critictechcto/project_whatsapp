@@ -16,16 +16,16 @@ const tierCustomers: Record<string, string | null> = {
   TIER_UNLIMITED: null,
 }
 
-/** "Up to 1,000 customers / 24h" for a Meta messaging limit tier. */
+/** "Up to 1,000 customers / 24h" for a Meta messaging limit tier. Blank or `TIER_NOT_SET`: not known yet. */
 export function tierLabel(tier: string): string {
-  if (!tier) return 'Not available yet'
+  if (!tier || tier === 'TIER_NOT_SET') return 'Not known yet'
   if (!(tier in tierCustomers)) return tier.replace(/^TIER_/, '').replace(/_/g, ' ')
   const customers = tierCustomers[tier]
   return customers ? `Up to ${customers} customers / 24h` : 'Unlimited'
 }
 
 export const tierExplanation =
-  "Under Meta's current rules, the messaging limit caps how many different customers you can start conversations with in a rolling 24 hours. Meta raises it as you send more good-quality messages."
+  "Under Meta's current rules, the messaging limit is how many different customers your business portfolio can message outside an open chat in a moving 24 hours. All your numbers in the portfolio share it, and replies inside the 24-hour window don't use it. Meta may raise it as you send good-quality messages."
 
 export const qualityExplanations: Record<Schemas['PhoneQualityRatingEnum'], string> = {
   GREEN: 'Customers are responding well to your messages.',

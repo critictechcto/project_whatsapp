@@ -91,7 +91,7 @@ export function PhoneNumbersTable({ numbers }: { numbers: readonly PhoneNumber[]
       cell: (number) => (
         <div>
           <p className="text-ink">{tierLabel(number.messaging_limit_tier)}</p>
-          <p className="text-[12.5px] text-muted">Set by Meta</p>
+          <p className="text-[12.5px] text-muted">Set by Meta, shared by the portfolio</p>
         </div>
       ),
     },

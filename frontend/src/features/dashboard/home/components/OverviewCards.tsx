@@ -10,7 +10,6 @@ import {
   countLabel,
   isNotImplemented,
   RECENT_CAMPAIGNS,
-  tierLabel,
   trialDaysLeft,
   useConversationCounts,
   usePhoneNumbers,
@@ -18,6 +17,7 @@ import {
   useSubscription,
   useTemplateSummary,
 } from '../api'
+import { MessagingLimitPanel } from '../../whatsapp/limits/MessagingLimitMeter'
 
 export type CardProps = {
   title: string
@@ -104,10 +104,9 @@ export function ConnectionCard() {
         (numbers.length === 0 ? (
           <p className="text-sm text-muted">No number connected yet. Connect one with Meta&apos;s Embedded Signup to start messaging.</p>
         ) : (
-          <ul className="flex flex-col gap-4">
-            {numbers.slice(0, 3).map((number) => {
-              const tier = tierLabel(number.messaging_limit_tier)
-              return (
+          <div className="flex flex-col gap-5">
+            <ul className="flex flex-col gap-4">
+              {numbers.slice(0, 3).map((number) => (
                 <li key={number.id} className="flex flex-col gap-1.5">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="font-mono text-sm font-medium text-ink">{number.display_phone_number}</span>
@@ -118,18 +117,15 @@ export function ConnectionCard() {
                     <StatusBadge status={number.quality_rating} />
                     {number.registration_status !== 'registered' && <StatusBadge status={number.registration_status} />}
                   </div>
-                  <p className="text-[13px] text-muted">
-                    {tier
-                      ? tier === 'Unlimited'
-                        ? 'Messaging limit: unlimited, as set by Meta.'
-                        : `Messaging limit: up to ${tier} customers in a rolling 24 hours, as set by Meta.`
-                      : 'Messaging limit not reported by Meta yet.'}
-                  </p>
                 </li>
-              )
-            })}
-            {numbers.length > 3 && <li className="text-[13px] text-muted">and {numbers.length - 3} more</li>}
-          </ul>
+              ))}
+              {numbers.length > 3 && <li className="text-[13px] text-muted">and {numbers.length - 3} more</li>}
+            </ul>
+            <section aria-label="Meta sending limit" className="border-t border-line-2 pt-4">
+              <h3 className="mb-2 text-[12px] font-medium uppercase tracking-[0.04em] text-muted">Meta sending limit</h3>
+              <MessagingLimitPanel compact />
+            </section>
+          </div>
         ))}
     </Card>
   )

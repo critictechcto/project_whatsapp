@@ -288,7 +288,12 @@ function CampaignWizard({ campaign }: { campaign: Campaign | null }) {
             {step.id === 'audience' && <AudienceStep campaignId={campaignId} />}
             {step.id === 'personalise' && <PersonaliseStep />}
             {step.id === 'schedule' && <ScheduleStep />}
-            {step.id === 'review' && <ReviewStep campaignId={campaignId} />}
+            {step.id === 'review' && (
+              <ReviewStep
+                campaignId={campaignId}
+                onEditStep={(id) => void goTo(wizardSteps.findIndex((candidate) => candidate.id === id))}
+              />
+            )}
           </div>
 
           {/* Drafts save without a confirmed email; every change to a scheduled campaign needs one. */}

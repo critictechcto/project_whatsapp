@@ -102,7 +102,10 @@ function applyTransition(request: Request, id: string, action: Action): { campai
   }
   campaign.status = rule.to
   campaign.updated_at = nowIso()
-  if (action === 'resume') campaign.last_error = ''
+  if (action === 'resume') {
+    campaign.last_error = ''
+    campaign.last_error_code = ''
+  }
   if (action === 'cancel') campaign.completed_at = nowIso()
   refreshCampaign(record)
   emitProgress(record)
@@ -148,6 +151,7 @@ export const handlers: AreaMockHandlers = [
         stats: { total: 0, skipped: 0, queued: 0, sent: 0, delivered: 0, read: 0, failed: 0, replied: 0 },
         estimated_cost: null,
         last_error: '',
+        last_error_code: '',
         created_by: { id: ctx.user.id, full_name: ctx.user.full_name ?? "", email: ctx.user.email ?? "" },
         created_at: now,
         updated_at: now,

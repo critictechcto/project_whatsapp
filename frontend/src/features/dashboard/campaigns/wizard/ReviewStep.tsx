@@ -1,11 +1,16 @@
 import type { ReactNode } from 'react'
 import { useFormContext, useWatch } from 'react-hook-form'
-import { Checkbox, Skeleton, templateVariables } from '../../../../components/app'
+import { Button, Checkbox, Skeleton, templateVariables } from '../../../../components/app'
 import { formatDateTime, timeZoneName } from '../../../../lib/datetime'
+import { site } from '../../../../config/site'
 import { formatNumber } from '../../../../lib/format'
 import { useWorkspace } from '../../../../lib/workspace'
 import { useCampaign } from '../api'
 import { formatMoney } from '../clock'
+import { HelpLink } from '../../help/HelpLink'
+import { audienceExceedsRoom, MESSAGING_LIMIT_GUIDE_SLUG, portfolioForNumber, useMessagingLimits } from '../../whatsapp/limits/api'
+import { limitHeadline, LIMIT_SET_BY_META } from '../../whatsapp/limits/copy'
+import { Notice } from '../components/Notice'
 import { useAudiencePreview } from '../useAudiencePreview'
 import { describeSource } from '../variables'
 import type { WizardValues } from '../wizardSchema'
@@ -22,7 +27,13 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-export function ReviewStep({ campaignId }: { campaignId: string | undefined }) {
+type ReviewStepProps = {
+  campaignId: string | undefined
+  /** Opens another wizard step, for the limit warning's choices. */
+  onEditStep?: (step: 'audience' | 'schedule') => void
+}
+
+export function ReviewStep({ campaignId, onEditStep }: ReviewStepProps) {
   const {
     control,
     register,
@@ -37,6 +48,9 @@ export function ReviewStep({ campaignId }: { campaignId: string | undefined }) {
   const tags = useTagOptions(workspaceId)
   const preview = useAudiencePreview(workspaceId, campaignId, audience)
   const campaign = useCampaign(workspaceId, campaignId)
+  const limits = useMessagingLimits()
+  const portfolio = portfolioForNumber(limits.data, campaign.data?.phone_number.id)
+  const tooBig = audienceExceedsRoom(portfolio, preview.data?.eligible)
 
   const tagNames = audience.tag_ids.map((id) => tags.data?.find((tag) => tag.id === id)?.name ?? 'Unknown tag')
   const joiner = audience.match === 'all' ? ' and ' : ' or '
@@ -89,6 +103,15 @@ export function ReviewStep({ campaignId }: { campaignId: string | undefined }) {
             </ul>
           )}
         </Row>
+        {portfolio && (
+          <Row label="Meta sending limit">
+            {limitHeadline(portfolio)}
+            {portfolio.limit !== null && <span className="text-muted"> (last 24 hours, estimate)</span>}
+            <span className="mt-0.5 block text-[13px] text-muted">
+              {LIMIT_SET_BY_META}. Replies to customers with an open chat don&apos;t use it.
+            </span>
+          </Row>
+        )}
         <Row label="When">
           {schedule.mode === 'later' && schedule.at
             ? `${formatDateTime(schedule.at, timeZone)} (${timeZoneName(timeZone)})`
@@ -105,6 +128,42 @@ export function ReviewStep({ campaignId }: { campaignId: string | undefined }) {
           )}
         </Row>
       </dl>
+
+      {tooBig && portfolio && preview.data && (
+        <Notice
+          tone="warning"
+          title="This audience may be bigger than your sending limit"
+          action={
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap gap-2">
+                {onEditStep && (
+                  <>
+                    <Button variant="secondary" size="sm" onClick={() => onEditStep('audience')}>
+                      Choose a smaller audience
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={() => onEditStep('schedule')}>
+                      Schedule it for later
+                    </Button>
+                  </>
+                )}
+              </div>
+              <HelpLink slug={MESSAGING_LIMIT_GUIDE_SLUG} className="touch-target self-start">
+                How the sending limit works
+              </HelpLink>
+            </div>
+          }
+        >
+          <p>
+            This campaign goes to {formatNumber(preview.data.eligible)} customers, and about {formatNumber(portfolio.remaining ?? 0)} more can get a
+            message outside an open chat in the next 24 hours (an estimate). Meta may not deliver to the rest until room comes back, 24 hours
+            after each customer was messaged.
+          </p>
+          <p className="mt-1">
+            You can still launch it. Customers who already have an open chat with you don&apos;t use the limit, and {site.name} pauses the
+            campaign if Meta restricts your number.
+          </p>
+        </Notice>
+      )}
 
       <div className="rounded-xl border border-line bg-paper-2/50 p-4">
         <Checkbox

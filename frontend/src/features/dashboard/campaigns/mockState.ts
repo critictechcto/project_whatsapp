@@ -41,6 +41,7 @@ export const campaignIds = {
   monsoon: '6b0e2c4a-8d1f-4e3b-9a5c-7f2d1e0c0003',
   navratri: '6b0e2c4a-8d1f-4e3b-9a5c-7f2d1e0c0004',
   wholesaleDraft: '6b0e2c4a-8d1f-4e3b-9a5c-7f2d1e0c0005',
+  weekendCombo: '6b0e2c4a-8d1f-4e3b-9a5c-7f2d1e0c0006',
 } as const
 
 export const mockTagIds = { regular: seedTags[0].id, diwali: seedTags[1].id, wholesale: seedTags[2].id } as const
@@ -179,6 +180,7 @@ type Seed = {
   startedAt?: string | null
   completedAt?: string | null
   lastError?: string
+  lastErrorCode?: string
   /** Statuses of the first eligible recipients, in order; the rest stay pending. */
   progress?: ProgressStep[]
 }
@@ -214,6 +216,7 @@ function createRecord(workspaceId: string, seed: Seed): CampaignRecord {
       stats: emptyStats,
       estimated_cost: null,
       last_error: seed.lastError ?? '',
+      last_error_code: seed.lastErrorCode ?? '',
       created_by: { id: seed.createdBy.id, full_name: seed.createdBy.full_name, email: seed.createdBy.email },
       created_at: seed.createdAt,
       updated_at: seed.startedAt ?? seed.createdAt,
@@ -331,6 +334,21 @@ function build(): CampaignRecord[] {
         step('failed', '131049'),
         step('failed', '130472'),
       ],
+    },
+    {
+      id: campaignIds.weekendCombo,
+      name: 'Weekend combo offer',
+      templateId: templateIds.diwali,
+      audience: { tag_ids: [], match: 'any', contact_ids: Array.from({ length: 24 }, (_, i) => contactId(i * 2 + 1)) },
+      mapping: { ...greeting, body: [greeting.body![0], { source: 'static', value: '3 Jan', fallback: '' }] },
+      status: 'paused',
+      createdBy: priya,
+      createdAt: hoursAgo(9),
+      startedAt: hoursAgo(6),
+      lastErrorCode: '131048',
+      lastError:
+        "Meta limited sending from this number (error 131048). UpChatz paused the campaign so the customers not sent yet aren't missed. Check the number's quality rating in WhatsApp Manager and wait for Meta to lift the limit. Then resume the campaign.",
+      progress: [read(), read(true), step('delivered'), step('delivered'), step('sent'), step('failed', '131048'), step('failed', '131048')],
     },
     {
       id: campaignIds.navratri,
