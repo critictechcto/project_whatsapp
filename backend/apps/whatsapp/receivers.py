@@ -10,11 +10,14 @@ from django.utils import timezone
 
 from common.events import (
     AccountUpdate,
+    BusinessCapabilityUpdate,
     PhoneNumberQualityUpdate,
     account_updated,
+    business_capability_updated,
     phone_number_quality_updated,
 )
 
+from . import limits
 from .models import PhoneNumber, WhatsAppBusinessAccount
 from .services import (
     DISCONNECT_EVENTS,
@@ -48,12 +51,40 @@ def on_phone_number_quality_updated(sender, event: PhoneNumberQualityUpdate, **k
     phone = next((p for p in candidates if digits_only(p.display_phone_number) == digits), None)
     if phone is None:
         return
-    if event.current_limit and phone.messaging_limit_tier != event.current_limit[:32]:
-        PhoneNumber.objects.filter(pk=phone.pk).update(
-            messaging_limit_tier=event.current_limit[:32], updated_at=timezone.now()
-        )
+    # ``current_limit`` is never read: Meta removed it in February 2026, and on
+    # THROUGHPUT_UPGRADE it held the throughput level ("TIER_UNLIMITED"), not the messaging limit.
+    tier = limits.tier_from_limit_value(event.max_daily_conversations_per_business)
+    if tier:
+        set_portfolio_tier(phone.waba, tier)
     phone_pk = str(phone.pk)
     transaction.on_commit(lambda: refresh_phone_number.delay(phone_pk))
+
+
+def set_portfolio_tier(waba: WhatsAppBusinessAccount, tier: str) -> int:
+    """Store the business portfolio's messaging limit on every number of ``waba`` and of the
+    workspace's other accounts in the same portfolio. Only this workspace's rows change."""
+    numbers = PhoneNumber.objects.filter(workspace_id=waba.workspace_id)
+    if waba.business_id:
+        numbers = numbers.filter(waba__business_id=waba.business_id)
+    else:
+        numbers = numbers.filter(waba=waba)
+    now = timezone.now()
+    return numbers.update(messaging_limit_tier=tier, messaging_limit_updated_at=now, updated_at=now)
+
+
+@receiver(business_capability_updated, dispatch_uid="whatsapp.on_business_capability_updated")
+def on_business_capability_updated(sender, event: BusinessCapabilityUpdate, **kwargs) -> None:
+    tier = limits.tier_from_limit_value(
+        event.max_daily_conversations_per_business
+    ) or limits.tier_from_limit_value(event.max_daily_conversation_per_phone)
+    if not tier:
+        return
+    waba = WhatsAppBusinessAccount.objects.filter(
+        waba_id=event.waba_id, workspace_id=event.workspace_id
+    ).first()
+    if waba is None:
+        return
+    set_portfolio_tier(waba, tier)
 
 
 def _value(payload: Mapping[str, Any], key: str) -> Any:

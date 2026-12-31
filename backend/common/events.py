@@ -120,11 +120,32 @@ class PhoneNumberQualityUpdate:
     workspace_id: uuid.UUID
     waba_id: str
     display_phone_number: str
-    event: str  # FLAGGED, UNFLAGGED, DOWNGRADE, UPGRADE, ...
-    current_limit: str | None = None  # e.g. TIER_1K
+    event: str  # ONBOARDING, THROUGHPUT_UPGRADE; older payloads FLAGGED, DOWNGRADE, UPGRADE, ...
+    # Deprecated by Meta (removed February 2026) and on THROUGHPUT_UPGRADE the throughput level,
+    # not the messaging limit: never read as the limit.
+    current_limit: str | None = None
     old_limit: str | None = None
+    # The business portfolio's messaging limit as Meta sent it: a tier string ("TIER_2K") or a
+    # number as text ("2000", "-1" for unlimited). See ``apps.whatsapp.limits``.
+    max_daily_conversations_per_business: str | None = None
     payload: Mapping[str, Any] = field(default_factory=dict)
     webhook_event_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BusinessCapabilityUpdate:
+    """Meta changed the business portfolio's capabilities, e.g. its messaging limit. ``waba_id``
+    is the account the webhook arrived for; the limit applies to the whole portfolio."""
+
+    workspace_id: uuid.UUID
+    waba_id: str
+    # As Meta sent it: a tier string or a number as text ("-1" is unlimited). The second is the
+    # field of webhooks v23 and older (removed by Meta in February 2026).
+    max_daily_conversations_per_business: str | None = None
+    max_daily_conversation_per_phone: str | None = None
+    payload: Mapping[str, Any] = field(default_factory=dict)
+    webhook_event_id: uuid.UUID | None = None
+    occurred_at: datetime | None = None  # Meta's ``entry.time``
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,6 +323,7 @@ template_status_updated = Signal()
 template_category_updated = Signal()
 template_quality_updated = Signal()
 phone_number_quality_updated = Signal()
+business_capability_updated = Signal()
 account_updated = Signal()
 message_recorded = Signal()
 message_delivery_updated = Signal()
@@ -322,6 +344,7 @@ EVENT_SIGNALS: dict[type, Signal] = {
     TemplateCategoryUpdate: template_category_updated,
     TemplateQualityUpdate: template_quality_updated,
     PhoneNumberQualityUpdate: phone_number_quality_updated,
+    BusinessCapabilityUpdate: business_capability_updated,
     AccountUpdate: account_updated,
     MessageRecorded: message_recorded,
     MessageDeliveryUpdated: message_delivery_updated,

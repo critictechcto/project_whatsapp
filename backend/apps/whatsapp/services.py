@@ -18,6 +18,7 @@ from common.events import AccountUpdate
 from common.exceptions import Conflict, UpstreamUnavailable
 from common.phone import InvalidPhoneNumber, normalize_e164
 
+from . import limits
 from .client import GraphAPIError, GraphClient, get_client
 from .client.errors import (
     GraphPermissionError,
@@ -64,6 +65,7 @@ SYNCED_FIELDS = (
     "name_status",
     "quality_rating",
     "messaging_limit_tier",
+    "messaging_limit_updated_at",
     "throughput_level",
     "platform_type",
     "code_verification_status",
@@ -172,8 +174,10 @@ def apply_phone_data(phone: PhoneNumber, data: dict) -> None:
             if rating in PhoneNumber.QualityRating.values
             else PhoneNumber.QualityRating.UNKNOWN
         )
-    if "messaging_limit_tier" in data:
-        phone.messaging_limit_tier = _clip(data["messaging_limit_tier"], 32)
+    tier = limits.tier_from_phone_data(data)
+    if tier is not None:
+        phone.messaging_limit_tier = tier
+        phone.messaging_limit_updated_at = timezone.now()
     if isinstance(data.get("throughput"), dict):
         phone.throughput_level = _clip(data["throughput"].get("level"), 32)
     if "platform_type" in data:

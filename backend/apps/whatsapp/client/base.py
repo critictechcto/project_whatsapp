@@ -45,7 +45,10 @@ class GraphClient(Protocol):
     def get_phone_number(self, phone_number_id: str) -> JSON:
         """``GET /{phone_number_id}`` → ``{"id", "display_phone_number", "verified_name",
         "quality_rating", "code_verification_status", "platform_type", "name_status", "status",
-        "throughput": {"level"}, "messaging_limit_tier"?}``"""
+        "throughput": {"level"}, "whatsapp_business_manager_messaging_limit"?,
+        "messaging_limit_tier"?}``. The real client retries once without the first limit field
+        if Meta refuses it."""
+
         ...
 
     def subscribe_app(self, waba_id: str) -> JSON:

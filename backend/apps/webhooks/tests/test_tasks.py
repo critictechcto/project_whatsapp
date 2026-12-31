@@ -99,6 +99,7 @@ def test_batched_delivery_routes_each_change_to_its_workspace(
         ("template_category_update.json", events.TemplateCategoryUpdate),
         ("template_quality_update.json", events.TemplateQualityUpdate),
         ("phone_number_quality_downgrade.json", events.PhoneNumberQualityUpdate),
+        ("business_capability_update.json", events.BusinessCapabilityUpdate),
         ("account_update.json", events.AccountUpdate),
     ],
 )

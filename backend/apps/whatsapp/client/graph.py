@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 from django.conf import settings
 
+from ..limits import LIMIT_FIELD
 from .base import JSON
 from .errors import (
     GraphAPIError,
@@ -22,10 +23,14 @@ from .errors import (
     error_from_response,
 )
 
-PHONE_NUMBER_FIELDS = (
+# ``whatsapp_business_manager_messaging_limit`` is the business portfolio's messaging limit
+# (e.g. ``TIER_250``); ``messaging_limit_tier`` is its deprecated predecessor, still read as a
+# fallback. If Meta refuses the newer field, the call is retried once without it.
+LEGACY_PHONE_NUMBER_FIELDS = (
     "id,display_phone_number,verified_name,quality_rating,code_verification_status,"
     "platform_type,name_status,status,throughput,messaging_limit_tier"
 )
+PHONE_NUMBER_FIELDS = f"{LEGACY_PHONE_NUMBER_FIELDS},{LIMIT_FIELD}"
 WABA_FIELDS = "id,name,currency,timezone_id,message_template_namespace,owner_business_info"
 TEMPLATE_FIELDS = "id,name,language,category,status,components,quality_score,rejected_reason"
 CATALOG_FIELDS = "id,name"
@@ -39,6 +44,14 @@ MAX_PAGES = 50
 # An upload session id from ``POST /{app_id}/uploads``, e.g. ``upload:MTphdHRh...?sig=ARa...``.
 # It becomes the request path, so no slashes, spaces or fragments.
 UPLOAD_SESSION_RE = re.compile(r"upload:[A-Za-z0-9_\-=:.%+?&]+")
+
+
+def refuses_limit_field(exc: GraphAPIError) -> bool:
+    """Meta answered "(#100) Tried accessing nonexisting field" for the messaging limit field."""
+    if not isinstance(exc, InvalidParameterError) or exc.code != 100:
+        return False
+    text = f"{exc.message} {exc.details or ''}".lower()
+    return LIMIT_FIELD in text or "nonexisting field" in text
 
 
 def appsecret_proof(access_token: str, app_secret: str) -> str:
@@ -166,7 +179,7 @@ class HttpGraphClient:
 
     def list_phone_numbers(self, waba_id: str) -> list[JSON]:
         numbers: list[JSON] = []
-        page = self._call("GET", f"{waba_id}/phone_numbers", params={"fields": PHONE_NUMBER_FIELDS})
+        page = self._phone_number_call(f"{waba_id}/phone_numbers")
         for _ in range(MAX_PAGES):
             numbers.extend(item for item in page.get("data") or [] if isinstance(item, dict))
             next_url = (page.get("paging") or {}).get("next")
@@ -185,7 +198,15 @@ class HttpGraphClient:
         return self._json(self._send("GET", str(url), headers=headers))
 
     def get_phone_number(self, phone_number_id: str) -> JSON:
-        return self._call("GET", phone_number_id, params={"fields": PHONE_NUMBER_FIELDS})
+        return self._phone_number_call(phone_number_id)
+
+    def _phone_number_call(self, path: str) -> JSON:
+        try:
+            return self._call("GET", path, params={"fields": PHONE_NUMBER_FIELDS})
+        except GraphAPIError as exc:
+            if not refuses_limit_field(exc):
+                raise
+        return self._call("GET", path, params={"fields": LEGACY_PHONE_NUMBER_FIELDS})
 
     def subscribe_app(self, waba_id: str) -> JSON:
         return self._call("POST", f"{waba_id}/subscribed_apps")

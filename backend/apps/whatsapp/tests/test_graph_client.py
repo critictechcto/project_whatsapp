@@ -306,7 +306,56 @@ def test_get_phone_number(graph, client):
 
     assert client.get_phone_number("222") == {"id": "222"}
     assert_customer_auth(route.calls.last.request)
-    assert "quality_rating" in route.calls.last.request.url.params["fields"]
+    fields = route.calls.last.request.url.params["fields"].split(",")
+    assert "quality_rating" in fields
+    assert {"whatsapp_business_manager_messaging_limit", "messaging_limit_tier"} <= set(fields)
+
+
+NONEXISTING_FIELD = {
+    "error": {
+        "message": "(#100) Tried accessing nonexisting field "
+        "(whatsapp_business_manager_messaging_limit) on node type (WhatsAppBusinessPhoneNumber)",
+        "type": "OAuthException",
+        "code": 100,
+        "fbtrace_id": "AbC",
+    }
+}
+
+
+def test_get_phone_number_retries_once_without_the_limit_field(graph, client):
+    def respond(request):
+        if "whatsapp_business_manager_messaging_limit" in request.url.params["fields"]:
+            return httpx.Response(400, json=NONEXISTING_FIELD)
+        return ok({"id": "222", "messaging_limit_tier": "TIER_2K"})
+
+    route = graph.get(f"{BASE}/222").mock(side_effect=respond)
+
+    assert client.get_phone_number("222") == {"id": "222", "messaging_limit_tier": "TIER_2K"}
+    assert route.call_count == 2
+    retried = route.calls.last.request.url.params["fields"].split(",")
+    assert "messaging_limit_tier" in retried
+    assert "whatsapp_business_manager_messaging_limit" not in retried
+
+
+def test_list_phone_numbers_retries_once_without_the_limit_field(graph, client):
+    def respond(request):
+        if "whatsapp_business_manager_messaging_limit" in request.url.params["fields"]:
+            return httpx.Response(400, json=NONEXISTING_FIELD)
+        return ok({"data": [{"id": "p1"}]})
+
+    route = graph.get(f"{BASE}/111/phone_numbers").mock(side_effect=respond)
+
+    assert [n["id"] for n in client.list_phone_numbers("111")] == ["p1"]
+    assert route.call_count == 2
+
+
+def test_other_invalid_parameter_errors_are_not_retried(graph, client):
+    body = {"error": {"message": "(#100) Invalid parameter", "type": "OAuthException", "code": 100}}
+    route = graph.get(f"{BASE}/222").mock(return_value=httpx.Response(400, json=body))
+
+    with pytest.raises(errors.InvalidParameterError):
+        client.get_phone_number("222")
+    assert route.call_count == 1
 
 
 def test_subscribe_and_unsubscribe_app(graph, client):

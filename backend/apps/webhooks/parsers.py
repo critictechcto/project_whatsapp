@@ -91,6 +91,9 @@ def parse_payload(payload: Any) -> list[ParsedChange]:
                 value_waba_id = account_update_waba_id(value) or waba_id
                 items.extend(parser(value_waba_id, value, occurred_at=_entry_time(entry)))
                 continue
+            if field_name == "business_capability_update":
+                items.extend(parser(waba_id, value, occurred_at=_entry_time(entry)))
+                continue
             items.extend(parser(waba_id, value))
     return items
 
@@ -390,6 +393,27 @@ def phone_number_quality_fields(value: Mapping[str, Any]) -> dict[str, Any]:
         "event": str(_require(value, "event")),
         "current_limit": _str_or_none(value.get("current_limit")),
         "old_limit": _str_or_none(value.get("old_limit")),
+        "max_daily_conversations_per_business": _limit_value(
+            value.get("max_daily_conversations_per_business")
+        ),
+    }
+
+
+def _limit_value(value: Any) -> str | None:
+    """A limit as text: tier strings stay as they are, numbers become "2000" or "-1"."""
+    if isinstance(value, bool | Mapping | list):
+        return None
+    return _str_or_none(value)
+
+
+def business_capability_fields(value: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "max_daily_conversations_per_business": _limit_value(
+            value.get("max_daily_conversations_per_business")
+        ),
+        "max_daily_conversation_per_phone": _limit_value(
+            value.get("max_daily_conversation_per_phone")
+        ),
     }
 
 
@@ -434,6 +458,12 @@ FIELD_PARSERS = {
         events.PhoneNumberQualityUpdate,
         events.phone_number_quality_updated,
         phone_number_quality_fields,
+    ),
+    "business_capability_update": _single(
+        "business_capability_update",
+        events.BusinessCapabilityUpdate,
+        events.business_capability_updated,
+        business_capability_fields,
     ),
     "account_update": _single(
         "account_update",

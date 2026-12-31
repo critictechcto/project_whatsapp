@@ -139,13 +139,14 @@ A wrong token returns `Forbidden`, which is correct.
    - `message_template_status_update`: template approved, rejected or paused.
    - `message_template_quality_update`
    - `template_category_update`
-   - `phone_number_quality_update`: quality rating and messaging limit changes.
+   - `phone_number_quality_update`: quality rating and throughput changes (the number is synced again).
+   - `business_capability_update`: the business portfolio's messaging limit (how many customers it can message in 24 hours), shown on the dashboard. Meta sends `max_daily_conversations_per_business` only to webhooks on Graph API **v24.0 or newer**, so check the webhook version under **Webhook → Edit** (or the app's API version) is v24.0+.
    - `account_update`: bans, restrictions, business verification changes, and a business removing UpChatz in Meta (UpChatz then marks the account disconnected and pauses its campaigns).
 
 You don't subscribe each customer's WABA yourself. UpChatz does it automatically when a business finishes Embedded Signup, and **Resync** on the dashboard's WhatsApp page repeats it.
 
 - [ ] Callback URL verified and saved.
-- [ ] All six webhook fields subscribed.
+- [ ] All seven webhook fields subscribed, on webhook version v24.0 or newer.
 
 ---
 

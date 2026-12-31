@@ -7,10 +7,10 @@
       "changes": [
         {
           "value": {
-            "max_daily_conversation_per_phone": 1000,
-            "max_phone_numbers_per_business": 2
+            "phone_number": "15550783881",
+            "event": "PIN_CHANGED"
           },
-          "field": "business_capability_update"
+          "field": "security"
         }
       ]
     }

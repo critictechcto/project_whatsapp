@@ -6,8 +6,10 @@ from apps.whatsapp.factories import PhoneNumberFactory, WhatsAppBusinessAccountF
 from apps.whatsapp.models import WhatsAppBusinessAccount
 from common.events import (
     AccountUpdate,
+    BusinessCapabilityUpdate,
     PhoneNumberQualityUpdate,
     account_updated,
+    business_capability_updated,
     emit,
     phone_number_quality_updated,
 )
@@ -36,7 +38,7 @@ def quality_event(phone, **overrides):
         "waba_id": phone.waba.waba_id,
         "display_phone_number": "919800041207",
         "event": "DOWNGRADE",
-        "current_limit": "TIER_10K",
+        "max_daily_conversations_per_business": "TIER_10K",
         **overrides,
     }
     return PhoneNumberQualityUpdate(**fields)
@@ -69,7 +71,113 @@ def test_quality_update_sets_tier_even_if_refresh_fails(
 
     phone.refresh_from_db()
     assert phone.messaging_limit_tier == "TIER_10K"
+    assert phone.messaging_limit_updated_at is not None
     assert phone.last_error
+
+
+def test_quality_update_never_reads_current_limit(
+    phone, fake_graph, django_capture_on_commit_callbacks
+):
+    # On THROUGHPUT_UPGRADE Meta's ``current_limit`` is the throughput level, not the limit.
+    event = quality_event(
+        phone,
+        event="THROUGHPUT_UPGRADE",
+        current_limit="TIER_UNLIMITED",
+        max_daily_conversations_per_business=None,
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        assert emit(phone_number_quality_updated, event) == []
+
+    phone.refresh_from_db()
+    assert phone.messaging_limit_tier == "TIER_1K"
+
+
+@pytest.mark.parametrize(
+    ("raw", "tier"),
+    [
+        ("2000", "TIER_2K"),
+        ("-1", "TIER_UNLIMITED"),
+        ("TIER_100K", "TIER_100K"),
+        ("250", "TIER_250"),
+    ],
+)
+def test_quality_update_reads_the_portfolio_limit(phone, fake_graph, raw, tier):
+    event = quality_event(phone, max_daily_conversations_per_business=raw)
+
+    assert emit(phone_number_quality_updated, event) == []
+
+    phone.refresh_from_db()
+    assert phone.messaging_limit_tier == tier
+
+
+# --- Business capability (portfolio messaging limit) ------------------------------------------
+
+
+def capability_event(waba, **fields):
+    return BusinessCapabilityUpdate(workspace_id=waba.workspace_id, waba_id=waba.waba_id, **fields)
+
+
+def test_capability_update_sets_the_tier_on_every_number_of_the_portfolio(workspace):
+    first = PhoneNumberFactory(waba__workspace=workspace, waba__business_id="777")
+    second = PhoneNumberFactory(waba__workspace=workspace, waba__business_id="777")
+    elsewhere = PhoneNumberFactory(waba__workspace=workspace, waba__business_id="888")
+
+    event = capability_event(first.waba, max_daily_conversations_per_business="TIER_10K")
+    assert emit(business_capability_updated, event) == []
+
+    for phone, tier in ((first, "TIER_10K"), (second, "TIER_10K"), (elsewhere, "TIER_1K")):
+        phone.refresh_from_db()
+        assert phone.messaging_limit_tier == tier
+
+
+def test_capability_update_never_touches_another_workspace(workspace, other_workspace):
+    ours = PhoneNumberFactory(waba__workspace=workspace, waba__business_id="777")
+    theirs = PhoneNumberFactory(waba__workspace=other_workspace, waba__business_id="777")
+
+    event = capability_event(ours.waba, max_daily_conversations_per_business="-1")
+    assert emit(business_capability_updated, event) == []
+
+    ours.refresh_from_db()
+    theirs.refresh_from_db()
+    assert ours.messaging_limit_tier == "TIER_UNLIMITED"
+    assert theirs.messaging_limit_tier == "TIER_1K"
+
+
+def test_capability_update_without_a_portfolio_id_sets_only_that_account(workspace):
+    ours = PhoneNumberFactory(waba__workspace=workspace, waba__business_id="")
+    other = PhoneNumberFactory(waba__workspace=workspace, waba__business_id="")
+
+    event = capability_event(ours.waba, max_daily_conversation_per_phone="2000")
+    assert emit(business_capability_updated, event) == []
+
+    ours.refresh_from_db()
+    other.refresh_from_db()
+    assert (ours.messaging_limit_tier, other.messaging_limit_tier) == ("TIER_2K", "TIER_1K")
+
+
+@pytest.mark.parametrize("raw", [None, "", "TIER_NOT_SET", "lots", "0", "tier_2k; drop"])
+def test_capability_update_ignores_unknown_values(workspace, raw):
+    phone = PhoneNumberFactory(waba__workspace=workspace)
+
+    event = capability_event(phone.waba, max_daily_conversations_per_business=raw)
+    assert emit(business_capability_updated, event) == []
+
+    phone.refresh_from_db()
+    assert phone.messaging_limit_tier == "TIER_1K"
+
+
+def test_capability_update_for_another_workspaces_account_is_ignored(workspace, other_workspace):
+    phone = PhoneNumberFactory(waba__workspace=workspace)
+    event = BusinessCapabilityUpdate(
+        workspace_id=other_workspace.pk,
+        waba_id=phone.waba.waba_id,
+        max_daily_conversations_per_business="TIER_10K",
+    )
+
+    assert emit(business_capability_updated, event) == []
+
+    phone.refresh_from_db()
+    assert phone.messaging_limit_tier == "TIER_1K"
 
 
 @pytest.mark.parametrize(

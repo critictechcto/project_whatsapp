@@ -397,7 +397,56 @@ def test_phone_number_quality_downgrade():
     assert item.fields["old_limit"] == "TIER_10K"
 
 
+def test_phone_number_quality_carries_the_portfolio_limit():
+    payload = load_payload("phone_number_quality_downgrade.json")
+    value = payload["entry"][0]["changes"][0]["value"]
+    value["max_daily_conversations_per_business"] = 10000
+
+    [item] = parse_payload(payload)
+
+    assert item.fields["max_daily_conversations_per_business"] == "10000"
+    assert (
+        only("phone_number_quality_downgrade.json").fields["max_daily_conversations_per_business"]
+        is None
+    )
+
+
+def test_business_capability_update():
+    item = only("business_capability_update.json")
+
+    assert item.event_class is events.BusinessCapabilityUpdate
+    assert item.signal is events.business_capability_updated
+    assert (item.waba_id, item.phone_number_id) == (WABA_ID, None)
+    assert item.fields["max_daily_conversations_per_business"] == "TIER_2K"
+    assert item.fields["max_daily_conversation_per_phone"] is None
+    assert item.fields["occurred_at"] == ts(1739321024)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [(2000, "2000"), (-1, "-1"), ("TIER_UNLIMITED", "TIER_UNLIMITED"), (None, None), ("", None)],
+)
+def test_business_capability_limit_as_text(raw, expected):
+    payload = load_payload("business_capability_update.json")
+    payload["entry"][0]["changes"][0]["value"]["max_daily_conversations_per_business"] = raw
+
+    [item] = parse_payload(payload)
+
+    assert item.fields["max_daily_conversations_per_business"] == expected
+
+
+def test_business_capability_update_of_older_webhook_versions():
+    payload = load_payload("business_capability_update.json")
+    payload["entry"][0]["changes"][0]["value"] = {"max_daily_conversation_per_phone": 1000}
+
+    [item] = parse_payload(payload)
+
+    assert item.fields["max_daily_conversations_per_business"] is None
+    assert item.fields["max_daily_conversation_per_phone"] == "1000"
+
+
 def test_phone_number_quality_without_old_limit():
+
     payload = load_payload("phone_number_quality_downgrade.json")
     del payload["entry"][0]["changes"][0]["value"]["old_limit"]
 
@@ -461,7 +510,7 @@ def test_unknown_field_is_ignored(caplog):
     caplog.set_level("INFO", logger="apps.webhooks.parsers")
 
     assert parse_payload(load_payload("unknown_field.json")) == []
-    assert "business_capability_update" in caplog.text
+    assert "'security'" in caplog.text
 
 
 @pytest.mark.parametrize(

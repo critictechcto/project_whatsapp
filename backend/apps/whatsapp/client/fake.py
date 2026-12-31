@@ -74,6 +74,11 @@ class FakeGraphClient:
     ) -> JSON:
         if waba_id not in self.wabas:
             self.add_waba(waba_id)
+        # The portfolio limit field mirrors the deprecated tier unless a test sets it.
+        fields.setdefault(
+            "whatsapp_business_manager_messaging_limit",
+            fields.get("messaging_limit_tier", "TIER_1K"),
+        )
         self.phone_numbers[phone_number_id] = {
             "id": phone_number_id,
             "display_phone_number": display_phone_number,

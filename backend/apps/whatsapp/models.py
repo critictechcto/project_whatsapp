@@ -78,8 +78,13 @@ class PhoneNumber(TenantScopedModel):
     quality_rating = models.CharField(
         max_length=16, choices=QualityRating.choices, default=QualityRating.UNKNOWN
     )
-    # Meta tier strings such as TIER_250, TIER_1K, TIER_10K, TIER_100K, TIER_UNLIMITED.
+    # The business portfolio's messaging limit as Meta's tier string (TIER_250, TIER_2K, TIER_10K,
+    # TIER_100K, TIER_UNLIMITED); "" when unknown. Meta sets it per portfolio, so every number of
+    # a portfolio should hold the same value (``apps.whatsapp.limits``).
     messaging_limit_tier = models.CharField(max_length=32, blank=True)
+    # When the tier was last read from Meta (a sync or a webhook). NULL: never, or written by
+    # code without this column during a deploy.
+    messaging_limit_updated_at = models.DateTimeField(null=True, blank=True)
     throughput_level = models.CharField(max_length=32, blank=True)
     platform_type = models.CharField(max_length=32, blank=True)
     code_verification_status = models.CharField(max_length=32, blank=True)
