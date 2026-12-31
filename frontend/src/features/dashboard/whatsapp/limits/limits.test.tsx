@@ -212,7 +212,10 @@ describe('messaging limit elsewhere', () => {
     renderDashboard(`/app/w/${ids.sharmaSweets}/campaigns/${campaignIds.weekendCombo}`)
 
     expect(await screen.findByText('Paused because Meta restricted sending')).toBeInTheDocument()
-    expect(screen.getByText(/Meta limited sending from this number \(error 131048\)/)).toBeInTheDocument()
+    // The reason shows in the paused notice and again elsewhere on the page.
+    expect(
+      screen.getAllByText(/Meta limited sending from this number \(error 131048\)/).length,
+    ).toBeGreaterThan(0)
     expect(screen.getByText(/Customers already tried are not sent again/)).toBeInTheDocument()
     const links = screen.getAllByRole('link', { name: /See why and what to do about .*131048/ })
     expect(links[0]).toHaveAttribute('href', 'https://upchatz.com/help/message-not-delivered/#code-131048')
