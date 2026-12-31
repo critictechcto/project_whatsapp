@@ -265,7 +265,7 @@ export const failureSections: FailureSection[] = [
     group: 'your-account',
     means: 'Meta says your number isn’t registered to send messages on the WhatsApp Business Platform. When UpChatz already knows the number isn’t ready before sending, it shows Not sent instead.',
     why: 'For example, connecting didn’t finish, or the number was removed, deleted or registered somewhere else at Meta.',
-    todo: `Open the WhatsApp page in UpChatz. If the number shows Failed, open the menu next to it and choose Retry registration; Meta may ask for the number’s two-step PIN. UpChatz checks with Meta before it shows Failed, so if the number still shows Registered, check it in WhatsApp Manager and contact us at ${site.email.support}; we’ll help you get it sending again. For 133010 and 131045, UpChatz pauses your running campaigns on this number, so the customers not sent yet aren’t missed. Resume them once the number can send again.`,
+    todo: `Open the WhatsApp page in UpChatz. If the number shows Failed, open the menu next to it and choose Retry registration; Meta may ask for the number’s two-step PIN. If it shows Pending, finish connecting it there. UpChatz checks with Meta before it shows Failed, so if the number still shows Registered, check it in WhatsApp Manager and contact us at ${site.email.support}; we’ll help you get it sending again. For 133010 and 131045, UpChatz pauses your running campaigns on this number, so the customers not sent yet aren’t missed. Resume them once the number can send again.`,
     resend: { answer: 'no', text: 'Not until the number is registered again.' },
     who: ['you'],
     guide: { slug: 'connect-whatsapp-number' },
