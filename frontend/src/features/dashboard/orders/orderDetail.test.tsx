@@ -244,6 +244,7 @@ describe('order detail', () => {
     })
 
     expect(await within(timeline).findByText('Buyer notification not delivered')).toBeInTheDocument()
-    expect(within(timeline).getByText(/24-hour customer service window had closed/)).toBeInTheDocument()
+    // The link's hidden name repeats the reason without the full stop, so match the visible line exactly.
+    expect(within(timeline).getByText(/Not delivered: the 24-hour customer service window had closed\./)).toBeInTheDocument()
   })
 })

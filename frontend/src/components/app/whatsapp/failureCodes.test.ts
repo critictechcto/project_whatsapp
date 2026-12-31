@@ -9,7 +9,7 @@ describe('failure code list', () => {
       expect(entry.codes.length).toBeGreaterThan(0)
       expect(entry.anchor).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/)
       // A reason reads after "Not delivered:", so it starts lower case unless it starts with a name.
-      expect(entry.reason).toMatch(/^([a-z]|Meta |UpChatz |WhatsApp )/)
+      expect(entry.reason).toMatch(/^([a-z]|Meta |Meta's |UpChatz |WhatsApp )/)
       expect(entry.reason).not.toMatch(/\.$/)
       expect(entry.explanation).toMatch(/^[A-Z].*\.$/)
       expect(entry.explanation.length).toBeLessThanOrEqual(160)

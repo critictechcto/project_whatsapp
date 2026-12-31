@@ -27,9 +27,9 @@ export function FailureHelpLink({ code, reason, className }: FailureHelpLinkProp
       )}
     >
       <CircleHelp className="size-3.5 shrink-0" aria-hidden="true" />
-      See why and what to do
+      {/* The space stays outside the hidden span: accessible-name rules trim each element's own text. */}
+      See why and what to do{' '}
       <span className="sr-only">
-        {' '}
         about “{reason.replace(/\.$/, '')}”{code && !isUpchatzCode(code) ? ` (code ${code})` : ''}, opens in a new tab
       </span>
     </a>
