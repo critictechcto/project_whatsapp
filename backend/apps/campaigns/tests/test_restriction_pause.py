@@ -5,6 +5,7 @@ from datetime import timedelta
 
 import pytest
 from celery.exceptions import Retry
+from django.core.cache import cache
 from django.utils import timezone
 
 from apps.campaigns import services, tasks
@@ -15,6 +16,7 @@ from apps.inbox.models import Message
 from apps.inbox.tasks import MAX_SEND_RETRIES, dispatch_message
 from apps.message_templates.factories import MessageTemplateFactory
 from apps.message_templates.models import MessageTemplate
+from apps.whatsapp import services as whatsapp_services
 from apps.whatsapp.client.errors import (
     AccountRestrictedError,
     GraphAPIError,
@@ -597,11 +599,12 @@ def test_only_the_failed_campaign_gets_the_nothing_left_note(launched, second_ca
 
 
 def test_an_unregistered_number_pauses_shows_retry_and_resume_waits_for_registration(
-    started, commit, fake_graph, pauses, number
+    started, commit, deliver, fake_graph, pauses, number
 ):
     """133010 at send: the campaign pauses once, the whatsapp app checks the number with Meta and
     marks it failed (so the WhatsApp page offers Retry registration), and resume is refused with
-    the existing not-registered error until the number is registered again."""
+    the existing not-registered error until the seller's Retry registration succeeds. Then the
+    campaign resumes and sends only the customers not tried yet."""
     fake_graph.add_phone_number(
         number.waba.waba_id, number.phone_number_id, platform_type="NOT_APPLICABLE"
     )
@@ -628,15 +631,56 @@ def test_an_unregistered_number_pauses_shows_retry_and_resume_waits_for_registra
     assert len(fake_graph.calls_to("get_phone_number")) == 1
     assert [r.status for r in recipients(campaign)] == ["failed", "failed", "pending", "pending"]
 
-    with pytest.raises(sending.PhoneNumberNotRegistered):
+    with pytest.raises(sending.PhoneNumberNotRegistered) as refused:
         services.resume(campaign)
+    assert "Register it on the WhatsApp page" in str(refused.value.detail)
     assert reload(campaign).status == Status.PAUSED
+    before_retry = timezone.now()
 
-    PhoneNumber.objects.filter(pk=number.pk).update(
-        registration_status=PhoneNumber.RegistrationStatus.REGISTERED
-    )
+    # The seller presses Retry registration: one register call, and Meta accepts it.
+    with commit():
+        whatsapp_services.retry_registration(PhoneNumber.objects.get(pk=number.pk))
+    number.refresh_from_db()
+    assert number.registration_status == PhoneNumber.RegistrationStatus.REGISTERED
+    assert len(fake_graph.calls_to("register_phone")) == 1
+    assert len(number.registration_attempts) == 1
+
+    # A late failed status for a message sent before the registration changes nothing, even with
+    # no recent check of the number and Meta's data not updated yet.
+    cache.clear()
+    reads = len(fake_graph.calls_to("get_phone_number"))
+    deliver(delivery(queued[0], "failed", error_code="133010", at=before_retry))
+    number.refresh_from_db()
+    assert number.registration_status == PhoneNumber.RegistrationStatus.REGISTERED
+    assert len(fake_graph.calls_to("get_phone_number")) == reads
+    fake_graph.phone_numbers[number.phone_number_id]["platform_type"] = "CLOUD_API"
+
     with commit():
         services.resume(reload(campaign))
 
     assert [r.status for r in recipients(campaign)] == ["failed", "failed", "sent", "sent"]
+    assert len(fake_graph.calls_to("send_message")) == 3  # only the two untried
     assert reload(campaign).status == Status.COMPLETED
+
+
+def test_a_campaign_that_cannot_be_resumed_gets_a_note_without_resume(launched, deliver):
+    campaign, _ = launched(2)
+    tasks.send_batch.apply(args=[str(campaign.pk)])
+    first, second = recipients(campaign)
+    deliver(delivery(second, "delivered"))
+
+    deliver(delivery(first, "failed", error_code="131057"))
+
+    campaign = reload(campaign)
+    assert campaign.status == Status.COMPLETED
+    assert campaign.last_error_code == "131057"
+    assert "resume" not in campaign.last_error.lower()
+    assert "Wait a while before you send to these customers again." in campaign.last_error
+
+
+@pytest.mark.parametrize("code", sorted(services.RESTRICTION_PAUSES))
+def test_no_note_asks_to_resume(code):
+    """Notes go on campaigns with nothing left to send, which can't be resumed."""
+    rule = services.RESTRICTION_PAUSES[code]
+    assert "resume" not in rule.note.lower()
+    assert rule.pause_reason.endswith("Then resume the campaign.")

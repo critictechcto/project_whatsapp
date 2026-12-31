@@ -6,10 +6,18 @@ import pytest
 from django.core.cache import cache
 from django.utils import timezone
 
+from apps.contacts.factories import ContactFactory
+from apps.contacts.models import Contact
+from apps.inbox import sending
 from apps.inbox.factories import ConversationFactory, MessageFactory
 from apps.inbox.models import Message
+from apps.inbox.tasks import dispatch_message
 from apps.whatsapp import services, tasks
-from apps.whatsapp.client.errors import InvalidParameterError, TransientError
+from apps.whatsapp.client.errors import (
+    InvalidParameterError,
+    PhoneRegistrationError,
+    TransientError,
+)
 from apps.whatsapp.factories import PhoneNumberFactory
 from apps.whatsapp.models import PhoneNumber, WhatsAppBusinessAccount
 from common import events
@@ -96,7 +104,18 @@ def test_a_late_webhook_marks_the_number_from_our_send_time(phone, report):
     assert reload(phone).registration_status == Registration.FAILED
 
 
-@pytest.mark.parametrize("platform", ["CLOUD_API", "cloud_api", "", None])
+@pytest.mark.parametrize("platform", ["NOT_APPLICABLE", "not_applicable", "ON_PREMISE"])
+def test_each_documented_platform_other_than_the_cloud_api_confirms(
+    phone, report, fake_graph, platform
+):
+    fake_graph.phone_numbers[phone.phone_number_id]["platform_type"] = platform
+
+    report(failure(failed_message(phone), "133010"))
+
+    assert reload(phone).registration_status == Registration.FAILED
+
+
+@pytest.mark.parametrize("platform", ["CLOUD_API", "cloud_api", "", None, "SOMETHING_NEW", 7])
 def test_nothing_changes_unless_meta_names_another_platform(phone, report, fake_graph, platform):
     fake_graph.phone_numbers[phone.phone_number_id]["platform_type"] = platform
 
@@ -252,3 +271,186 @@ def test_the_mark_is_conditional(phone):
 
     assert not services.mark_unregistered_by_meta(phone, "133010", timezone.now())
     assert reload(phone).registration_status == Registration.PENDING
+
+
+# --- Both ways a failure arrives ----------------------------------------------------------------
+
+
+def test_an_error_at_send_marks_the_number(phone, fake_graph, django_capture_on_commit_callbacks):
+    contact = ContactFactory(
+        workspace=phone.workspace, marketing_opt_in_status=Contact.OptInStatus.OPTED_IN
+    )
+    conversation = ConversationFactory(
+        workspace=phone.workspace, contact=contact, phone_number=phone, window_open=True
+    )
+    message = sending.send_message(
+        workspace=phone.workspace,
+        contact=contact,
+        content=sending.TextContent("Hello"),
+        conversation=conversation,
+        source=Message.Source.INBOX,
+        dispatch=False,
+    )
+    fake_graph.fail("send_message", PhoneRegistrationError("Not registered", code=133010))
+
+    with django_capture_on_commit_callbacks(execute=True):
+        dispatch_message.apply(args=[str(message.pk)])
+
+    message.refresh_from_db()
+    assert (message.status, message.error_code) == (Message.Status.FAILED, "133010")
+    phone = reload(phone)
+    assert phone.registration_status == Registration.FAILED
+    assert phone.last_error_code == 133010
+    assert fake_graph.calls_to("register_phone") == []
+
+
+# --- Few calls to Meta ------------------------------------------------------------------------
+
+
+def test_many_failures_while_meta_still_shows_the_cloud_api_make_one_check(
+    phone, report, fake_graph
+):
+    fake_graph.phone_numbers[phone.phone_number_id]["platform_type"] = "CLOUD_API"
+
+    for _ in range(3):  # errors at send
+        report(failure(failed_message(phone), "133010"))
+    for _ in range(3):  # failed-status webhooks
+        report(failure(failed_message(phone, sent_at=timezone.now()), "131045"))
+
+    assert reload(phone).registration_status == Registration.REGISTERED
+    assert len(fake_graph.calls_to("get_phone_number")) == 1
+
+
+def test_the_dedupe_key_is_taken_before_asking_meta(phone, fake_graph, monkeypatch):
+    """A second check that starts while the first is waiting for Meta doesn't call Meta."""
+    inner = []
+    original = fake_graph.get_phone_number
+
+    def slow_meta(phone_number_id):
+        if not inner:
+            inner.append(
+                tasks.check_number_registration.apply(
+                    args=[str(phone.pk), "133010", timezone.now().isoformat()]
+                ).result
+            )
+        return original(phone_number_id)
+
+    monkeypatch.setattr(fake_graph, "get_phone_number", slow_meta)
+
+    assert tasks.check_number_registration.apply(
+        args=[str(phone.pk), "133010", timezone.now().isoformat()]
+    ).get()
+    assert inner == [False]
+    assert len(fake_graph.calls_to("get_phone_number")) == 1
+
+
+def test_a_new_check_runs_after_the_dedupe_window(phone, report, fake_graph):
+    fake_graph.phone_numbers[phone.phone_number_id]["platform_type"] = "CLOUD_API"
+    report(failure(failed_message(phone), "133010"))
+
+    cache.delete(tasks.check_registration_key(phone.pk))  # the window has passed
+    fake_graph.phone_numbers[phone.phone_number_id]["platform_type"] = "NOT_APPLICABLE"
+    report(failure(failed_message(phone), "133010"))
+
+    assert len(fake_graph.calls_to("get_phone_number")) == 2
+    assert reload(phone).registration_status == Registration.FAILED
+
+
+# --- A seller registering at the same time ------------------------------------------------------
+
+
+def _during_the_check(fake_graph, monkeypatch, change):
+    """Run ``change`` while the check waits for Meta's answer."""
+    original = fake_graph.get_phone_number
+
+    def meta(phone_number_id):
+        change()
+        return original(phone_number_id)
+
+    monkeypatch.setattr(fake_graph, "get_phone_number", meta)
+
+
+def test_a_registration_during_the_check_is_never_overwritten(
+    phone, report, fake_graph, monkeypatch
+):
+    def registered_again():
+        # Retry registration: an attempt is recorded, then Meta accepts it.
+        PhoneNumber.objects.filter(pk=phone.pk).update(
+            registration_status=Registration.REGISTERED,
+            registration_attempts=[timezone.now().isoformat()],
+        )
+
+    message = failed_message(phone, sent_at=timezone.now() - timedelta(seconds=5))
+    _during_the_check(fake_graph, monkeypatch, registered_again)
+
+    report(failure(message, "133010"))
+
+    phone = reload(phone)
+    assert phone.registration_status == Registration.REGISTERED
+    assert phone.last_error_code is None
+
+
+@pytest.mark.parametrize("status", [Registration.PENDING, Registration.FAILED])
+def test_a_registration_started_during_the_check_is_kept(
+    phone, report, fake_graph, monkeypatch, status
+):
+    def retrying():
+        PhoneNumber.objects.filter(pk=phone.pk).update(
+            registration_status=status, last_error_code=133005
+        )
+
+    _during_the_check(fake_graph, monkeypatch, retrying)
+
+    report(failure(failed_message(phone), "133010"))
+
+    phone = reload(phone)
+    assert (phone.registration_status, phone.last_error_code) == (status, 133005)
+
+
+# --- Only the check marks numbers ----------------------------------------------------------------
+
+
+def test_sync_and_the_daily_refresh_keep_a_failed_number_failed(phone, report, fake_graph):
+    report(failure(failed_message(phone), "133010"))
+    assert reload(phone).registration_status == Registration.FAILED
+    # Meta's data says the Cloud API again, but nothing registered the number in UpChatz.
+    fake_graph.phone_numbers[phone.phone_number_id]["platform_type"] = "CLOUD_API"
+
+    services.sync_phone_number(reload(phone))
+    tasks.refresh_all_phone_numbers.apply()
+
+    phone = reload(phone)
+    assert phone.registration_status == Registration.FAILED
+    assert phone.last_error_code == 133010
+    assert phone.last_error == services.UNREGISTERED_BY_META
+    assert fake_graph.calls_to("register_phone") == []
+
+
+def test_sync_and_the_daily_refresh_never_mark_a_number_failed(phone, fake_graph):
+    # Meta's data names another platform, but no message failed: only the check marks numbers.
+    services.sync_phone_number(phone)
+    tasks.refresh_all_phone_numbers.apply()
+
+    phone = reload(phone)
+    assert phone.registration_status == Registration.REGISTERED
+    assert phone.platform_type == "NOT_APPLICABLE"
+
+
+def test_resync_only_registers_a_failed_number_when_meta_accepts(
+    phone, report, fake_graph, django_capture_on_commit_callbacks
+):
+    """Resync re-runs onboarding, which asks Meta to register numbers that can't send (one
+    attempt, the seller's action): a refusal leaves the number failed."""
+    report(failure(failed_message(phone), "133010"))
+    fake_graph.fail(
+        "register_phone",
+        PhoneRegistrationError("Two-step verification PIN incorrect.", code=133005),
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        services.resync_waba(phone.waba)
+
+    phone = reload(phone)
+    assert phone.registration_status == Registration.FAILED
+    assert phone.last_error_code == 133005
+    assert len(fake_graph.calls_to("register_phone")) == 1

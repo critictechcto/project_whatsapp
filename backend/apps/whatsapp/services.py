@@ -466,7 +466,11 @@ def replace_failed_default(waba: WhatsAppBusinessAccount) -> None:
 # the number as registered. The number is marked failed only when Meta's phone number data agrees,
 # so that "Retry registration" shows on the WhatsApp page; nothing is registered by itself.
 UNREGISTERED_ERROR_CODES = frozenset({"133010", "131045"})
-CLOUD_API_PLATFORM = "CLOUD_API"
+# Meta's documented platforms of a number (`host_platform` in the Phone Numbers API reference:
+# CLOUD_API, ON_PREMISE, NOT_APPLICABLE; read here as `platform_type`). Only the two that aren't
+# the Cloud API confirm the error; CLOUD_API, an unknown value or no value changes nothing. Meta
+# doesn't document which of them a deregistered number shows.
+UNREGISTERED_PLATFORMS = frozenset({"NOT_APPLICABLE", "ON_PREMISE"})
 UNREGISTERED_BY_META = (
     "Meta says this number isn't registered on WhatsApp any more. Choose Retry registration in "
     "the number's menu to register it again."
@@ -503,13 +507,14 @@ def may_mark_unregistered(phone: PhoneNumber, attempted_at: datetime) -> bool:
 
 def meta_shows_unregistered(phone: PhoneNumber, client: GraphClient | None = None) -> bool:
     """Ask Meta (one read of the number, no registration call) whether the number is still on the
-    Cloud API. True only when Meta's answer names another platform: a missing field never marks
-    the number. Raises ``GraphAPIError``; the caller leaves the number as it is."""
+    Cloud API. True only when Meta's answer names a documented platform other than the Cloud API:
+    a missing, empty or unknown value never marks the number. Raises ``GraphAPIError``; the caller
+    leaves the number as it is."""
     client = client or get_client(phone.waba.access_token)
     data = client.get_phone_number(phone.phone_number_id)
     platform = data.get("platform_type") if isinstance(data, Mapping) else None
     platform = str(platform or "").strip().upper()
-    return bool(platform) and platform != CLOUD_API_PLATFORM
+    return platform in UNREGISTERED_PLATFORMS
 
 
 def mark_unregistered_by_meta(phone: PhoneNumber, code: str, attempted_at: datetime) -> bool:

@@ -69,6 +69,9 @@ class RestrictionPause:
     scope: str  # "number" or "account"
     what: str
     todo: str
+    # What to do, for the note on a campaign with nothing left to send (it can't be resumed);
+    # ``todo`` when empty.
+    note_todo: str = ""
 
     @property
     def pause_reason(self) -> str:
@@ -79,7 +82,8 @@ class RestrictionPause:
 
     @property
     def note(self) -> str:
-        return f"{self.what} Some messages of this campaign were not delivered. {self.todo}"
+        todo = self.note_todo or self.todo
+        return f"{self.what} Some messages of this campaign were not delivered. {todo}"
 
 
 _ACCOUNT_STATUS = "Check the account status in WhatsApp Manager."
@@ -158,6 +162,7 @@ RESTRICTION_PAUSES = {
         "sending speed (error 131057).",
         "If Meta is still working on it when you resume, the campaign pauses again, so wait a "
         "while.",
+        "Wait a while before you send to these customers again.",
     ),
 }
 # Dispatch-time policy failures that mean the contact should be skipped, not counted as failed.

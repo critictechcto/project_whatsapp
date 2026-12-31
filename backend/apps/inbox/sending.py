@@ -139,7 +139,9 @@ class WhatsAppNotConnected(SendPolicyError):
 
 class PhoneNumberNotRegistered(SendPolicyError):
     default_code = "phone_number_not_registered"
-    default_detail = "This WhatsApp number is not registered for sending yet."
+    default_detail = (
+        "This WhatsApp number isn't registered for sending. Register it on the WhatsApp page first."
+    )
 
 
 class OutsideServiceWindow(SendPolicyError):
