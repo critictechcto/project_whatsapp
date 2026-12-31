@@ -31,7 +31,7 @@ describe('header file errors', () => {
   it('explains a deleted header file in plain words', () => {
     for (const code of ['header_file_missing', 'media_unavailable']) {
       expect(recipientDetail({ status: 'failed', skip_reason: '', error_code: code })).toBe(
-        "Not sent: the file was deleted or couldn't be read. Upload the file again, then send again.",
+        "Not sent: the file was deleted or couldn't be read. Upload the file again and send a new message, or a new campaign for these contacts.",
       )
     }
   })

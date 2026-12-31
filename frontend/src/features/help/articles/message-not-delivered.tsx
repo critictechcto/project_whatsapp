@@ -28,7 +28,7 @@ const resendTone = {
 } as const
 
 const chip =
-  'inline-flex min-h-8 items-center rounded-full border border-line bg-card px-3 text-[13.5px] text-ink no-underline hover:border-accent hover:text-accent-2 pointer-coarse:min-h-11'
+  'inline-flex min-h-8 items-center rounded-full border border-line bg-card px-3 text-[13.5px] text-ink no-underline hover:border-accent hover:text-accent-2 justify-center pointer-coarse:min-h-11 pointer-coarse:min-w-11'
 
 export default function MessageNotDelivered() {
   return (
@@ -38,6 +38,16 @@ export default function MessageNotDelivered() {
           When a message fails, {site.name} shows the reason under it, often with a code from Meta, such as 131049. Find
           the code below to see what it means, whether you can send it again and who can fix it. Messages {site.name}{' '}
           stopped itself say <strong className="font-semibold text-ink">Not sent</strong> and have no code.
+        </p>
+        <p>
+          To send again: under a failed text message in the Inbox, press{' '}
+          <strong className="font-semibold text-ink">Retry as a new message</strong>. For other messages, write the message
+          again in the conversation or press <strong className="font-semibold text-ink">Send template</strong>. For a
+          campaign, make a new campaign for those contacts.
+        </p>
+        <p>
+          New to words like template, quality rating or Messaging account? See{' '}
+          <GuideLink slug="words-explained" hash="whatsapp-words" />.
         </p>
         <Callout tone="tip" title="A few failures are normal; most failing means something needs fixing">
           <p>
@@ -107,13 +117,17 @@ function chipsOf(section: FailureSection) {
       </li>,
     ]
   }
-  return codes.map((code) => (
-    <li key={code}>
-      <a href={`#code-${code}`} className={`${chip} font-mono`}>
-        {code}
-      </a>
-    </li>
-  ))
+  // The main code always; other long codes from sm up only (short ones like 1 or 33 never), so a phone
+  // shows one chip per section. Every code keeps its anchor in the section.
+  return codes
+    .filter((code, index) => index === 0 || code.length >= 3)
+    .map((code, index) => (
+      <li key={code} className={index === 0 ? undefined : 'hidden sm:block'}>
+        <a href={`#code-${code}`} className={`${chip} font-mono`}>
+          {code}
+        </a>
+      </li>
+    ))
 }
 
 function CodeSection({ section }: { section: FailureSection }) {

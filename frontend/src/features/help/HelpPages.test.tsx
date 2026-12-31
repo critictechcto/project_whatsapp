@@ -137,6 +137,14 @@ describe('help pages', () => {
     expect(main).toHaveTextContent(/A few failures are normal; most failing means something needs fixing/)
     expect(main).toHaveTextContent(/Under Meta’s current pricing, Meta charges for messages that are delivered/)
     expect(within(main).getByRole('heading', { level: 3, name: /131026/ })).toHaveTextContent("The number isn't on WhatsApp")
+    // How to send again (there is no resend button for every message), and who acts.
+    expect(main).toHaveTextContent(/press Retry as a new message/)
+    expect(main).toHaveTextContent(/For a campaign, make a new campaign for those contacts/)
+    expect(document.getElementById('code-131009')).toHaveTextContent(/Who can fix itYou and UpChatz/)
+    expect(document.getElementById('code-131049')).toHaveTextContent(/Who can fix itNobody: wait/)
+    // Aliases keep their anchors, but only main codes get a chip on phones.
+    expect(document.getElementById('code-368')).not.toBeNull()
+    expect(within(jump).queryByRole('link', { name: '1' })).toBeNull()
   })
 
   it('warns not to pay Meta before connecting, and explains a payment that went missing without promising a refund', async () => {

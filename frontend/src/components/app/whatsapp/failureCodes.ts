@@ -189,7 +189,7 @@ export const failureCodes: readonly FailureCode[] = [
     explanation: 'Meta says the number is not set up on the WhatsApp Business Platform. Connect it again on the WhatsApp page.',
   },
   {
-    codes: ['190', '0', '10', '131005'],
+    codes: ['190', '0', '10', '3', '131005', '200'],
     anchor: 'code-190',
     reason: 'UpChatz lost access to your WhatsApp account',
     explanation: 'Meta no longer accepts the connection. Connect the number again on the WhatsApp page.',
@@ -199,7 +199,7 @@ export const failureCodes: readonly FailureCode[] = [
     codes: ['131042'],
     anchor: 'code-131042',
     reason: 'there is a problem with your payment method at Meta',
-    explanation: 'Add or update the payment method in WhatsApp Manager, then send the message again.',
+    explanation: 'Add or fix the payment method at Meta, or add funds if you pay by UPI, then send again.',
   },
   // A temporary problem at Meta.
   {
@@ -209,10 +209,10 @@ export const failureCodes: readonly FailureCode[] = [
     explanation: "Meta couldn't send it because of a problem on its side. Try again in a little while.",
   },
   {
-    codes: ['130429', '80007', '4'],
+    codes: ['130429', '80007', '4', '17', '32', '613'],
     anchor: 'code-130429',
     reason: 'too many messages were sent at once',
-    explanation: 'Your account reached the sending speed Meta allows. Wait a little, then send again.',
+    explanation: 'UpChatz or your account reached the sending speed Meta allows. Wait a little, then send again.',
   },
   {
     codes: ['131057'],
@@ -281,7 +281,7 @@ export const failureCodes: readonly FailureCode[] = [
     codes: ['media_unavailable', 'header_file_missing'],
     anchor: 'file-missing',
     reason: "the file was deleted or couldn't be read",
-    explanation: 'Upload the file again, then send again.',
+    explanation: 'Upload the file again and send a new message, or a new campaign for these contacts.',
     outcome: 'not_sent',
   },
   {
@@ -299,20 +299,46 @@ export const failureCodes: readonly FailureCode[] = [
     outcome: 'not_sent',
   },
   {
-    codes: ['network_unknown', 'invalid_response'],
+    codes: ['network_unknown'],
     anchor: 'not-confirmed',
     reason: "UpChatz couldn't confirm it was sent",
     explanation:
       "The connection to Meta broke while sending, so UpChatz didn't send it again by itself. Ask the customer before you send it again.",
     outcome: 'unconfirmed',
   },
+  {
+    codes: ['invalid_response'],
+    anchor: 'not-confirmed',
+    reason: "Meta's answer didn't confirm the message was sent",
+    explanation: "UpChatz didn't send it again by itself. Ask the customer before you send it again.",
+    outcome: 'unconfirmed',
+  },
+  // UpChatz codes with no section of their own: the guide's "Another code" section (contact us).
+  {
+    codes: ['invalid'],
+    anchor: OTHER_CODE_ANCHOR,
+    reason: "UpChatz couldn't prepare this message",
+    explanation: 'Contact us with the time it happened, and we will check it.',
+    outcome: 'not_sent',
+  },
+  {
+    codes: ['graph_error'],
+    anchor: OTHER_CODE_ANCHOR,
+    reason: 'Meta refused it without giving a code',
+    explanation: 'Try again later. If it keeps happening, contact us.',
+    outcome: 'not_sent',
+  },
 ]
 
 const byCode = new Map(failureCodes.flatMap((entry) => entry.codes.map((code) => [code, entry] as const)))
 
-/** The entry explaining `code`, or undefined for a code not listed. */
+/** The entry explaining `code`, or undefined for a code not listed. Meta's permission codes 200-299 share code 190's entry. */
 export function failureCodeInfo(code: string | null | undefined): FailureCode | undefined {
-  return code ? byCode.get(code) : undefined
+  if (!code) return undefined
+  const entry = byCode.get(code)
+  if (entry) return entry
+  const number = /^\d+$/.test(code) ? Number(code) : NaN
+  return number >= 200 && number <= 299 ? byCode.get('190') : undefined
 }
 
 /** True when UpChatz stopped the message itself: no WhatsApp or Meta code to show. */

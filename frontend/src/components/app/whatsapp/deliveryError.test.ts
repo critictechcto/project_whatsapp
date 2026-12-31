@@ -5,7 +5,7 @@ describe('describeDeliveryError', () => {
   it('explains the payment method error in plain language', () => {
     const error = describeDeliveryError('131042', 'Business eligibility payment issue')
     expect(error.summary).toBe('Not delivered: there is a problem with your payment method at Meta.')
-    expect(error.action).toMatch(/WhatsApp Manager/)
+    expect(error.action).toMatch(/add funds/)
     expect(error.known).toBe(true)
     expect(error.anchor).toBe('code-131042')
   })

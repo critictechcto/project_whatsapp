@@ -128,6 +128,7 @@ describe('help centre prerender', () => {
   it.each([
     [`${base}help/`, 'UpChatz Help Centre', 'New here? Start with step 1'],
     [`${base}help/create-upchatz-account/`, 'Create your UpChatz account and confirm your email', 'What you can do before the trial'],
+    [`${base}help/message-not-delivered/`, 'Why a WhatsApp message failed', 'Find your code'],
   ])('renders %s at build time and hydrates it without mismatches', async (path, title, text) => {
     mockReducedMotion(false)
     const markup = await render(path)

@@ -205,7 +205,10 @@ describe('failed message guide', () => {
 
   it('has a section for every code the dashboard knows, and no section without one', () => {
     expect(new Set(sectionAnchors).size).toBe(sectionAnchors.length)
-    for (const entry of failureCodes) expect(sectionAnchors, entry.codes.join(',')).toContain(entry.anchor)
+    for (const entry of failureCodes) {
+      if (entry.anchor === OTHER_CODE_ANCHOR) continue // a heading of its own: "Another code, or no code"
+      expect(sectionAnchors, entry.codes.join(',')).toContain(entry.anchor)
+    }
     for (const anchor of sectionAnchors) expect(failureCodes.some((entry) => entry.anchor === anchor), anchor).toBe(true)
     for (const section of failureSections) expect(headingIds).toContain(section.group)
     // Section ids never clash with the guide's headings.

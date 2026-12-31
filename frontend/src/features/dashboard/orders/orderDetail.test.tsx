@@ -222,7 +222,7 @@ describe('order detail', () => {
     const timeline = region('Timeline')
     expect(await within(timeline).findByText('Buyer notification not delivered')).toBeInTheDocument()
     expect(within(timeline).getByText(/Not delivered: there is a problem with your payment method at Meta\./)).toBeInTheDocument()
-    expect(within(timeline).getByText(/Add or update the payment method in WhatsApp Manager/)).toBeInTheDocument()
+    expect(within(timeline).getByText(/Add or fix the payment method at Meta, or add funds/)).toBeInTheDocument()
     expect(within(timeline).getByRole('link', { name: /See why and what to do/ })).toHaveAttribute('href', 'https://upchatz.com/help/message-not-delivered/#code-131042')
   })
 

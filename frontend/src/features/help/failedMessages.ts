@@ -19,7 +19,7 @@ export type FailureGroupId =
   | 'meta-problem'
 
 /** Who can fix it. */
-export type Fixer = 'you' | 'customer' | 'meta'
+export type Fixer = 'you' | 'customer' | 'upchatz' | 'meta' | 'wait'
 
 export type FailureSection = {
   /** The section's id, the same as `anchor` in failureCodes.ts. */
@@ -37,7 +37,13 @@ export type FailureSection = {
   guide?: { slug: string; hash?: string }
 }
 
-export const fixerLabels: Record<Fixer, string> = { you: 'You', customer: 'Your customer', meta: 'Meta' }
+export const fixerLabels: Record<Fixer, string> = {
+  you: 'You',
+  customer: 'Your customer',
+  upchatz: 'UpChatz',
+  meta: 'Meta',
+  wait: 'Nobody: wait',
+}
 export const resendLabels = { yes: 'Yes', wait: 'Wait', no: 'No' } as const
 
 export const failureSections: FailureSection[] = [
@@ -58,7 +64,7 @@ export const failureSections: FailureSection[] = [
     why: 'Some messages, such as the address form for orders in India, need a WhatsApp app that supports them.',
     todo: 'Send a plain text message instead. For store orders, UpChatz asks buyers whose WhatsApp can’t show the form to type their address.',
     resend: { answer: 'no', text: 'Not the same kind of message. A plain text message works.' },
-    who: ['customer'],
+    who: ['you', 'customer'],
   },
   {
     anchor: 'code-131050',
@@ -94,10 +100,10 @@ export const failureSections: FailureSection[] = [
     anchor: 'code-131049',
     group: 'marketing-rules',
     means: 'Meta didn’t deliver this marketing message, to keep engagement on WhatsApp healthy.',
-    why: 'Under Meta’s current rules, each person gets only a limited number of marketing messages from all businesses together. Meta doesn’t publish the number, and it changes with how people use their messages. Sending to the same person again and again can keep them blocked for up to 24 hours.',
+    why: 'Under Meta’s current rules, Meta may limit how many marketing messages a person gets from all businesses together, more so when they read few of them. Meta doesn’t publish the number. Sending to the same person again and again can keep them blocked for up to 24 hours.',
     todo: 'Wait at least 24 hours before you try this customer again. Marketing messages sent in the 24 hours after the customer replies to one of your marketing messages don’t count toward the limit. Send fewer, more useful marketing messages.',
     resend: { answer: 'wait', text: 'Wait at least 24 hours. Even then, Meta doesn’t promise delivery.' },
-    who: ['meta'],
+    who: ['wait'],
   },
   {
     anchor: 'code-130472',
@@ -202,7 +208,7 @@ export const failureSections: FailureSection[] = [
     means: 'Something in the message was missing or not accepted by Meta, such as a link, a button or a variable.',
     todo: 'Check the message and the template’s values, then send again. If it keeps happening, contact us with the code.',
     resend: { answer: 'no', text: 'Not as it is. Fix the message first.' },
-    who: ['you'],
+    who: ['you', 'upchatz'],
   },
   {
     anchor: 'code-131051',
@@ -210,7 +216,7 @@ export const failureSections: FailureSection[] = [
     means: 'Meta doesn’t accept this kind of message.',
     todo: 'Send it as text, a picture or a document instead. If it keeps happening, contact us.',
     resend: { answer: 'no', text: 'Not the same kind of message.' },
-    who: ['you'],
+    who: ['you', 'upchatz'],
   },
   {
     anchor: 'code-131053',
@@ -234,11 +240,12 @@ export const failureSections: FailureSection[] = [
   {
     anchor: 'code-131031',
     group: 'your-account',
-    means: 'Meta restricted or locked your WhatsApp Business Account.',
+    means: 'Meta restricted or locked your Messaging account (on some screens: WhatsApp Business Account).',
     why: 'For example, Meta found that the account broke a WhatsApp policy, or details in the request didn’t match the account, such as a wrong two-step PIN.',
-    todo: 'Open WhatsApp Manager to see Meta’s reason. If you think it’s a mistake, Meta may let you ask for a review there.',
+    todo: 'Open WhatsApp Manager to see Meta’s reason. If you think it’s a mistake, Meta may let you ask for a review there. If the reason is a wrong two-step PIN, set the PIN again on the WhatsApp page in UpChatz.',
     resend: { answer: 'no', text: 'Not until Meta lifts the restriction.' },
     who: ['you', 'meta'],
+    guide: { slug: 'setup-problems', hash: 'number-and-code' },
   },
   {
     anchor: 'code-130497',
@@ -274,10 +281,10 @@ export const failureSections: FailureSection[] = [
   {
     anchor: 'code-131042',
     group: 'payment',
-    means: 'Meta couldn’t charge the payment method of your WhatsApp Business Account.',
-    why: 'For example, no payment method is added, a card failed, there isn’t enough money in the account, or Meta suspended the account.',
-    todo: 'Open Meta’s billing settings and add or fix the payment method, or add funds. Then send again.',
-    resend: { answer: 'no', text: 'Not until the payment method works. Then yes.' },
+    means: 'Meta couldn’t charge your Messaging account (on some screens: WhatsApp Business Account) for the message.',
+    why: 'For example, no payment method is added, a card failed, there isn’t enough money in your UPI prepaid balance, or Meta suspended the account.',
+    todo: 'Open Meta’s billing settings and add or fix the payment method. If you pay by UPI, check Available funds and add funds. Then send again.',
+    resend: { answer: 'wait', text: 'After the payment method works or the funds arrive.' },
     who: ['you'],
     guide: { slug: 'meta-payment-method' },
   },
@@ -388,25 +395,25 @@ export const failureSections: FailureSection[] = [
     why: 'Meta’s service was down or busy for a moment.',
     todo: 'Try again in a little while. If it keeps happening, contact us with the code.',
     resend: { answer: 'yes', text: 'Yes, in a little while.' },
-    who: ['meta'],
+    who: ['wait'],
   },
   {
     anchor: 'code-130429',
     group: 'meta-problem',
-    means: 'Your account sent messages faster than Meta allows.',
-    why: 'Meta limits how fast an account can send. UpChatz already slows down and tries again a few times before it marks a message as failed.',
+    means: 'UpChatz or your account sent messages faster than Meta allows.',
+    why: 'Meta limits how fast an app like UpChatz (code 4) and each account (codes 130429, 80007 and others) can send. UpChatz already slows down and tries again a few times before it marks a message as failed.',
     todo: 'Wait a little, then send again.',
     resend: { answer: 'wait', text: 'Yes, after a short wait.' },
-    who: ['meta'],
+    who: ['wait'],
   },
   {
     anchor: 'code-131057',
     group: 'meta-problem',
-    means: 'Meta is working on your WhatsApp Business Account.',
+    means: 'Meta is working on your Messaging account (on some screens: WhatsApp Business Account).',
     why: 'For example, Meta may be raising how fast your number can send.',
     todo: 'Wait, then try again later.',
     resend: { answer: 'wait', text: 'Later, when the work is done.' },
-    who: ['meta'],
+    who: ['wait'],
   },
 ]
 

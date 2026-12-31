@@ -61,6 +61,10 @@ export default function MetaPaymentMethod() {
           </p>
         </Callout>
         <p>
+          Bill in Indian rupees (INR). Under Meta’s current rules, from 1 January 2027 Meta stops delivering messages from
+          Messaging accounts of businesses in India that aren’t billed in rupees.
+        </p>
+        <p>
           Some businesses report that Meta wouldn’t save their Indian card. Others use UPI prepaid to avoid this. We can’t
           promise that either one works for your account: if one fails, see the problems below or contact Meta.
         </p>

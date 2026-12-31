@@ -8,7 +8,6 @@ describe('failure code list', () => {
     for (const entry of failureCodes) {
       expect(entry.codes.length).toBeGreaterThan(0)
       expect(entry.anchor).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/)
-      expect(entry.anchor).not.toBe(OTHER_CODE_ANCHOR)
       // A reason reads after "Not delivered:", so it starts lower case unless it starts with a name.
       expect(entry.reason).toMatch(/^([a-z]|Meta |UpChatz |WhatsApp )/)
       expect(entry.reason).not.toMatch(/\.$/)
@@ -47,6 +46,13 @@ describe('failure code list', () => {
   it('sends unknown or empty codes to the other-code section', () => {
     expect(failureHelpAnchor('131026')).toBe('code-131026')
     expect(failureHelpAnchor('368')).toBe('code-131031')
+    // Meta's permission codes 200-299 share the lost-access section.
+    expect(failureHelpAnchor('250')).toBe('code-190')
+    // UpChatz codes without a section of their own: Another code, and never shown as a code.
+    expect(failureHelpAnchor('invalid')).toBe(OTHER_CODE_ANCHOR)
+    expect(isUpchatzCode('invalid')).toBe(true)
+    expect(isUpchatzCode('graph_error')).toBe(true)
+    for (const entry of failureCodes) if (entry.anchor === OTHER_CODE_ANCHOR) expect(isUpchatzCode(entry.codes[0])).toBe(true)
     expect(failureHelpAnchor('999999')).toBe(OTHER_CODE_ANCHOR)
     expect(failureHelpAnchor('')).toBe(OTHER_CODE_ANCHOR)
     expect(failureHelpAnchor(null)).toBe(OTHER_CODE_ANCHOR)
