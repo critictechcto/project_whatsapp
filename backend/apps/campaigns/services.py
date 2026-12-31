@@ -180,6 +180,14 @@ TRIAL_REQUIRED_PAUSED = "Start your trial to send messages. Sending was paused."
 HEADER_FILE_MISSING_PAUSED = (
     "The header file was deleted, so sending was paused. Upload it again, then resume."
 )
+# UpChatz has the sending number as not registered (failed, pending or deregistered), for example
+# right after Meta's 133010/131045 was confirmed: the same advice, true in each of those states.
+NOT_REGISTERED_PAUSED = (
+    "The sending number isn't registered for sending, so sending was paused. On the WhatsApp page, "
+    "if the number shows Failed, open the menu next to it and choose Retry registration; if it "
+    "shows Pending, wait for it to finish connecting. Otherwise contact UpChatz support. Then "
+    "resume the campaign."
+)
 # Dispatch-time failures that stop the whole campaign.
 BLOCKING_ERROR_MESSAGES = {
     "plan_ended": PLAN_ENDED_PAUSED,
@@ -187,8 +195,7 @@ BLOCKING_ERROR_MESSAGES = {
     "template_not_approved": "The template is no longer approved by Meta. Sending was paused.",
     "whatsapp_not_connected": "The WhatsApp Business Account must be reconnected. Sending was "
     "paused.",
-    "phone_number_not_registered": "The sending number is not registered with the Cloud API. "
-    "Sending was paused.",
+    "phone_number_not_registered": NOT_REGISTERED_PAUSED,
 }
 
 UNSET: Any = object()

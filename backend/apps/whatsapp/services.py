@@ -471,6 +471,7 @@ UNREGISTERED_ERROR_CODES = frozenset({"133010", "131045"})
 # the Cloud API confirm the error; CLOUD_API, an unknown value or no value changes nothing. Meta
 # doesn't document which of them a deregistered number shows.
 UNREGISTERED_PLATFORMS = frozenset({"NOT_APPLICABLE", "ON_PREMISE"})
+CLOUD_API_PLATFORM = "CLOUD_API"
 UNREGISTERED_BY_META = (
     "Meta says this number isn't registered on WhatsApp any more. Choose Retry registration in "
     "the number's menu to register it again."
@@ -494,11 +495,14 @@ def _sent_before_registration(stored: Any, attempted_at: datetime) -> bool:
 def may_mark_unregistered(phone: PhoneNumber, attempted_at: datetime) -> bool:
     """Whether a 133010/131045 failure of a message sent at ``attempted_at`` may still mark
     ``phone`` failed: it is registered (not failed, pending or deregistered), not shared with the
-    WhatsApp Business app, its account is connected, and nothing re-registered it since."""
+    WhatsApp Business app, its account is connected, nothing re-registered it since, and the
+    platform UpChatz last read from Meta is the Cloud API. A number already stored with another or
+    no platform is never marked: Meta's fresh answer couldn't show a change on it."""
     waba = phone.waba
     return (
         phone.registration_status == PhoneNumber.RegistrationStatus.REGISTERED
         and not phone.is_coexistence
+        and (phone.platform_type or "").strip().upper() == CLOUD_API_PLATFORM
         and waba.status != WhatsAppBusinessAccount.Status.DISCONNECTED
         and bool(waba.access_token)
         and not _sent_before_registration(phone.registration_attempts, attempted_at)

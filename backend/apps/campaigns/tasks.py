@@ -125,6 +125,8 @@ def _blocking_reason(campaign: Campaign) -> str | None:
         return "The template is no longer approved by Meta. Sending was paused."
     try:
         sending.check_phone_number(campaign.phone_number)
+    except sending.PhoneNumberNotRegistered:
+        return services.NOT_REGISTERED_PAUSED
     except sending.SendPolicyError as exc:
         return f"{exc.detail} Sending was paused."
     return None

@@ -269,7 +269,6 @@ def test_an_error_at_send_pauses_and_resume_sends_only_the_untried(
     assert len(fake_graph.calls_to("send_message")) == 4  # two refused, then the two untried
     assert Message.objects.filter(source="campaign").count() == 4
     assert [r.status for r in recipients(campaign)] == ["failed", "failed", "sent", "sent"]
-    assert len(fake_graph.calls_to("send_message")) == 3  # only the two untried
     assert reload(campaign).status == Status.COMPLETED
 
 
@@ -605,6 +604,8 @@ def test_an_unregistered_number_pauses_shows_retry_and_resume_waits_for_registra
     marks it failed (so the WhatsApp page offers Retry registration), and resume is refused with
     the existing not-registered error until the seller's Retry registration succeeds. Then the
     campaign resumes and sends only the customers not tried yet."""
+    # Last read from Meta on the Cloud API; Meta's data now says otherwise.
+    PhoneNumber.objects.filter(pk=number.pk).update(platform_type="CLOUD_API")
     fake_graph.add_phone_number(
         number.waba.waba_id, number.phone_number_id, platform_type="NOT_APPLICABLE"
     )
@@ -633,7 +634,7 @@ def test_an_unregistered_number_pauses_shows_retry_and_resume_waits_for_registra
 
     with pytest.raises(sending.PhoneNumberNotRegistered) as refused:
         services.resume(campaign)
-    assert "Register it on the WhatsApp page" in str(refused.value.detail)
+    assert "An admin can register it again on the WhatsApp page" in str(refused.value.detail)
     assert reload(campaign).status == Status.PAUSED
     before_retry = timezone.now()
 
@@ -684,3 +685,31 @@ def test_no_note_asks_to_resume(code):
     rule = services.RESTRICTION_PAUSES[code]
     assert "resume" not in rule.note.lower()
     assert rule.pause_reason.endswith("Then resume the campaign.")
+
+
+@pytest.mark.parametrize("where", ["in_flight", "next_batch"])
+def test_a_number_already_marked_failed_keeps_the_retry_registration_advice(
+    started, commit, fake_graph, pauses, number, where
+):
+    """The check may mark the number before the 133010 pause runs: then a message in flight fails
+    at UpChatz's own check, or the next batch stops there, with the same advice."""
+    campaign = started(4)
+    first, _ = recipients(campaign, RecipientStatus.QUEUED)
+    PhoneNumber.objects.filter(pk=number.pk).update(
+        registration_status=PhoneNumber.RegistrationStatus.FAILED, last_error_code=133010
+    )
+
+    if where == "in_flight":
+        with commit():
+            dispatch_message.apply(args=[str(first.message_id)])
+        assert reload(first).error_code == "phone_number_not_registered"
+    else:
+        tasks.send_batch.apply(args=[str(campaign.pk)])
+
+    campaign = reload(campaign)
+    assert campaign.status == Status.PAUSED
+    assert campaign.last_error == services.NOT_REGISTERED_PAUSED
+    assert "Retry registration" in campaign.last_error
+    assert "contact UpChatz support" in campaign.last_error
+    assert fake_graph.calls_to("send_message") == []
+    assert len(pauses) == 1

@@ -1,4 +1,6 @@
 import logging
+import uuid
+from datetime import datetime
 
 from celery import shared_task
 from django.core.cache import cache
@@ -228,24 +230,47 @@ def check_registration_key(phone_pk) -> str:
     return f"whatsapp:check-registration:{phone_pk}"
 
 
+def _aware_datetime(value) -> datetime | None:
+    """An ISO time with its offset, or None for anything else (naive, impossible or not a time)."""
+    try:
+        when = parse_datetime(str(value))
+    except ValueError:
+        return None
+    return when if when is not None and timezone.is_aware(when) else None
+
+
+def _is_uuid(value) -> bool:
+    try:
+        uuid.UUID(str(value))
+    except ValueError:
+        return False
+    return True
+
+
 @shared_task(bind=True, name="whatsapp.check_number_registration", max_retries=3)
 def check_number_registration(self, phone_pk: str, code: str, attempted_at: str) -> bool:
     """After a 133010/131045 failure, ask Meta whether the number is still on the Cloud API and
     mark it failed only if Meta says it isn't (``services.mark_unregistered_by_meta``). Fail safe:
     a bad input, an error from Meta or an answer without the platform leaves the number as it is.
     Returns whether the number was marked."""
-    when = parse_datetime(attempted_at)
-    if when is None or code not in services.UNREGISTERED_ERROR_CODES:
+    when = _aware_datetime(attempted_at)
+    if when is None or code not in services.UNREGISTERED_ERROR_CODES or not _is_uuid(phone_pk):
         logger.warning("Ignoring a registration check for %s: bad input", phone_pk)
         return False
     phone = PhoneNumber.objects.select_related("waba").filter(pk=phone_pk).first()
     if phone is None or not services.may_mark_unregistered(phone, when):
         return False
-    first_try = self.request.retries == 0
-    if first_try and not cache.add(
-        check_registration_key(phone.pk), 1, timeout=CHECK_REGISTRATION_DEDUPE_SECONDS
-    ):
-        return False  # another check of this number is running or just ran
+    if self.request.retries == 0:
+        try:
+            taken = cache.add(
+                check_registration_key(phone.pk), 1, timeout=CHECK_REGISTRATION_DEDUPE_SECONDS
+            )
+        except Exception:
+            # Without the cache many failures could each call Meta: skip the check instead.
+            logger.exception("Couldn't check the registration of number %s: no cache", phone.pk)
+            return False
+        if not taken:
+            return False  # another check of this number is running or just ran
     try:
         unregistered = services.meta_shows_unregistered(phone)
     except GraphAPIError as exc:

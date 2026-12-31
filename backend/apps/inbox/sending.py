@@ -140,7 +140,8 @@ class WhatsAppNotConnected(SendPolicyError):
 class PhoneNumberNotRegistered(SendPolicyError):
     default_code = "phone_number_not_registered"
     default_detail = (
-        "This WhatsApp number isn't registered for sending. Register it on the WhatsApp page first."
+        "This WhatsApp number isn't registered for sending. An admin can register it again on the "
+        "WhatsApp page, or contact UpChatz support."
     )
 
 

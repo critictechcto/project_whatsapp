@@ -36,8 +36,10 @@ def _clear_cache():
 
 @pytest.fixture
 def phone(workspace, fake_graph):
-    """A registered number that Meta no longer has on the Cloud API."""
-    number = PhoneNumberFactory(workspace=workspace, waba__workspace=workspace)
+    """A registered number, last read from Meta on the Cloud API, that Meta no longer has there."""
+    number = PhoneNumberFactory(
+        workspace=workspace, waba__workspace=workspace, platform_type="CLOUD_API"
+    )
     fake_graph.add_phone_number(
         number.waba.waba_id, number.phone_number_id, platform_type="NOT_APPLICABLE"
     )
@@ -257,13 +259,75 @@ def test_only_the_number_that_sent_it_in_its_own_workspace(
     assert reload(elsewhere).registration_status == Registration.REGISTERED
 
 
-def test_the_task_ignores_bad_input(phone, fake_graph):
-    assert not tasks.check_number_registration.apply(args=[str(phone.pk), "133010", "x"]).get()
-    assert not tasks.check_number_registration.apply(
-        args=[str(phone.pk), "131048", timezone.now().isoformat()]
-    ).get()
+@pytest.mark.parametrize(
+    ("phone_pk", "code", "attempted_at"),
+    [
+        (None, "133010", "x"),
+        (None, "131048", None),
+        (None, "133010", "2026-12-31T10:00:00"),  # no offset
+        (None, "133010", "2026-02-30T10:00:00+05:30"),  # no such day
+        (None, "133010", ""),
+        ("not-a-uuid", "133010", None),
+        ("", "133010", None),
+    ],
+    ids=["text", "other-code", "naive", "impossible", "empty", "not-uuid", "empty-pk"],
+)
+def test_the_task_ignores_bad_input(phone, fake_graph, phone_pk, code, attempted_at):
+    phone_pk = str(phone.pk) if phone_pk is None else phone_pk
+    attempted_at = timezone.now().isoformat() if attempted_at is None else attempted_at
+
+    result = tasks.check_number_registration.apply(args=[phone_pk, code, attempted_at]).get()
+
+    assert result is False
     assert reload(phone).registration_status == Registration.REGISTERED
     assert fake_graph.calls_to("get_phone_number") == []
+
+
+@pytest.mark.parametrize("stored", ["NOT_APPLICABLE", "ON_PREMISE", "", "SOMETHING_NEW"])
+def test_a_number_not_last_read_on_the_cloud_api_is_never_marked(phone, report, fake_graph, stored):
+    """Only a change Meta's fresh answer shows counts: a number UpChatz already had stored with
+    another or no platform (never synced, or synced like this while working) is left alone."""
+    PhoneNumber.objects.filter(pk=phone.pk).update(platform_type=stored)
+
+    report(failure(failed_message(phone), "131045"))
+
+    assert reload(phone).registration_status == Registration.REGISTERED
+    assert fake_graph.calls_to("get_phone_number") == []
+
+
+def test_a_number_last_read_on_the_cloud_api_is_marked_when_meta_now_says_otherwise(phone, report):
+    assert phone.platform_type == "CLOUD_API"
+
+    report(failure(failed_message(phone), "131045"))
+
+    phone = reload(phone)
+    assert phone.registration_status == Registration.FAILED
+    assert phone.last_error_code == 131045
+
+
+def test_an_active_account_without_a_token_is_left_alone(phone, report, fake_graph):
+    WhatsAppBusinessAccount.objects.filter(pk=phone.waba_id).update(access_token="")
+
+    report(failure(failed_message(phone), "133010"))
+
+    assert reload(phone).registration_status == Registration.REGISTERED
+    assert fake_graph.calls_to("get_phone_number") == []
+
+
+def test_no_cache_means_no_check(phone, fake_graph, monkeypatch, caplog):
+    def broken(*args, **kwargs):
+        raise ConnectionError("cache down")
+
+    monkeypatch.setattr(tasks.cache, "add", broken)
+
+    result = tasks.check_number_registration.apply(
+        args=[str(phone.pk), "133010", timezone.now().isoformat()]
+    ).get()
+
+    assert result is False
+    assert reload(phone).registration_status == Registration.REGISTERED
+    assert fake_graph.calls_to("get_phone_number") == []
+    assert "no cache" in caplog.text
 
 
 def test_the_mark_is_conditional(phone):
