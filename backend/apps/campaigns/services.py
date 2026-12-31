@@ -87,8 +87,8 @@ _ACCOUNT_STATUS = "Check the account status in WhatsApp Manager."
 # offers "Retry registration" only for failed or pending numbers), so the seller checks it at
 # Meta and contacts us.
 _CHECK_REGISTRATION = (
-    "Check the number's status in WhatsApp Manager and contact us, and we will help you register "
-    "it again."
+    "Check the number's status in WhatsApp Manager and contact UpChatz support; we'll help you get "
+    "it sending again."
 )
 # Never per-person codes (131026, 130472, 131049, 131050, 131047) nor 130497 (the recipient's
 # country): those fail one recipient and the campaign goes on.
@@ -148,13 +148,15 @@ RESTRICTION_PAUSES = {
         "(error 131037).",
         "Change the number's display name in WhatsApp Manager and wait for Meta to approve it.",
     ),
-    # "Business Account is in maintenance mode", for example during a throughput upgrade. The
-    # dispatch task retries it first (a TransientError); only the final failure pauses.
+    # "Business Account is in maintenance mode", for example during a throughput upgrade. Final
+    # at once on HTTP 4xx (like any unmapped code), so the campaign pauses before the next batches
+    # are queued; retried first only under the HTTP 5xx rule.
     "131057": RestrictionPause(
         "account",
         "Meta is doing maintenance on this WhatsApp Business Account, for example raising its "
         "sending speed (error 131057).",
-        "Wait a while for Meta to finish.",
+        "If Meta is still working on it when you resume, the campaign pauses again, so wait a "
+        "while.",
     ),
 }
 # Dispatch-time policy failures that mean the contact should be skipped, not counted as failed.

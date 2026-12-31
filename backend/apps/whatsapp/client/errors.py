@@ -130,9 +130,6 @@ _CODE_MAP: dict[int, type[GraphAPIError]] = {
     131064: AccountRestrictedError,
     368: AccountRestrictedError,
     131042: PaymentRequiredError,
-    # The account is in maintenance mode (for example a throughput upgrade): retried with backoff
-    # whatever the HTTP status, and running campaigns pause if the last try fails.
-    131057: TransientError,
 }
 
 

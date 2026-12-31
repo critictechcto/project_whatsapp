@@ -574,8 +574,6 @@ def meta_error(status, code, message="Meta says no"):
         (meta_error(400, 131050), errors.RecipientOptedOutError, False),
         (meta_error(429, 130429), errors.RateLimitedError, True),
         (meta_error(500, 1), errors.TransientError, True),
-        # Maintenance mode: retried whatever the HTTP status.
-        (meta_error(400, 131057), errors.TransientError, True),
         (meta_error(400, 133010), errors.PhoneRegistrationError, False),
         (httpx.Response(502, text="<html>Bad gateway</html>"), errors.TransientError, True),
     ],

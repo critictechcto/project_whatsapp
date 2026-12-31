@@ -316,9 +316,10 @@ def test_a_number_error_at_send_pauses_and_resume_sends_only_the_untried(
     assert reload(campaign).status == Status.COMPLETED
 
 
-def test_maintenance_at_send_is_retried_and_pauses_only_on_the_last_failure(
+def test_maintenance_on_a_server_error_is_retried_and_pauses_on_the_last_failure(
     started, commit, fake_graph, pauses
 ):
+    """Meta's 131057 with HTTP 5xx is a TransientError (the 5xx rule): retried, then final."""
     campaign = started(4)
     first, _ = recipients(campaign, RecipientStatus.QUEUED)
     attempts = MAX_SEND_RETRIES + 1
@@ -336,6 +337,33 @@ def test_maintenance_at_send_is_retried_and_pauses_only_on_the_last_failure(
     assert (campaign.status, campaign.last_error_code) == (Status.PAUSED, "131057")
     assert "maintenance" in campaign.last_error
     assert len(recipients(campaign, RecipientStatus.PENDING)) == 2
+    assert len(pauses) == 1
+
+
+def test_maintenance_at_send_pauses_before_the_next_batches_are_queued(
+    started, commit, fake_graph, pauses
+):
+    """131057 with HTTP 4xx is final at once: the first failure pauses, so later batches stay
+    pending instead of being queued (and failing) while a retry waits."""
+    campaign = started(6)
+    queued = recipients(campaign, RecipientStatus.QUEUED)
+    fake_graph.fail(
+        "send_message", GraphAPIError("Maintenance", http_status=400, code=131057), times=6
+    )
+
+    with commit():
+        dispatch_message.apply(args=[str(queued[0].message_id)])
+
+    campaign = reload(campaign)
+    assert (campaign.status, campaign.last_error_code) == (Status.PAUSED, "131057")
+    assert len(fake_graph.calls_to("send_message")) == 1  # not retried
+    # The next batches send nothing while the campaign is paused.
+    assert tasks.send_batch.apply(args=[str(campaign.pk)]).get() == 0
+    assert tasks.send_batch.apply(args=[str(campaign.pk)]).get() == 0
+    assert len(recipients(campaign, RecipientStatus.PENDING)) == 4
+    with commit():
+        dispatch_message.apply(args=[str(queued[1].message_id)])  # already in flight
+    assert len(recipients(campaign, RecipientStatus.PENDING)) == 4
     assert len(pauses) == 1
 
 
