@@ -4,6 +4,7 @@ another problem that stops every message from it."""
 from datetime import timedelta
 
 import pytest
+from celery.exceptions import Retry
 from django.utils import timezone
 
 from apps.campaigns import services, tasks
@@ -316,8 +317,21 @@ def test_a_number_error_at_send_pauses_and_resume_sends_only_the_untried(
     assert reload(campaign).status == Status.COMPLETED
 
 
+@pytest.fixture
+def retry_later(monkeypatch):
+    """A retry of ``inbox.dispatch_message`` only ends the attempt (the message goes back to the
+    queue) instead of running the next one inside it, as eager Celery would; the test runs each
+    attempt itself with ``retries=n``."""
+    monkeypatch.setattr(dispatch_message, "retry", lambda *args, **kwargs: Retry())
+
+    def attempt(message_id, number: int) -> None:
+        dispatch_message.apply(args=[str(message_id)], retries=number, throw=False)
+
+    return attempt
+
+
 def test_maintenance_on_a_server_error_is_retried_and_pauses_on_the_last_failure(
-    started, commit, fake_graph, pauses
+    started, commit, fake_graph, pauses, retry_later
 ):
     """Meta's 131057 with HTTP 5xx is a TransientError (the 5xx rule): retried, then final."""
     campaign = started(4)
@@ -327,10 +341,15 @@ def test_maintenance_on_a_server_error_is_retried_and_pauses_on_the_last_failure
         "send_message", TransientError("Maintenance", http_status=500, code=131057), times=attempts
     )
 
-    with commit():
-        dispatch_message.apply(args=[str(first.message_id)], throw=False)
+    for number in range(attempts):
+        with commit():
+            retry_later(first.message_id, number)
+        assert len(fake_graph.calls_to("send_message")) == number + 1
+        if number < MAX_SEND_RETRIES:  # retried: nothing failed or paused yet
+            assert reload(first).status == RecipientStatus.QUEUED
+            assert reload(campaign).status == Status.RUNNING
+            assert pauses == []
 
-    assert len(fake_graph.calls_to("send_message")) == attempts
     assert reload(first).status == RecipientStatus.FAILED
     assert reload(first).error_code == "131057"
     campaign = reload(campaign)
@@ -368,14 +387,15 @@ def test_maintenance_at_send_pauses_before_the_next_batches_are_queued(
 
 
 def test_maintenance_that_ends_during_the_retries_does_not_pause(
-    started, commit, fake_graph, pauses
+    started, commit, fake_graph, pauses, retry_later
 ):
     campaign = started(4)
     first, _ = recipients(campaign, RecipientStatus.QUEUED)
     fake_graph.fail("send_message", TransientError("Maintenance", code=131057), times=2)
 
-    with commit():
-        dispatch_message.apply(args=[str(first.message_id)], throw=False)
+    for number in range(3):
+        with commit():
+            retry_later(first.message_id, number)
 
     assert len(fake_graph.calls_to("send_message")) == 3
     assert reload(first).status == RecipientStatus.SENT
