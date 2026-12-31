@@ -211,8 +211,8 @@ export function GettingConnected() {
             </table>
             </div>
             <p className="mt-4 text-[13px] text-muted">
-              Messaging limits are set by Meta and change from time to time. Your current limit is always shown in your
-              dashboard.
+              Messaging limits are set by Meta and change from time to time. Your dashboard shows your current limit
+              when Meta reports it, with an estimate of how much is left.
             </p>
           </div>
         </Reveal>

@@ -61,7 +61,8 @@ describe('setup checklist', () => {
     expect(screen.getByRole('link', { name: 'Open in WhatsApp' })).toHaveAttribute('href', 'https://wa.me/919829011223?text=Hi')
     expect(screen.getByRole('button', { name: 'Copy store link' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Open WhatsApp Manager' })).toHaveAttribute('href', 'https://business.facebook.com/wa/manage/home/')
-    expect(screen.getByText(/which Meta doesn't charge for under its current pricing/)).toBeInTheDocument()
+    expect(screen.getByText(/free for the first 1,000 per number each month, then charged per message/)).toBeInTheDocument()
+    expect(screen.queryByText(/which Meta doesn't charge for/)).not.toBeInTheDocument()
   })
 })
 

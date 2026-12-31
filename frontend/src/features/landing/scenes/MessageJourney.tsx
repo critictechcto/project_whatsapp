@@ -59,7 +59,7 @@ const stations = [
   },
   {
     title: site.name,
-    body: 'Checks opt-in, template approval and your messaging limit, then queues the send and paces it for you.',
+    body: 'Checks opt-in and template approval, then queues the send and paces it for you. A campaign pauses if Meta restricts your number.',
   },
   {
     title: 'WhatsApp Cloud API',
@@ -71,7 +71,7 @@ const stations = [
   },
 ]
 
-const checks = ['Opted in', 'Template approved', 'Inside messaging limit']
+const checks = ['Opted in', 'Template approved', 'Values filled in']
 
 function useJourneyStep(active: boolean) {
   const reduced = usePrefersReducedMotion()

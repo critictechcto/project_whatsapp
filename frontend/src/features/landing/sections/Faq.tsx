@@ -38,7 +38,7 @@ const faqs: AccordionItem[] = [
   {
     question: 'Can I message my whole customer list at once?',
     answer:
-      'Yes — everyone on it who has opted in, within your current Meta messaging limit. Large campaigns are queued and paced automatically, and you see a cost estimate before sending.',
+      'Yes, everyone on it who has opted in. Meta limits how many different customers you can message outside an open chat in 24 hours, so the dashboard shows an estimate of what’s left and warns you when a campaign is bigger. Large campaigns are queued, you see a cost estimate before sending, and a campaign pauses if Meta restricts your number.',
   },
   {
     question: 'Can several team members reply from one number?',

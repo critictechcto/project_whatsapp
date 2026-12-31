@@ -3,6 +3,7 @@ import { useFormContext, useWatch } from 'react-hook-form'
 import { DateTimePicker, Field } from '../../../../components/app'
 import { timeZoneName } from '../../../../lib/datetime'
 import { useWorkspace } from '../../../../lib/workspace'
+import { site } from '../../../../config/site'
 import { currentIso } from '../clock'
 import { Notice } from '../components/Notice'
 import { RadioCards } from '../components/RadioCards'
@@ -41,9 +42,11 @@ export function ScheduleStep() {
         </Field>
       )}
 
-      <Notice title="Large audiences send gradually">
-        Meta limits how many people a number can start conversations with in 24 hours, based on its messaging limit and quality rating.
-        Big campaigns may take a while to finish, and we pause sending if Meta reports a problem with your number.
+      <Notice title="Meta's sending limit">
+        Under Meta&apos;s current rules your business portfolio can message a limited number of different customers outside an open chat
+        in a moving 24 hours. The review step shows about how much is left. {site.name} doesn&apos;t hold messages back to stay under it,
+        so if a campaign is bigger, think about scheduling part of it later. If Meta restricts your number, the campaign pauses so you
+        can resume it later.
       </Notice>
     </div>
   )

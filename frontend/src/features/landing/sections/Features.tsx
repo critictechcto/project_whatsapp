@@ -32,7 +32,7 @@ const features: Feature[] = [
     body: 'Pick an approved template, choose an audience by tag or list, and fill variables like name, order number or due date from your contact data.',
     points: [
       'Personalised variables, images, documents and buttons',
-      'Sending is paced to stay inside your Meta messaging limit',
+      'An estimate of your Meta messaging limit left, with a warning before a big send',
       'Estimate of Meta’s charges shown before you confirm',
       'Opted-out contacts are skipped automatically',
     ],

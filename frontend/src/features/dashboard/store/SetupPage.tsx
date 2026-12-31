@@ -2,6 +2,7 @@ import { Circle, CircleCheck, ExternalLink } from 'lucide-react'
 import { Link } from 'react-router'
 import { errorMessage } from '../../../api/errors'
 import { Button, buttonClasses, Input, Skeleton } from '../../../components/app'
+import { metaFees } from '../../../config/site'
 import { cn } from '../../../lib/cn'
 import { useWorkspace } from '../../../lib/workspace'
 import { Notice } from '../settings/ui/Notice'
@@ -140,8 +141,8 @@ export function SetupPage() {
               UpChatz. Add a payment method in WhatsApp Manager so your messages keep going out.
             </p>
             <p>
-              Most shop replies are sent inside the buyer's 24-hour window, which Meta doesn't charge for under its current pricing. Order
-              updates sent as templates outside that window may be charged.
+              Most shop replies are sent inside the buyer&apos;s 24-hour window. {metaFees.serviceWindow} Order updates sent as templates
+              outside that window may be charged.
             </p>
             <a href={WHATSAPP_MANAGER_URL} target="_blank" rel="noreferrer" className={cn(buttonClasses('secondary', 'sm'), 'self-start')}>
               <ExternalLink className="size-4" aria-hidden="true" />
