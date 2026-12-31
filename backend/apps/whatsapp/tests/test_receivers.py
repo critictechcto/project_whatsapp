@@ -388,3 +388,54 @@ def test_disconnected_account_stays_disconnected(waba):
 
     waba.refresh_from_db()
     assert waba.status == Status.DISCONNECTED
+
+
+def test_capability_update_reads_the_numbers_again(
+    workspace, fake_graph, django_capture_on_commit_callbacks
+):
+    phone = PhoneNumberFactory(waba__workspace=workspace, waba__business_id="777")
+    fake_graph.add_phone_number(
+        phone.waba.waba_id,
+        phone.phone_number_id,
+        whatsapp_business_manager_messaging_limit="TIER_10K",
+    )
+    event = capability_event(phone.waba, max_daily_conversations_per_business="UNLIMITED")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert emit(business_capability_updated, event) == []
+
+    phone.refresh_from_db()
+    assert len(fake_graph.calls_to("get_phone_number")) == 1
+    assert phone.messaging_limit_tier == "TIER_10K"  # Meta's answer to the re-sync wins
+
+
+def test_capability_update_older_than_the_stored_tier_is_skipped(workspace):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    now = timezone.now()
+    phone = PhoneNumberFactory(
+        waba__workspace=workspace,
+        messaging_limit_tier="TIER_10K",
+        messaging_limit_updated_at=now,
+    )
+    stale = capability_event(
+        phone.waba,
+        max_daily_conversations_per_business="TIER_2K",
+        occurred_at=now - timedelta(minutes=5),
+    )
+    fresh = capability_event(
+        phone.waba,
+        max_daily_conversations_per_business="TIER_100K",
+        occurred_at=now + timedelta(seconds=1),
+    )
+
+    assert emit(business_capability_updated, stale) == []
+    phone.refresh_from_db()
+    assert phone.messaging_limit_tier == "TIER_10K"
+
+    assert emit(business_capability_updated, fresh) == []
+    phone.refresh_from_db()
+    assert phone.messaging_limit_tier == "TIER_100K"
+    assert phone.messaging_limit_updated_at == now + timedelta(seconds=1)

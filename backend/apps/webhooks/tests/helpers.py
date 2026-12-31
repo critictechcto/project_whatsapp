@@ -25,6 +25,7 @@ ALL_SIGNALS = (
     events.template_category_updated,
     events.template_quality_updated,
     events.phone_number_quality_updated,
+    events.business_capability_updated,
     events.account_updated,
     events.platform_inbound_message_received,
 )

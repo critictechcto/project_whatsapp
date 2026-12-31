@@ -14,8 +14,9 @@ from collections import Counter
 from celery import shared_task
 from django.conf import settings
 from django.core.cache import cache
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 
 from apps.inbox import sending
@@ -80,6 +81,26 @@ def start_due() -> int:
         else:
             services.complete_if_done(campaign_id)
     return started
+
+
+PAUSE_RETRY_COUNTDOWNS = (5, 30, 120, 600)
+
+
+@shared_task(
+    bind=True, name="campaigns.pause_for_restriction", max_retries=len(PAUSE_RETRY_COUNTDOWNS)
+)
+def pause_for_restriction(self, campaign_id: str, code: str, attempted_at: str) -> int:
+    """Pause the campaigns a Meta restriction stops (``services.pause_for_restriction``, which is
+    idempotent). Retried on database errors so the pause isn't lost."""
+    when = parse_datetime(attempted_at)
+    if when is None or code not in services.RESTRICTION_PAUSES:
+        logger.warning("Ignoring a restriction pause for %s: bad input", campaign_id)
+        return 0
+    try:
+        return services.pause_for_restriction(campaign_id, code, attempted_at=when)
+    except DatabaseError as exc:
+        index = min(self.request.retries, len(PAUSE_RETRY_COUNTDOWNS) - 1)
+        raise self.retry(exc=exc, countdown=PAUSE_RETRY_COUNTDOWNS[index]) from exc
 
 
 @shared_task(name="campaigns.send_batch")

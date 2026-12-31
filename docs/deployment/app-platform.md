@@ -225,7 +225,7 @@ Once a customer has used a code, or started paying with it, its name and percent
 ## 6. First-deploy checklist
 
 1. **Build logs:** requirements install, `collectstatic` runs in the `api` build, and `npm run build` succeeds for `dashboard`.
-2. **`migrate` job log** (Activity → the deployment → `migrate`): the migrations are applied with no errors. If the job fails, the deployment stops and the previous version keeps running.
+2. **`migrate` job log** (Activity → the deployment → `migrate`): the migrations are applied with no errors. If the job fails, the deployment stops and the previous version keeps running. Some indexes are built with `CREATE INDEX CONCURRENTLY` (for example `inbox.0007`); if such a build fails part-way, it leaves an invalid index behind, so in the `api` console run `python manage.py dbshell` and `DROP INDEX CONCURRENTLY IF EXISTS inbox_msg_tmpl_sent_idx;`, then deploy (or run `migrate`) again.
 3. `curl https://app.upchatz.com/healthz/` returns `{"status": "ok"}`.
 4. `curl https://app.upchatz.com/readyz/` returns `{"status": "ok"}`. A 503 means the database is not reachable; check the trusted sources and the pool.
 5. **Create the first admin.** Open App → *Console* → component `api` and run:

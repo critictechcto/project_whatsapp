@@ -36,13 +36,8 @@ def conversation_for(phone, contact=None):
 
 def template_sent(conversation, *, hours_ago, now=None, **fields):
     sent_at = (now or timezone.now()) - timedelta(hours=hours_ago)
-    return MessageFactory(
-        conversation=conversation,
-        type=Message.Type.TEMPLATE,
-        source=Message.Source.CAMPAIGN,
-        sent_at=sent_at,
-        **fields,
-    )
+    values = {"type": Message.Type.TEMPLATE, "source": Message.Source.CAMPAIGN, **fields}
+    return MessageFactory(conversation=conversation, sent_at=sent_at, **values)
 
 
 def inbound(conversation, *, hours_ago, now=None):
@@ -348,7 +343,8 @@ def test_query_count_does_not_grow_with_messages(
     other = PhoneNumberFactory(waba__workspace=workspace, waba__business_id="")
     for index in range(size):
         conversation = conversation_for(phone if index % 2 else other)
-        inbound(conversation, hours_ago=30)
+        # A reply long before: more than 24 hours before every send, so it never opens a window.
+        inbound(conversation, hours_ago=50)
         template_sent(conversation, hours_ago=index % 20 + 1)
 
     # One for the numbers, one aggregate per portfolio.

@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from django.db import transaction
+from django.db.models import Q
 from django.dispatch import receiver
 from django.utils import timezone
 
@@ -60,31 +61,46 @@ def on_phone_number_quality_updated(sender, event: PhoneNumberQualityUpdate, **k
     transaction.on_commit(lambda: refresh_phone_number.delay(phone_pk))
 
 
-def set_portfolio_tier(waba: WhatsAppBusinessAccount, tier: str) -> int:
-    """Store the business portfolio's messaging limit on every number of ``waba`` and of the
-    workspace's other accounts in the same portfolio. Only this workspace's rows change."""
+def portfolio_numbers(waba: WhatsAppBusinessAccount):
+    """The numbers of ``waba`` and of the workspace's other accounts in the same portfolio."""
     numbers = PhoneNumber.objects.filter(workspace_id=waba.workspace_id)
     if waba.business_id:
-        numbers = numbers.filter(waba__business_id=waba.business_id)
-    else:
-        numbers = numbers.filter(waba=waba)
+        return numbers.filter(waba__business_id=waba.business_id)
+    return numbers.filter(waba=waba)
+
+
+def set_portfolio_tier(waba: WhatsAppBusinessAccount, tier: str, *, read_at=None) -> int:
+    """Store the business portfolio's messaging limit on every number of the portfolio in this
+    workspace (other workspaces' rows never change). ``read_at`` is when Meta sent it: a number
+    whose tier was read later than that (a newer sync or webhook) keeps its value."""
+    numbers = portfolio_numbers(waba)
+    if read_at is not None:
+        numbers = numbers.filter(
+            Q(messaging_limit_updated_at__isnull=True) | Q(messaging_limit_updated_at__lte=read_at)
+        )
     now = timezone.now()
-    return numbers.update(messaging_limit_tier=tier, messaging_limit_updated_at=now, updated_at=now)
+    return numbers.update(
+        messaging_limit_tier=tier, messaging_limit_updated_at=read_at or now, updated_at=now
+    )
 
 
 @receiver(business_capability_updated, dispatch_uid="whatsapp.on_business_capability_updated")
 def on_business_capability_updated(sender, event: BusinessCapabilityUpdate, **kwargs) -> None:
+    from .tasks import refresh_phone_number
+
     tier = limits.tier_from_limit_value(
         event.max_daily_conversations_per_business
     ) or limits.tier_from_limit_value(event.max_daily_conversation_per_phone)
-    if not tier:
-        return
     waba = WhatsAppBusinessAccount.objects.filter(
         waba_id=event.waba_id, workspace_id=event.workspace_id
     ).first()
     if waba is None:
         return
-    set_portfolio_tier(waba, tier)
+    if tier:
+        set_portfolio_tier(waba, tier, read_at=event.occurred_at)
+    # Belt and braces: read the limit from Meta again for every number of the portfolio.
+    for phone_pk in portfolio_numbers(waba).values_list("pk", flat=True):
+        transaction.on_commit(lambda pk=str(phone_pk): refresh_phone_number.delay(pk))
 
 
 def _value(payload: Mapping[str, Any], key: str) -> Any:

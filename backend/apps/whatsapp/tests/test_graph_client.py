@@ -311,15 +311,49 @@ def test_get_phone_number(graph, client):
     assert {"whatsapp_business_manager_messaging_limit", "messaging_limit_tier"} <= set(fields)
 
 
-NONEXISTING_FIELD = {
-    "error": {
-        "message": "(#100) Tried accessing nonexisting field "
-        "(whatsapp_business_manager_messaging_limit) on node type (WhatsAppBusinessPhoneNumber)",
-        "type": "OAuthException",
-        "code": 100,
-        "fbtrace_id": "AbC",
+def nonexisting_field(name):
+    return {
+        "error": {
+            "message": f"(#100) Tried accessing nonexisting field ({name}) on node type "
+            "(WhatsAppBusinessPhoneNumber)",
+            "type": "OAuthException",
+            "code": 100,
+            "fbtrace_id": "AbC",
+        }
     }
-}
+
+
+NEW_FIELD = "whatsapp_business_manager_messaging_limit"
+NONEXISTING_FIELD = nonexisting_field(NEW_FIELD)
+
+
+def test_get_phone_number_retries_once_with_only_the_new_field_when_the_old_one_is_gone(
+    graph, client
+):
+    def respond(request):
+        if "messaging_limit_tier" in request.url.params["fields"].split(","):
+            return httpx.Response(400, json=nonexisting_field("messaging_limit_tier"))
+        return ok({"id": "222", NEW_FIELD: "TIER_2K"})
+
+    route = graph.get(f"{BASE}/222").mock(side_effect=respond)
+
+    assert client.get_phone_number("222") == {"id": "222", NEW_FIELD: "TIER_2K"}
+    assert route.call_count == 2
+    retried = route.calls.last.request.url.params["fields"].split(",")
+    assert NEW_FIELD in retried
+    assert "messaging_limit_tier" not in retried
+    assert "quality_rating" in retried
+
+
+def test_get_phone_number_retries_only_once(graph, client):
+    route = graph.get(f"{BASE}/222").mock(
+        return_value=httpx.Response(400, json=nonexisting_field("something_else"))
+    )
+
+    with pytest.raises(errors.InvalidParameterError):
+        client.get_phone_number("222")
+    assert route.call_count == 2
+    assert route.calls.last.request.url.params["fields"].split(",")[-1] == "throughput"
 
 
 def test_get_phone_number_retries_once_without_the_limit_field(graph, client):

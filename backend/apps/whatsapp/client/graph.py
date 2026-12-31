@@ -25,12 +25,15 @@ from .errors import (
 
 # ``whatsapp_business_manager_messaging_limit`` is the business portfolio's messaging limit
 # (e.g. ``TIER_250``); ``messaging_limit_tier`` is its deprecated predecessor, still read as a
-# fallback. If Meta refuses the newer field, the call is retried once without it.
-LEGACY_PHONE_NUMBER_FIELDS = (
+# fallback. Both are asked for; if Meta refuses a field (error 100 "nonexisting field"), the call is
+# retried once without the field it names (both when it names neither), so connecting and syncing
+# keep working whichever field Meta removes.
+LEGACY_LIMIT_FIELD = "messaging_limit_tier"
+BASE_PHONE_NUMBER_FIELDS = (
     "id,display_phone_number,verified_name,quality_rating,code_verification_status,"
-    "platform_type,name_status,status,throughput,messaging_limit_tier"
+    "platform_type,name_status,status,throughput"
 )
-PHONE_NUMBER_FIELDS = f"{LEGACY_PHONE_NUMBER_FIELDS},{LIMIT_FIELD}"
+PHONE_NUMBER_FIELDS = f"{BASE_PHONE_NUMBER_FIELDS},{LEGACY_LIMIT_FIELD},{LIMIT_FIELD}"
 WABA_FIELDS = "id,name,currency,timezone_id,message_template_namespace,owner_business_info"
 TEMPLATE_FIELDS = "id,name,language,category,status,components,quality_score,rejected_reason"
 CATALOG_FIELDS = "id,name"
@@ -46,12 +49,19 @@ MAX_PAGES = 50
 UPLOAD_SESSION_RE = re.compile(r"upload:[A-Za-z0-9_\-=:.%+?&]+")
 
 
-def refuses_limit_field(exc: GraphAPIError) -> bool:
-    """Meta answered "(#100) Tried accessing nonexisting field" for the messaging limit field."""
+def fields_without_refused(exc: GraphAPIError) -> str | None:
+    """The phone number fields to retry with after Meta refused one of the limit fields ("(#100)
+    Tried accessing nonexisting field (…)"), or None when the error is something else."""
     if not isinstance(exc, InvalidParameterError) or exc.code != 100:
-        return False
+        return None
     text = f"{exc.message} {exc.details or ''}".lower()
-    return LIMIT_FIELD in text or "nonexisting field" in text
+    if LIMIT_FIELD in text:
+        return f"{BASE_PHONE_NUMBER_FIELDS},{LEGACY_LIMIT_FIELD}"
+    if LEGACY_LIMIT_FIELD in text:
+        return f"{BASE_PHONE_NUMBER_FIELDS},{LIMIT_FIELD}"
+    if "nonexisting field" in text:
+        return BASE_PHONE_NUMBER_FIELDS
+    return None
 
 
 def appsecret_proof(access_token: str, app_secret: str) -> str:
@@ -201,12 +211,14 @@ class HttpGraphClient:
         return self._phone_number_call(phone_number_id)
 
     def _phone_number_call(self, path: str) -> JSON:
+        """Retried at most once, without the limit field Meta refused."""
         try:
             return self._call("GET", path, params={"fields": PHONE_NUMBER_FIELDS})
         except GraphAPIError as exc:
-            if not refuses_limit_field(exc):
+            fields = fields_without_refused(exc)
+            if fields is None:
                 raise
-        return self._call("GET", path, params={"fields": LEGACY_PHONE_NUMBER_FIELDS})
+        return self._call("GET", path, params={"fields": fields})
 
     def subscribe_app(self, waba_id: str) -> JSON:
         return self._call("POST", f"{waba_id}/subscribed_apps")

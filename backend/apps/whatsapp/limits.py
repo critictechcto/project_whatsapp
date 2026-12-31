@@ -46,11 +46,15 @@ def tier_from_phone_data(data: dict) -> str | None:
 
 def tier_from_limit_value(value: Any) -> str:
     """``max_daily_conversations_per_business`` as a tier. Meta documents tier strings
-    (``TIER_2K``) but its example sends integers (``2000``); ``-1`` means unlimited."""
+    (``TIER_2K``), its example sends integers (``2000``) and its limits changes page lists
+    ``UNLIMITED``; ``-1`` is unlimited in the deprecated ``max_daily_conversation_per_phone``."""
     if isinstance(value, bool):
         return ""
     if isinstance(value, str) and re.fullmatch(r"-?\d+", value.strip()):
         value = int(value.strip())
+    # Meta's "upcoming messaging limits changes" page lists 2000, 10000, 100000 and UNLIMITED.
+    if isinstance(value, str) and value.strip().upper() == "UNLIMITED":
+        return UNLIMITED
     if isinstance(value, int):
         if value == -1:
             return UNLIMITED

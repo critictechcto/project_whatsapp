@@ -98,8 +98,8 @@ RESTRICTION_PAUSES = {
         "account",
         "Meta limited your account's messages because some templates are in the wrong category "
         "(error 131064).",
-        "Check that each template's category fits its content. Meta ends the limit by itself "
-        "after a while.",
+        "Check that each template's category fits its content. Meta may lift the limit after a "
+        "while.",
     ),
     # "restricted or disabled for violating a platform policy"
     "131031": RestrictionPause(
@@ -779,6 +779,15 @@ def pause_active(campaign_ids, reason: str) -> int:
     return paused
 
 
+def queue_restriction_pause(campaign_id, code: str, attempted_at) -> None:
+    """Run :func:`pause_for_restriction` in ``campaigns.pause_for_restriction`` after commit, so a
+    database error retries instead of losing the pause (it is idempotent)."""
+    from .tasks import pause_for_restriction as task
+
+    args = [str(campaign_id), code, attempted_at.isoformat()]
+    transaction.on_commit(lambda: task.delay(*args), robust=True)
+
+
 def pause_for_restriction(campaign_id, code: str, *, attempted_at) -> int:
     """Meta refused a message of ``campaign_id`` with a number- or account-level restriction.
 
@@ -818,7 +827,8 @@ def pause_for_restriction(campaign_id, code: str, *, attempted_at) -> int:
             if pending:
                 set_paused(campaign, rule.pause_reason, code=code)
                 paused += 1
-            elif not campaign.last_error:
+            elif campaign.pk == source.pk and not campaign.last_error:
+                # Only the campaign whose message failed gets the note.
                 Campaign.objects.filter(pk=campaign.pk).update(
                     last_error=rule.note, last_error_code=code, updated_at=timezone.now()
                 )
@@ -1007,7 +1017,9 @@ def apply_delivery_update(event) -> bool:
         new = event.status
         occurred_at = event.occurred_at
         # When the failed message was sent (a webhook's own timestamp may come much later).
-        attempted_at = min(at for at in (recipient.sent_at, occurred_at) if at is not None)
+        # When the failed message was sent: our own send time when we have it (Meta's webhook
+        # timestamps are whole seconds, so they can read earlier than a resume just before).
+        attempted_at = recipient.sent_at or occurred_at
         updates: dict[str, Any] = {}
 
         if new == RecipientStatus.FAILED and current == RecipientStatus.QUEUED:
@@ -1062,7 +1074,7 @@ def apply_delivery_update(event) -> bool:
     if pause_reason:
         pause_active([campaign_id], pause_reason)
     if target == RecipientStatus.FAILED and error_code in RESTRICTION_PAUSES:
-        pause_for_restriction(campaign_id, error_code, attempted_at=attempted_at)
+        queue_restriction_pause(campaign_id, error_code, attempted_at)
     if current == RecipientStatus.QUEUED:
         complete_if_done(campaign_id)
     return True

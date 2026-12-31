@@ -42,6 +42,8 @@ def test_normalise_tier(raw, tier):
         (True, ""),
         (None, ""),
         ("TIER_NOT_SET", ""),
+        ("UNLIMITED", "TIER_UNLIMITED"),
+        (" unlimited ", "TIER_UNLIMITED"),
     ],
 )
 def test_tier_from_limit_value(raw, tier):
