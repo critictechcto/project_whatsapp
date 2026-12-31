@@ -8,6 +8,7 @@ import HelpApp from './HelpApp'
 import { guideBySlug, guideLabel, helpGuides, helpRouteFor, neighbours, type HelpGuide } from './registry'
 import { guideMeta } from './seo'
 import { setupProblems } from './setupProblems'
+import { FAILURE_GUIDE_SLUG, failureCodes, failureHelpAnchor, OTHER_CODE_ANCHOR } from '../../components/app/whatsapp/failureCodes'
 
 const base = import.meta.env.BASE_URL
 const published = helpGuides.filter((guide) => guide.status === 'published')
@@ -115,6 +116,27 @@ describe('help pages', () => {
       expect(within(main).getByRole('heading', { level: 3, name: item.question })).toBeInTheDocument()
       expect(main).toHaveTextContent(item.answer)
     }
+  })
+
+  it('gives every code the dashboard links to a section on the failed-message guide', async () => {
+    await renderGuide(guideBySlug(FAILURE_GUIDE_SLUG)!)
+    const main = screen.getByRole('main')
+    for (const entry of failureCodes) {
+      expect(document.getElementById(entry.anchor), entry.anchor).not.toBeNull()
+      for (const code of entry.codes) {
+        // The anchor the dashboard links to, and `#code-<code>` for each of Meta's numbered codes.
+        expect(document.getElementById(failureHelpAnchor(code)), code).not.toBeNull()
+        if (/^\d+$/.test(code)) expect(document.getElementById(`code-${code}`), code).not.toBeNull()
+      }
+    }
+    expect(document.getElementById(OTHER_CODE_ANCHOR)?.closest('section')).toHaveTextContent(site.email.support)
+    // The jump list works without JavaScript: plain links to the sections.
+    const jump = within(main).getByRole('navigation', { name: 'Find your code' })
+    expect(within(jump).getByRole('link', { name: '131049' })).toHaveAttribute('href', '#code-131049')
+    expect(within(jump).getByRole('link', { name: 'Plan ended' })).toHaveAttribute('href', '#plan-ended')
+    expect(main).toHaveTextContent(/A few failures are normal; most failing means something needs fixing/)
+    expect(main).toHaveTextContent(/Under Meta’s current pricing, Meta charges for messages that are delivered/)
+    expect(within(main).getByRole('heading', { level: 3, name: /131026/ })).toHaveTextContent("The number isn't on WhatsApp")
   })
 
   it('never says the app keeps working on a connected number, nor calls the trial free', async () => {

@@ -50,6 +50,22 @@ describe('help centre bundle', () => {
     expect(graph.filter((file) => file.startsWith('features/help/'))).toEqual([])
   })
 
+  it('keeps the failure code list out of the landing bundle, and the long help text out of the dashboard', () => {
+    // The short list is shared by the dashboard and the help guide; it imports nothing itself.
+    expect(graph).not.toContain('components/app/whatsapp/failureCodes.ts')
+    const list = readFileSync(path.join(src, 'components/app/whatsapp/failureCodes.ts'), 'utf8')
+    expect(list.match(STATIC_IMPORT) ?? []).toEqual([])
+    // The guide's long text (failedMessages.ts) loads only with its article, not with the help centre.
+    const helpApp = [...staticGraph(path.join(src, 'features/help/HelpApp.tsx'))].map((file) => path.relative(src, file).replaceAll('\\', '/'))
+    expect(helpApp).toContain('components/app/whatsapp/failureCodes.ts')
+    expect(helpApp).not.toContain('features/help/failedMessages.ts')
+    // No dashboard file imports a help centre module, so no help text reaches the dashboard.
+    for (const file of ['components/app/whatsapp/deliveryError.ts', 'features/dashboard/campaigns/recipientText.ts', 'features/dashboard/analytics/format.ts']) {
+      const reached = [...staticGraph(path.join(src, file))].map((item) => path.relative(src, item).replaceAll('\\', '/'))
+      expect(reached.filter((item) => item.startsWith('features/help/')), file).toEqual([])
+    }
+  })
+
   it('loads the help centre with a dynamic import, and each guide on its own', () => {
     const app = readFileSync(path.join(src, 'App.tsx'), 'utf8')
     expect(app).toContain("lazy(() => import('./features/help/HelpApp'))")

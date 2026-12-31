@@ -8,14 +8,16 @@ import { formatCheckedDate, guidesInTopic, helpGuides, helpRouteFor, helpTopics,
 import { searchHelp } from './search'
 import { guideJsonLd, helpHomeJsonLd, helpPrerenderPages } from './seo'
 import { setupProblemGroups, setupProblems } from './setupProblems'
+import { FAILURE_GUIDE_SLUG, failureCodes, failureHelpAnchor, OTHER_CODE_ANCHOR } from '../../components/app/whatsapp/failureCodes'
+import { failureSections } from './failedMessages'
 
 const base = import.meta.env.BASE_URL
 const published = helpGuides.filter((guide) => guide.status === 'published')
 const drafts = helpGuides.filter((guide) => guide.status === 'draft')
 
 describe('help registry', () => {
-  it('lists all 15 setup guides with unique, flat addresses', () => {
-    expect(helpGuides).toHaveLength(15)
+  it('lists all 16 guides with unique, flat addresses', () => {
+    expect(helpGuides).toHaveLength(16)
     const slugs = helpGuides.map((guide) => guide.slug)
     expect(new Set(slugs).size).toBe(slugs.length)
     for (const slug of slugs) expect(slug).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/)
@@ -186,5 +188,45 @@ describe('help search', () => {
     expect(searchHelp('')).toEqual([])
     expect(searchHelp('   ')).toEqual([])
     expect(searchHelp('password xyzzy').map((result) => result.guide.slug)).toContain('create-upchatz-account')
+  })
+})
+
+describe('failed message guide', () => {
+  const found = (query: string) => searchHelp(query).map((result) => result.guide.slug)
+  const guide = helpGuides.find((item) => item.slug === FAILURE_GUIDE_SLUG)!
+  const headingIds = guide.headings.map((heading) => heading.id)
+  const sectionAnchors = failureSections.map((section) => section.anchor)
+
+  it('is a published guide under Grow and fix', () => {
+    expect(guide.topic).toBe('grow-and-fix')
+    expect(guide.status).toBe('published')
+    expect(headingIds).toContain(OTHER_CODE_ANCHOR)
+  })
+
+  it('has a section for every code the dashboard knows, and no section without one', () => {
+    expect(new Set(sectionAnchors).size).toBe(sectionAnchors.length)
+    for (const entry of failureCodes) expect(sectionAnchors, entry.codes.join(',')).toContain(entry.anchor)
+    for (const anchor of sectionAnchors) expect(failureCodes.some((entry) => entry.anchor === anchor), anchor).toBe(true)
+    for (const section of failureSections) expect(headingIds).toContain(section.group)
+    // Section ids never clash with the guide's headings.
+    for (const anchor of sectionAnchors) expect(headingIds).not.toContain(anchor)
+  })
+
+  it('links unknown codes to the other-code heading', () => {
+    expect(failureHelpAnchor('999999')).toBe(OTHER_CODE_ANCHOR)
+  })
+
+  it('is found by a code or a word from the dashboard', () => {
+    expect(found('131049')).toContain(FAILURE_GUIDE_SLUG)
+    expect(found('130472')).toContain(FAILURE_GUIDE_SLUG)
+    expect(found('experiment')).toContain(FAILURE_GUIDE_SLUG)
+    expect(found('not delivered')).toContain(FAILURE_GUIDE_SLUG)
+    expect(searchHelp('131026')[0]?.guide.slug).toBe(FAILURE_GUIDE_SLUG)
+  })
+
+  it('hedges Meta’s rules and never suggests another category for marketing', () => {
+    const text = JSON.stringify(failureSections)
+    expect(text).toMatch(/Under Meta’s current/)
+    expect(text).not.toMatch(/(choose|pick|use|mark|label)[^.]*Utility[^.]*(instead|for marketing)/i)
   })
 })

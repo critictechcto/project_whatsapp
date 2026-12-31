@@ -4,6 +4,8 @@
 // Copy rules: never call the trial free; no prices or trial length here (they come from the API);
 // "Meta Tech Provider" only; Meta's rules hedged.
 
+import { FAILURE_GUIDE_SLUG, failureCodes } from '../../components/app/whatsapp/failureCodes'
+
 export type TopicId = 'get-started' | 'set-up-meta' | 'connect-number' | 'payments' | 'start-messaging' | 'grow-and-fix'
 
 export type HelpTopic = { id: TopicId; title: string }
@@ -343,6 +345,55 @@ export const helpGuides: HelpGuide[] = [
       { id: 'name-and-payments', title: 'Display name and payments' },
       { id: 'sending', title: 'Sending messages' },
       { id: 'next', title: 'Not listed here?' },
+    ],
+  },
+  {
+    slug: FAILURE_GUIDE_SLUG,
+    title: 'Why a WhatsApp message failed',
+    menuTitle: 'Why a message failed',
+    description:
+      'A message shows Not delivered or Not sent? Find its code to see what it means, whether you can send it again and who can fix it.',
+    topic: 'grow-and-fix',
+    keywords: [
+      'failed',
+      'failed message',
+      'not delivered',
+      'undelivered',
+      'not sent',
+      'error',
+      'error code',
+      'code',
+      'reason',
+      'red message',
+      'resend',
+      'experiment',
+      'marketing limit',
+      'per-user limit',
+      'held back',
+      'not on WhatsApp',
+      '24 hours',
+      'opted out',
+      'spam',
+      'blocked',
+      'charged',
+      // Meta's numbered codes from the dashboard's list (one- and two-digit ones only add noise).
+      ...failureCodes
+        .filter((entry) => (entry.outcome ?? 'not_delivered') === 'not_delivered')
+        .flatMap((entry) => entry.codes)
+        .filter((code) => code.length >= 3),
+    ],
+    status: 'published',
+    lastChecked: '2026-12-31',
+    headings: [
+      { id: 'find-your-code', title: 'Find your code' },
+      { id: 'customer', title: 'The customer’s number or phone' },
+      { id: 'marketing-rules', title: 'Meta’s marketing rules' },
+      { id: 'template', title: 'The 24-hour window, the template or the message' },
+      { id: 'your-account', title: 'Your number or account' },
+      { id: 'payment', title: 'Payment at Meta' },
+      { id: 'stopped-by-upchatz', title: 'Stopped by UpChatz' },
+      { id: 'meta-problem', title: 'A temporary problem at Meta' },
+      { id: 'other-code', title: 'Another code, or no code' },
     ],
   },
 ]
