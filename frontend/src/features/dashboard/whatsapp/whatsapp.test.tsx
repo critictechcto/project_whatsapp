@@ -70,6 +70,17 @@ describe('WhatsApp', () => {
     expect(await screen.findByRole('menuitem', { name: 'Retry registration' })).toBeInTheDocument()
   })
 
+  it('offers no Retry registration while the number is still registered', async () => {
+    signIn()
+    const seeded = whatsappState().numbers.find((number) => number.workspace_id === ids.sharmaSweets)!
+    expect(seeded.registration_status).toBe('registered')
+    const { user } = renderDashboard(`/app/w/${ids.sharmaSweets}/whatsapp`)
+
+    await user.click(await screen.findByRole('button', { name: `Actions for ${seeded.display_phone_number}` }))
+    expect(await screen.findByRole('menuitem', { name: 'Refresh from Meta' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Retry registration' })).not.toBeInTheDocument()
+  })
+
   it('connects a number with Embedded Signup and follows setup to completion', async () => {
     signIn()
     const { user } = renderDashboard(`/app/w/${ids.kaveriClinic}/whatsapp`)

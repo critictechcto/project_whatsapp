@@ -41,6 +41,8 @@ describe('failure code list', () => {
       expect(failureCodeInfo(code)?.explanation, code).toMatch(/campaigns (on this (number|account) )?pause/i)
     }
     expect(failureHelpAnchor('131037')).toBe('code-131037')
+    // True whether or not Meta confirmed it: Failed with Retry registration, or contact us.
+    expect(failureCodeInfo('133010')?.explanation).toMatch(/shows it as Failed, retry there; if not, contact us/)
     expect(failureHelpAnchor('131045')).toBe('code-133010')
     // Per-person codes never pause a campaign.
     for (const code of ['131026', '130472', '131049', '131050', '131047']) {

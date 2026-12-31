@@ -130,7 +130,9 @@ export default function MessagingLimit() {
           (133010, 131045), a test number whose display name isn’t approved (131037), or maintenance on the account (131057).
           Customers not sent yet stay in the campaign, and customers whose message failed aren’t sent again. Other running campaigns on the same number, or the
           same account, pause too. Fix the cause, then press <Ui>Resume</Ui> on the campaign: {site.name} never resumes by
-          itself.
+          itself. For a registration problem, {site.name} checks the number with Meta: if Meta confirms it, the number
+          shows <Ui>Failed</Ui> on the WhatsApp page with <Ui>Retry registration</Ui> in its menu. If it still shows
+          <Ui>Registered</Ui>, check it in WhatsApp Manager and contact us at {site.email.support}.
         </p>
       </GuideSection>
 
