@@ -10,6 +10,7 @@ from django.utils import timezone
 from apps.campaigns import services, tasks
 from apps.campaigns.factories import CampaignFactory
 from apps.campaigns.models import Campaign, CampaignRecipient
+from apps.inbox import sending
 from apps.inbox.models import Message
 from apps.inbox.tasks import MAX_SEND_RETRIES, dispatch_message
 from apps.message_templates.factories import MessageTemplateFactory
@@ -22,6 +23,7 @@ from apps.whatsapp.client.errors import (
     TransientError,
 )
 from apps.whatsapp.factories import PhoneNumberFactory
+from apps.whatsapp.models import PhoneNumber
 from common import events
 
 from .conftest import tag_audience
@@ -75,8 +77,9 @@ def started(launched, settings):
 
 
 @pytest.fixture
-def deliver(emit, commit):
-    """Emits a delivery update and runs what it queues on commit (the restriction pause task)."""
+def deliver(emit, commit, fake_graph):
+    """Emits a delivery update and runs what it queues on commit (the restriction pause task, and
+    the whatsapp registration check, which reads the number from the fake Graph API)."""
 
     def _deliver(event) -> None:
         with commit():
@@ -264,6 +267,7 @@ def test_an_error_at_send_pauses_and_resume_sends_only_the_untried(
     assert len(fake_graph.calls_to("send_message")) == 4  # two refused, then the two untried
     assert Message.objects.filter(source="campaign").count() == 4
     assert [r.status for r in recipients(campaign)] == ["failed", "failed", "sent", "sent"]
+    assert len(fake_graph.calls_to("send_message")) == 3  # only the two untried
     assert reload(campaign).status == Status.COMPLETED
 
 
@@ -587,3 +591,52 @@ def test_only_the_failed_campaign_gets_the_nothing_left_note(launched, second_ca
     assert reload(campaign).last_error_code == "131048"
     assert (reload(other).last_error, reload(other).last_error_code) == ("", "")
     assert reload(other).status == Status.RUNNING
+
+
+# --- A number Meta no longer has as registered ------------------------------------------------
+
+
+def test_an_unregistered_number_pauses_shows_retry_and_resume_waits_for_registration(
+    started, commit, fake_graph, pauses, number
+):
+    """133010 at send: the campaign pauses once, the whatsapp app checks the number with Meta and
+    marks it failed (so the WhatsApp page offers Retry registration), and resume is refused with
+    the existing not-registered error until the number is registered again."""
+    fake_graph.add_phone_number(
+        number.waba.waba_id, number.phone_number_id, platform_type="NOT_APPLICABLE"
+    )
+    campaign = started(4)
+    queued = recipients(campaign, RecipientStatus.QUEUED)
+    fake_graph.fail("send_message", PhoneRegistrationError("Not registered", code=133010))
+
+    for recipient in queued:
+        with commit():
+            dispatch_message.apply(args=[str(recipient.message_id)], throw=False)
+
+    campaign = reload(campaign)
+    assert (campaign.status, campaign.last_error_code) == (Status.PAUSED, "133010")
+    assert "Retry registration" in campaign.last_error
+    assert len(pauses) == 1
+    # The second message stopped at UpChatz's own check, before Meta: no second pause or notice.
+    assert len(fake_graph.calls_to("send_message")) == 1
+    codes = [r.error_code for r in recipients(campaign)][:2]
+    assert codes == ["133010", "phone_number_not_registered"]
+    number.refresh_from_db()
+    assert number.registration_status == PhoneNumber.RegistrationStatus.FAILED
+    assert number.last_error_code == 133010
+    assert fake_graph.calls_to("register_phone") == []
+    assert len(fake_graph.calls_to("get_phone_number")) == 1
+    assert [r.status for r in recipients(campaign)] == ["failed", "failed", "pending", "pending"]
+
+    with pytest.raises(sending.PhoneNumberNotRegistered):
+        services.resume(campaign)
+    assert reload(campaign).status == Status.PAUSED
+
+    PhoneNumber.objects.filter(pk=number.pk).update(
+        registration_status=PhoneNumber.RegistrationStatus.REGISTERED
+    )
+    with commit():
+        services.resume(reload(campaign))
+
+    assert [r.status for r in recipients(campaign)] == ["failed", "failed", "sent", "sent"]
+    assert reload(campaign).status == Status.COMPLETED

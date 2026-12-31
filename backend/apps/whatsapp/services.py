@@ -457,6 +457,86 @@ def replace_failed_default(waba: WhatsAppBusinessAccount) -> None:
             set_default_phone_number(live)
 
 
+# --- Numbers Meta no longer has as registered ---------------------------------------------------
+
+# Codes on a failed message after which Meta may no longer have the number as registered: 133010
+# "Phone number not registered on the WhatsApp Business Platform." and 131045 "Message failed to
+# send due to a phone number registration error." (Meta's error code reference). UpChatz's own
+# check stops sends from a number it has as not registered, so these come only while it still has
+# the number as registered. The number is marked failed only when Meta's phone number data agrees,
+# so that "Retry registration" shows on the WhatsApp page; nothing is registered by itself.
+UNREGISTERED_ERROR_CODES = frozenset({"133010", "131045"})
+CLOUD_API_PLATFORM = "CLOUD_API"
+UNREGISTERED_BY_META = (
+    "Meta says this number isn't registered on WhatsApp any more. Choose Retry registration in "
+    "the number's menu to register it again."
+)
+
+
+def _sent_before_registration(stored: Any, attempted_at: datetime) -> bool:
+    """Whether a message sent at ``attempted_at`` predates the number's latest registration call
+    (a late or replayed failure must not undo a registration made since)."""
+    latest = None
+    for value in stored if isinstance(stored, list) else []:
+        try:
+            at = datetime.fromisoformat(value)
+        except (TypeError, ValueError):
+            continue
+        if at.tzinfo is not None and (latest is None or at > latest):
+            latest = at
+    return latest is not None and attempted_at < latest
+
+
+def may_mark_unregistered(phone: PhoneNumber, attempted_at: datetime) -> bool:
+    """Whether a 133010/131045 failure of a message sent at ``attempted_at`` may still mark
+    ``phone`` failed: it is registered (not failed, pending or deregistered), not shared with the
+    WhatsApp Business app, its account is connected, and nothing re-registered it since."""
+    waba = phone.waba
+    return (
+        phone.registration_status == PhoneNumber.RegistrationStatus.REGISTERED
+        and not phone.is_coexistence
+        and waba.status != WhatsAppBusinessAccount.Status.DISCONNECTED
+        and bool(waba.access_token)
+        and not _sent_before_registration(phone.registration_attempts, attempted_at)
+    )
+
+
+def meta_shows_unregistered(phone: PhoneNumber, client: GraphClient | None = None) -> bool:
+    """Ask Meta (one read of the number, no registration call) whether the number is still on the
+    Cloud API. True only when Meta's answer names another platform: a missing field never marks
+    the number. Raises ``GraphAPIError``; the caller leaves the number as it is."""
+    client = client or get_client(phone.waba.access_token)
+    data = client.get_phone_number(phone.phone_number_id)
+    platform = data.get("platform_type") if isinstance(data, Mapping) else None
+    platform = str(platform or "").strip().upper()
+    return bool(platform) and platform != CLOUD_API_PLATFORM
+
+
+def mark_unregistered_by_meta(phone: PhoneNumber, code: str, attempted_at: datetime) -> bool:
+    """Mark ``phone`` failed after Meta confirmed it isn't registered. Conditional and locked, so
+    many failures make one change. Uses no registration attempt. Returns whether it changed."""
+    with transaction.atomic():
+        row = (
+            PhoneNumber.objects.select_for_update(of=("self",))
+            .select_related("waba")
+            .filter(pk=phone.pk)
+            .first()
+        )
+        if row is None or not may_mark_unregistered(row, attempted_at):
+            return False
+        updated = PhoneNumber.objects.filter(
+            pk=row.pk,
+            registration_status=PhoneNumber.RegistrationStatus.REGISTERED,
+            is_coexistence=False,
+        ).update(
+            registration_status=PhoneNumber.RegistrationStatus.FAILED,
+            last_error=UNREGISTERED_BY_META,
+            last_error_code=int(code),
+            updated_at=timezone.now(),
+        )
+    return bool(updated)
+
+
 def sync_phone_number(phone: PhoneNumber, client: GraphClient | None = None) -> PhoneNumber:
     """Copy Meta's details onto ``phone``. Saves only those fields: ``phone`` may have been loaded
     before a disconnect or a default change that a full save would undo."""

@@ -1,7 +1,9 @@
 import logging
 
 from celery import shared_task
+from django.core.cache import cache
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from . import services
 from .client import GraphAPIError, get_client
@@ -216,3 +218,46 @@ def refresh_all_phone_numbers(self) -> int:
         refresh_phone_number.delay(str(phone_pk))
         count += 1
     return count
+
+
+# One check with Meta per number at a time: a campaign batch can fail many messages at once.
+CHECK_REGISTRATION_DEDUPE_SECONDS = 60
+
+
+def check_registration_key(phone_pk) -> str:
+    return f"whatsapp:check-registration:{phone_pk}"
+
+
+@shared_task(bind=True, name="whatsapp.check_number_registration", max_retries=3)
+def check_number_registration(self, phone_pk: str, code: str, attempted_at: str) -> bool:
+    """After a 133010/131045 failure, ask Meta whether the number is still on the Cloud API and
+    mark it failed only if Meta says it isn't (``services.mark_unregistered_by_meta``). Fail safe:
+    a bad input, an error from Meta or an answer without the platform leaves the number as it is.
+    Returns whether the number was marked."""
+    when = parse_datetime(attempted_at)
+    if when is None or code not in services.UNREGISTERED_ERROR_CODES:
+        logger.warning("Ignoring a registration check for %s: bad input", phone_pk)
+        return False
+    phone = PhoneNumber.objects.select_related("waba").filter(pk=phone_pk).first()
+    if phone is None or not services.may_mark_unregistered(phone, when):
+        return False
+    first_try = self.request.retries == 0
+    if first_try and not cache.add(
+        check_registration_key(phone.pk), 1, timeout=CHECK_REGISTRATION_DEDUPE_SECONDS
+    ):
+        return False  # another check of this number is running or just ran
+    try:
+        unregistered = services.meta_shows_unregistered(phone)
+    except GraphAPIError as exc:
+        if exc.retryable and self.request.retries < self.max_retries:
+            raise self.retry(
+                exc=exc, countdown=backoff_seconds(self.request.retries, exc)
+            ) from None
+        logger.info("Couldn't check the registration of number %s: %s", phone.pk, exc)
+        return False
+    if not unregistered:
+        return False
+    marked = services.mark_unregistered_by_meta(phone, code, when)
+    if marked:
+        logger.info("Number %s marked failed: Meta says it isn't registered (%s)", phone.pk, code)
+    return marked

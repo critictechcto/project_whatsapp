@@ -1,0 +1,254 @@
+"""A failed message with 133010 or 131045 marks its number failed, but only after Meta confirms."""
+
+from datetime import timedelta
+
+import pytest
+from django.core.cache import cache
+from django.utils import timezone
+
+from apps.inbox.factories import ConversationFactory, MessageFactory
+from apps.inbox.models import Message
+from apps.whatsapp import services, tasks
+from apps.whatsapp.client.errors import InvalidParameterError, TransientError
+from apps.whatsapp.factories import PhoneNumberFactory
+from apps.whatsapp.models import PhoneNumber, WhatsAppBusinessAccount
+from common import events
+
+pytestmark = pytest.mark.django_db
+
+Registration = PhoneNumber.RegistrationStatus
+
+
+@pytest.fixture(autouse=True)
+def _clear_cache():
+    cache.clear()
+    yield
+    cache.clear()
+
+
+@pytest.fixture
+def phone(workspace, fake_graph):
+    """A registered number that Meta no longer has on the Cloud API."""
+    number = PhoneNumberFactory(workspace=workspace, waba__workspace=workspace)
+    fake_graph.add_phone_number(
+        number.waba.waba_id, number.phone_number_id, platform_type="NOT_APPLICABLE"
+    )
+    return number
+
+
+def failed_message(phone, *, sent_at=None):
+    conversation = ConversationFactory(workspace=phone.workspace, phone_number=phone)
+    return MessageFactory(
+        conversation=conversation, status=Message.Status.FAILED, sent_at=sent_at, wamid=None
+    )
+
+
+def failure(message, code, *, status="failed", workspace_id=None, at=None):
+    return events.MessageDeliveryUpdated(
+        workspace_id=workspace_id or message.workspace_id,
+        message_id=message.pk,
+        conversation_id=message.conversation_id,
+        source="inbox",
+        source_ref="",
+        status=status,
+        error_code=code,
+        occurred_at=at or timezone.now(),
+    )
+
+
+@pytest.fixture
+def report(django_capture_on_commit_callbacks):
+    """Emits the event and runs what it queues on commit (the registration check)."""
+
+    def _report(event) -> None:
+        with django_capture_on_commit_callbacks(execute=True):
+            assert not events.emit(events.message_delivery_updated, event)
+
+    return _report
+
+
+def reload(phone):
+    phone.refresh_from_db()
+    return phone
+
+
+@pytest.mark.parametrize("code", ["133010", "131045"])
+def test_meta_confirms_and_the_number_is_marked_failed(phone, report, fake_graph, code):
+    attempts = list(phone.registration_attempts or [])
+
+    report(failure(failed_message(phone), code))
+
+    phone = reload(phone)
+    assert phone.registration_status == Registration.FAILED
+    assert phone.last_error_code == int(code)
+    assert "Retry registration" in phone.last_error
+    assert len(fake_graph.calls_to("get_phone_number")) == 1
+    # Nothing is registered by itself, and no registration attempt is used.
+    assert fake_graph.calls_to("register_phone") == []
+    assert list(phone.registration_attempts or []) == attempts
+
+
+def test_a_late_webhook_marks_the_number_from_our_send_time(phone, report):
+    message = failed_message(phone, sent_at=timezone.now() - timedelta(minutes=5))
+
+    report(failure(message, "133010", at=timezone.now()))
+
+    assert reload(phone).registration_status == Registration.FAILED
+
+
+@pytest.mark.parametrize("platform", ["CLOUD_API", "cloud_api", "", None])
+def test_nothing_changes_unless_meta_names_another_platform(phone, report, fake_graph, platform):
+    fake_graph.phone_numbers[phone.phone_number_id]["platform_type"] = platform
+
+    report(failure(failed_message(phone), "133010"))
+
+    phone = reload(phone)
+    assert phone.registration_status == Registration.REGISTERED
+    assert phone.last_error_code is None
+
+
+def test_nothing_changes_when_meta_leaves_out_the_platform(phone, report, fake_graph):
+    del fake_graph.phone_numbers[phone.phone_number_id]["platform_type"]
+
+    report(failure(failed_message(phone), "133010"))
+
+    assert reload(phone).registration_status == Registration.REGISTERED
+
+
+def test_an_error_from_meta_leaves_the_number_as_it_is(phone, report, fake_graph):
+    fake_graph.fail("get_phone_number", InvalidParameterError("No such number", code=100))
+
+    report(failure(failed_message(phone), "133010"))
+
+    assert reload(phone).registration_status == Registration.REGISTERED
+
+
+def test_a_temporary_error_from_meta_is_retried(phone, fake_graph):
+    fake_graph.fail("get_phone_number", TransientError("Try later", code=2))
+
+    tasks.check_number_registration.apply(
+        args=[str(phone.pk), "133010", timezone.now().isoformat()], throw=False
+    )
+
+    assert len(fake_graph.calls_to("get_phone_number")) == 2
+    assert reload(phone).registration_status == Registration.FAILED
+
+
+def test_many_failures_make_one_change_and_one_check(phone, report, fake_graph):
+    for _ in range(3):
+        report(failure(failed_message(phone), "133010"))
+    report(failure(failed_message(phone), "131045"))
+
+    phone = reload(phone)
+    assert phone.registration_status == Registration.FAILED
+    assert phone.last_error_code == 133010
+    assert len(fake_graph.calls_to("get_phone_number")) == 1
+
+
+def test_a_failure_from_before_the_last_registration_changes_nothing(phone, report, fake_graph):
+    sent_at = timezone.now() - timedelta(minutes=10)
+    registered_at = timezone.now() - timedelta(minutes=2)
+    PhoneNumber.objects.filter(pk=phone.pk).update(
+        registration_attempts=[registered_at.isoformat()]
+    )
+
+    # Meta's failed status for a message sent before the number was registered again.
+    report(failure(failed_message(phone, sent_at=sent_at), "133010"))
+
+    assert reload(phone).registration_status == Registration.REGISTERED
+    assert fake_graph.calls_to("get_phone_number") == []
+
+
+def test_a_failure_after_the_last_registration_still_counts(phone, report):
+    registered_at = timezone.now() - timedelta(minutes=10)
+    PhoneNumber.objects.filter(pk=phone.pk).update(
+        registration_attempts=["not a date", registered_at.isoformat()]
+    )
+
+    report(failure(failed_message(phone, sent_at=timezone.now()), "133010"))
+
+    assert reload(phone).registration_status == Registration.FAILED
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"registration_status": Registration.FAILED, "last_error_code": 133005},
+        {"registration_status": Registration.PENDING},
+        {"registration_status": Registration.DEREGISTERED},
+        {"is_coexistence": True},
+    ],
+    ids=["failed", "pending", "deregistered", "coexistence"],
+)
+def test_numbers_not_registered_with_us_are_left_alone(phone, report, fake_graph, fields):
+    PhoneNumber.objects.filter(pk=phone.pk).update(**fields)
+
+    report(failure(failed_message(phone), "133010"))
+
+    phone = reload(phone)
+    for name, value in fields.items():
+        assert getattr(phone, name) == value
+    assert fake_graph.calls_to("get_phone_number") == []
+
+
+def test_a_disconnected_account_is_left_alone(phone, report, fake_graph):
+    WhatsAppBusinessAccount.objects.filter(pk=phone.waba_id).update(
+        status=WhatsAppBusinessAccount.Status.DISCONNECTED
+    )
+
+    report(failure(failed_message(phone), "133010"))
+
+    assert reload(phone).registration_status == Registration.REGISTERED
+    assert fake_graph.calls_to("get_phone_number") == []
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["131048", "131026", "131057", "131037", "133005", "phone_number_not_registered", ""],
+)
+def test_other_codes_never_touch_a_healthy_number(phone, report, fake_graph, code):
+    report(failure(failed_message(phone), code))
+
+    assert reload(phone).registration_status == Registration.REGISTERED
+    assert fake_graph.calls_to("get_phone_number") == []
+
+
+def test_a_delivered_status_with_the_code_changes_nothing(phone, report, fake_graph):
+    report(failure(failed_message(phone), "133010", status="delivered"))
+
+    assert reload(phone).registration_status == Registration.REGISTERED
+    assert fake_graph.calls_to("get_phone_number") == []
+
+
+def test_only_the_number_that_sent_it_in_its_own_workspace(
+    phone, report, fake_graph, other_workspace
+):
+    sibling = PhoneNumberFactory(waba=phone.waba)
+    elsewhere = PhoneNumberFactory(workspace=other_workspace, waba__workspace=other_workspace)
+    message = failed_message(phone)
+
+    # An event naming another workspace for this message is ignored.
+    report(failure(message, "133010", workspace_id=other_workspace.pk))
+    assert reload(phone).registration_status == Registration.REGISTERED
+
+    report(failure(message, "133010"))
+
+    assert reload(phone).registration_status == Registration.FAILED
+    assert reload(sibling).registration_status == Registration.REGISTERED
+    assert reload(elsewhere).registration_status == Registration.REGISTERED
+
+
+def test_the_task_ignores_bad_input(phone, fake_graph):
+    assert not tasks.check_number_registration.apply(args=[str(phone.pk), "133010", "x"]).get()
+    assert not tasks.check_number_registration.apply(
+        args=[str(phone.pk), "131048", timezone.now().isoformat()]
+    ).get()
+    assert reload(phone).registration_status == Registration.REGISTERED
+    assert fake_graph.calls_to("get_phone_number") == []
+
+
+def test_the_mark_is_conditional(phone):
+    PhoneNumber.objects.filter(pk=phone.pk).update(registration_status=Registration.PENDING)
+
+    assert not services.mark_unregistered_by_meta(phone, "133010", timezone.now())
+    assert reload(phone).registration_status == Registration.PENDING

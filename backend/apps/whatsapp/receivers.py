@@ -12,9 +12,11 @@ from django.utils import timezone
 from common.events import (
     AccountUpdate,
     BusinessCapabilityUpdate,
+    MessageDeliveryUpdated,
     PhoneNumberQualityUpdate,
     account_updated,
     business_capability_updated,
+    message_delivery_updated,
     phone_number_quality_updated,
 )
 
@@ -22,6 +24,7 @@ from . import limits
 from .models import PhoneNumber, WhatsAppBusinessAccount
 from .services import (
     DISCONNECT_EVENTS,
+    UNREGISTERED_ERROR_CODES,
     digits_only,
     is_irrelevant_disconnect,
     reset_registration,
@@ -175,3 +178,29 @@ def on_account_updated(sender, event: AccountUpdate, **kwargs) -> None:
             is_default=False, updated_at=timezone.now()
         )
         reset_registration(waba)
+
+
+@receiver(message_delivery_updated, dispatch_uid="whatsapp.on_message_delivery_updated")
+def on_message_delivery_updated(sender, event: MessageDeliveryUpdated, **kwargs) -> None:
+    """A message failed with 133010 or 131045: check with Meta whether its sending number is
+    still registered (``tasks.check_number_registration``). Only the number that sent it, in its
+    own workspace; idempotent, as the check changes a number at most once."""
+    code = str(event.error_code or "")
+    if event.status != "failed" or code not in UNREGISTERED_ERROR_CODES:
+        return
+    from apps.inbox.models import Message
+
+    row = (
+        Message.objects.filter(pk=event.message_id, workspace_id=event.workspace_id)
+        .values_list("conversation__phone_number_id", "sent_at")
+        .first()
+    )
+    if row is None or row[0] is None:
+        return
+    phone_pk, sent_at = row
+    # When the failed message was sent: our own send time, else the event's (an error at send).
+    attempted_at = sent_at or event.occurred_at
+    from .tasks import check_number_registration
+
+    args = [str(phone_pk), code, attempted_at.isoformat()]
+    transaction.on_commit(lambda: check_number_registration.delay(*args), robust=True)

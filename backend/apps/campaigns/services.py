@@ -83,12 +83,13 @@ class RestrictionPause:
 
 
 _ACCOUNT_STATUS = "Check the account status in WhatsApp Manager."
-# UpChatz can't register a number again while it still has it as registered (the WhatsApp page
-# offers "Retry registration" only for failed or pending numbers), so the seller checks it at
-# Meta and contacts us.
+# The whatsapp app checks the number with Meta and marks it failed when Meta confirms it isn't
+# registered; the WhatsApp page then offers "Retry registration". Until then (or if Meta's data
+# still shows it registered) the seller checks it at Meta and contacts us.
 _CHECK_REGISTRATION = (
-    "Check the number's status in WhatsApp Manager and contact UpChatz support; we'll help you get "
-    "it sending again."
+    "On the WhatsApp page, if the number shows Failed, open the menu next to it and choose Retry "
+    "registration. If it still shows Registered, check it in WhatsApp Manager and contact "
+    "UpChatz support; we'll help you get it sending again."
 )
 # Never per-person codes (131026, 130472, 131049, 131050, 131047) nor 130497 (the recipient's
 # country): those fail one recipient and the campaign goes on.
