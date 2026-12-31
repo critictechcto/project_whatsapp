@@ -4,7 +4,7 @@ name: Branch tests
 
 on:
   push:
-    branches: [paid-trial, help-centre, template-media, preview-fixes, bug-fixes, worker-recovery, failed-reasons]
+    branches: [paid-trial, help-centre, template-media, preview-fixes, bug-fixes, worker-recovery, failed-reasons, sending-limit]
 
 concurrency:
   group: branch-tests-${{ github.ref }}
