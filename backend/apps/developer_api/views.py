@@ -2,16 +2,20 @@
 activity list and settings (JWT only, admin and owner, checked on the server on every request).
 docs/contracts/developer-api.md."""
 
+import logging
 import time
 import uuid
 
+from django.core.exceptions import PermissionDenied
 from django.db.models import Exists, OuterRef
+from django.http import Http404
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import exceptions, mixins, status
 from rest_framework.decorators import action
 from rest_framework.parsers import JSONParser
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
+from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
 from apps.tenants.models import Membership
@@ -19,7 +23,7 @@ from common.roles import Role
 from common.routers import UUID_LOOKUP_REGEX
 from common.tenancy import WORKSPACE_HEADER, WorkspaceScopedAPIView, WorkspaceScopedGenericViewSet
 
-from . import keys, request_log, services, throttling
+from . import keys, request_log, services
 from .authentication import ApiKeyAuthentication, ApiKeyPrincipal, auth_state
 from .models import DEFAULT_DAILY_LIMIT, MAX_DAILY_LIMIT, ApiKey, ApiRequest
 from .policy import ApiError
@@ -32,6 +36,8 @@ from .serializers import (
     DeveloperMessageAcceptedSerializer,
     DeveloperMessageRequestSerializer,
 )
+
+logger = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 16 * 1024
 NO_STORE = "no-store"
@@ -48,6 +54,21 @@ class RequestTooLarge(ApiError):
     status_code = 413
     default_code = "request_too_large"
     default_detail = f"The request body can be at most {MAX_BODY_BYTES // 1024} KB."
+
+
+class LengthRequired(ApiError):
+    status_code = 411
+    default_code = "length_required"
+    default_detail = "Send a Content-Length header with the request body."
+
+
+class ServerError(ApiError):
+    status_code = 500
+    default_code = "server_error"
+    default_detail = (
+        "Something went wrong on our side. Send the same request again with the same reference; "
+        "it never sends twice."
+    )
 
 
 class JsonOnly(exceptions.UnsupportedMediaType):
@@ -79,6 +100,7 @@ PUBLIC_ERRORS = {
             "`contact_opted_out`, `quota_exceeded`"
         )
     ),
+    411: OpenApiResponse(description="`length_required`"),
     413: OpenApiResponse(description="`request_too_large`"),
     415: OpenApiResponse(description="`unsupported_media_type`"),
     429: OpenApiResponse(description="`throttled` or `daily_limit_reached`; see `Retry-After`"),
@@ -111,20 +133,23 @@ class MessageView(APIView):
         return super().dispatch(request, *args, **kwargs)
 
     def initial(self, request, *args, **kwargs):
-        # Before anything reads the body: a declared size over the limit is never read.
+        # Before anything reads the body: a body without a declared size (chunked) is refused,
+        # and a declared size over the limit is never read.
         django_request = request._request
         size = _declared_size(django_request)
+        if request.method == "POST" and size is None:
+            raise LengthRequired()
         if size is not None and size > MAX_BODY_BYTES:
             raise RequestTooLarge()
-        if len(django_request.body) > MAX_BODY_BYTES:
+        if size and len(django_request.body) > MAX_BODY_BYTES:
             raise RequestTooLarge()
+        # Authentication checks the key, then its per-minute limits, before anything else.
         super().initial(request, *args, **kwargs)
         if WORKSPACE_HEADER in request.headers:
             raise WorkspaceHeaderNotAllowed()
         media_type = (request.content_type or "").split(";", 1)[0].strip().lower()
         if request.method == "POST" and media_type != "application/json":
             raise JsonOnly()
-        throttling.check_key_and_workspace(request.auth)
 
     @extend_schema(
         operation_id="developer_messages_send",
@@ -148,6 +173,16 @@ class MessageView(APIView):
             services.accepted_body(self.result, self.attempt)
         ).data
         return Response(body, status=status.HTTP_202_ACCEPTED)
+
+    def handle_exception(self, exc):
+        """JSON nested too deeply is a 400; any other unexpected error still answers with the
+        envelope, ``X-Request-Id`` and a log row (it is logged, without the key or the body)."""
+        if isinstance(exc, RecursionError):
+            exc = exceptions.ParseError("The JSON is nested too deeply.")
+        elif not isinstance(exc, exceptions.APIException | Http404 | PermissionDenied):
+            logger.exception("Developer API request %s failed", self.request_id)
+            exc = ServerError()
+        return super().handle_exception(exc)
 
     def finalize_response(self, request, response, *args, **kwargs):
         response = super().finalize_response(request, response, *args, **kwargs)
@@ -173,6 +208,27 @@ class MessageView(APIView):
         return response
 
 
+class KeyCreateThrottle(SimpleRateThrottle):
+    """Key creates per workspace (20 an hour): each sends an email to every owner and admin.
+    Fails open if the cache is down (the caller is a signed-in owner or admin)."""
+
+    scope = "developer_api_key_create"
+    default_rate = "20/hour"
+
+    def get_rate(self):
+        return self.THROTTLE_RATES.get(self.scope, self.default_rate)
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {"scope": self.scope, "ident": f"workspace:{view.workspace.pk}"}
+
+    def allow_request(self, request, view):
+        try:
+            return super().allow_request(request, view)
+        except Exception as exc:
+            logger.warning("Developer API key throttle unavailable: %s", type(exc).__name__)
+            return True
+
+
 class NoStoreMixin:
     def finalize_response(self, request, response, *args, **kwargs):
         response = super().finalize_response(request, response, *args, **kwargs)
@@ -191,6 +247,9 @@ class ApiKeyViewSet(NoStoreMixin, WorkspaceScopedGenericViewSet, mixins.ListMode
     write_role = Role.ADMIN
     filter_backends = ()
 
+    def get_throttles(self):
+        return [KeyCreateThrottle()] if self.action == "create" else []
+
     def get_queryset(self):
         membership = Membership.objects.filter(
             workspace_id=OuterRef("workspace_id"), user_id=OuterRef("created_by_id")
@@ -199,7 +258,10 @@ class ApiKeyViewSet(NoStoreMixin, WorkspaceScopedGenericViewSet, mixins.ListMode
             super()
             .get_queryset()
             .select_related("created_by", "cancelled_by")
-            .annotate(created_by_is_member=Exists(membership))
+            .annotate(
+                created_by_is_member=Exists(membership),
+                created_by_is_admin=Exists(membership.filter(role__in=(Role.OWNER, Role.ADMIN))),
+            )
             .order_by("-created_at")
         )
 

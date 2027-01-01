@@ -89,12 +89,10 @@ class ApiKeyAuthentication(BaseAuthentication):
     keyword = b"bearer"
 
     def authenticate(self, request):
+        """The key first: a valid key goes on whatever its IP did (junk keys from a shared IP
+        never block it) and is counted against its per-minute limits straight away, so every
+        later refusal is rate limited too. Only failed lookups meet the failed-key limit per IP."""
         state = auth_state(request)
-        try:
-            throttling.check_ip(request)
-        except throttling.RateLimited:
-            state.reason = "ip_blocked"
-            raise
         parts = get_authorization_header(request).split()
         raw = ""
         if len(parts) == 2 and parts[0].lower() == self.keyword:
@@ -106,16 +104,25 @@ class ApiKeyAuthentication(BaseAuthentication):
             raw = "?"  # some other scheme or shape: not an UpChatz key
         api_key, reason = keys.lookup(raw)
         state.api_key, state.reason = api_key, reason
+        if reason == keys.OK:
+            throttling.check_key_and_workspace(api_key)
+            if key_in_wrong_place(request):
+                raise ApiKeyInWrongPlace()
+            keys.touch_last_used(api_key, state.ip)
+            return ApiKeyPrincipal(api_key), api_key
+
+        try:
+            throttling.check_ip(request)
+        except throttling.RateLimited:
+            if api_key is None:
+                state.reason = "ip_blocked"
+            raise
+        throttling.record_failure(request)
         if key_in_wrong_place(request):
-            if reason != keys.OK:
-                throttling.record_failure(request)
-                state.reason = "key_in_wrong_place" if api_key is None else reason
+            if api_key is None:
+                state.reason = "key_in_wrong_place"
             raise ApiKeyInWrongPlace()
-        if reason != keys.OK:
-            throttling.record_failure(request)
-            raise InvalidApiKey()
-        keys.touch_last_used(api_key, state.ip)
-        return ApiKeyPrincipal(api_key), api_key
+        raise InvalidApiKey()
 
     def authenticate_header(self, request) -> str:
         # Makes DRF answer 401 (not 403) and tells clients how to send the key.

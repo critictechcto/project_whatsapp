@@ -23,7 +23,17 @@ logger = logging.getLogger(__name__)
 
 # Codes logged as one row per key, minute, IP and code (with a count), so a flood can't fill
 # the database: over a limit, or made with a cancelled key.
-GROUPED_CODES = frozenset({"throttled", "daily_limit_reached", "invalid_api_key"})
+GROUPED_CODES = frozenset(
+    {
+        "throttled",
+        "daily_limit_reached",
+        "invalid_api_key",
+        # Refused before the body is looked at: cheap to repeat, so never one row each.
+        "api_key_in_wrong_place",
+        "workspace_header_not_allowed",
+        "unsupported_media_type",
+    }
+)
 # Distinct IPs with their own grouped row per key a minute; more fold into OTHER_IP.
 MAX_GROUP_IPS = 20
 # Distinct IPs with their own platform row a minute; more fold into OTHER_IP.
