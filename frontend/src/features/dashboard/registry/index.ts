@@ -16,6 +16,8 @@ import { nav as catalogNav } from '../catalog/nav'
 import { routes as catalogRoutes } from '../catalog/routes'
 import { nav as contactsNav } from '../contacts/nav'
 import { routes as contactsRoutes } from '../contacts/routes'
+import { nav as developerNav } from '../developer/nav'
+import { routes as developerRoutes } from '../developer/routes'
 import { nav as homeNav } from '../home/nav'
 import { routes as homeRoutes } from '../home/routes'
 import { nav as inboxNav } from '../inbox/nav'
@@ -50,6 +52,7 @@ export const areaRoutes: AreaRoute[] = [
   ...analyticsRoutes,
   ...whatsappRoutes,
   ...teamRoutes,
+  ...developerRoutes,
   ...billingRoutes,
   ...settingsRoutes,
 ]
@@ -68,6 +71,7 @@ export const navItems: NavItem[] = [
   ...analyticsNav,
   ...whatsappNav,
   ...teamNav,
+  ...developerNav,
   ...billingNav,
   ...settingsNav,
 ].sort((a, b) => a.order - b.order)

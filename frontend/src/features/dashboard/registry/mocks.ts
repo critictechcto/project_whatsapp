@@ -9,6 +9,7 @@ import { handlers as billing } from '../billing/mocks'
 import { handlers as campaigns } from '../campaigns/mocks'
 import { handlers as catalog } from '../catalog/mocks'
 import { handlers as contacts } from '../contacts/mocks'
+import { handlers as developer } from '../developer/mocks'
 import { handlers as home } from '../home/mocks'
 import { handlers as inbox } from '../inbox/mocks'
 import { handlers as offers } from '../offers/mocks'
@@ -35,6 +36,7 @@ export const areaMockHandlers: HttpHandler[] = [
   ...analytics,
   ...whatsapp,
   ...team,
+  ...developer,
   ...billing,
   ...settings,
 ]
