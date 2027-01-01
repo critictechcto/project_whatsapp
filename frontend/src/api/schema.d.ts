@@ -1400,6 +1400,75 @@ export interface paths {
         patch: operations["contacts_tags_partial_update"];
         trace?: never;
     };
+    "/api/v1/developer/keys/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The workspace's API keys (admin and owner). Create shows the full key once. */
+        get: operations["developer_keys_list"];
+        put?: never;
+        /** @description Create a key. The response's `key` is the only time the full key is shown. 409 `api_key_limit` at 10 active keys. */
+        post: operations["developer_keys_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/developer/keys/{id}/cancel/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Cancel the key now. Cancelling a cancelled key changes nothing. */
+        post: operations["developer_keys_cancel_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/developer/messages/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Send one approved WhatsApp template to one person, from your server only (`Authorization: Bearer upc_live_…`). Accepted means queued, not delivered. The same `reference` with the same body returns the first result (`replayed: true`) and sends nothing; with a different body it is a 409 `reference_conflict`. */
+        post: operations["developer_messages_send"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/developer/requests/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Requests made with the workspace's keys, newest first (admin and owner). */
+        get: operations["developer_requests_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/inbox/conversations/": {
         parameters: {
             query?: never;
@@ -3583,6 +3652,149 @@ export interface components {
             /** Format: int64 */
             bill_paise?: number | null;
         };
+        DeveloperApiKey: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly name: string;
+            readonly prefix: string;
+            readonly status: components["schemas"]["DeveloperApiKeyStatusEnum"];
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly created_by_name: string;
+            readonly created_by_is_member: boolean;
+            /** Format: date-time */
+            readonly last_used_at: string | null;
+            /** Format: date-time */
+            readonly cancelled_at: string | null;
+            readonly cancelled_by_name: string;
+        };
+        DeveloperApiKeyCreateRequest: {
+            /** @description Where the key is used, e.g. Website. */
+            name: string;
+        };
+        DeveloperApiKeyCreated: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly name: string;
+            readonly prefix: string;
+            readonly status: components["schemas"]["DeveloperApiKeyStatusEnum"];
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly created_by_name: string;
+            readonly created_by_is_member: boolean;
+            /** Format: date-time */
+            readonly last_used_at: string | null;
+            /** Format: date-time */
+            readonly cancelled_at: string | null;
+            readonly cancelled_by_name: string;
+            /** @description The full key. Returned only in this response; UpChatz can't show it again. */
+            readonly key: string;
+        };
+        /**
+         * @description * `active` - active
+         *     * `cancelled` - cancelled
+         * @enum {string}
+         */
+        DeveloperApiKeyStatusEnum: "active" | "cancelled";
+        DeveloperApiRequest: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly reference: string;
+            readonly key_name: string;
+            readonly phone_masked: string;
+            readonly template_name: string;
+            readonly template_language: string;
+            readonly template_category: string;
+            readonly outcome: components["schemas"]["DeveloperApiRequestOutcomeEnum"];
+            readonly status: components["schemas"]["DeveloperApiRequestStatusEnum"];
+            readonly error_code: string;
+            readonly error_message: string;
+            /** Format: uuid */
+            readonly message_id: string | null;
+        };
+        /**
+         * @description * `accepted` - Accepted
+         *     * `refused` - Refused
+         * @enum {string}
+         */
+        DeveloperApiRequestOutcomeEnum: "accepted" | "refused";
+        /**
+         * @description * `refused` - refused
+         *     * `queued` - queued
+         *     * `sending` - sending
+         *     * `sent` - sent
+         *     * `delivered` - delivered
+         *     * `read` - read
+         *     * `failed` - failed
+         * @enum {string}
+         */
+        DeveloperApiRequestStatusEnum: "refused" | "queued" | "sending" | "sent" | "delivered" | "read" | "failed";
+        DeveloperMessageAccepted: {
+            /** Format: uuid */
+            id: string;
+            reference: string;
+            readonly status: components["schemas"]["DeveloperMessageAcceptedStatusEnum"];
+            readonly message_status: components["schemas"]["DeveloperMessageStatusEnum"];
+            phone: string;
+            readonly template: components["schemas"]["DeveloperMessageTemplate"];
+            /** Format: date-time */
+            created_at: string;
+            replayed: boolean;
+        };
+        /**
+         * @description * `accepted` - accepted
+         * @enum {string}
+         */
+        DeveloperMessageAcceptedStatusEnum: "accepted";
+        DeveloperMessageRequestRequest: {
+            /** @description The person's WhatsApp number in E.164, e.g. +919876543210. */
+            phone: string;
+            /**
+             * @description Used for a new contact, or one without a name. Never overwrites a name.
+             * @default
+             */
+            name: string;
+            /** @description The approved template's name. */
+            template: string;
+            /**
+             * @description The template's language code; needed when the name has several languages.
+             * @default
+             */
+            language: string;
+            /** @description Body values {{1}}, {{2}}... in order. */
+            values?: string[];
+            /** @description Must be true: the person agreed to get WhatsApp messages from the business. */
+            whatsapp_permission?: boolean | null;
+            /**
+             * @description The person agreed to offers and promotions. Required for marketing templates.
+             * @default false
+             */
+            marketing_permission: boolean;
+            /** @description Your own id for this message (letters, digits, . _ - :). Sending the same reference again never sends a second message. */
+            reference: string;
+            /**
+             * @description Your business number to send from, in E.164. Default: the default number.
+             * @default
+             */
+            from_number: string;
+        };
+        /**
+         * @description * `queued` - queued
+         *     * `sending` - sending
+         *     * `sent` - sent
+         *     * `delivered` - delivered
+         *     * `read` - read
+         *     * `failed` - failed
+         * @enum {string}
+         */
+        DeveloperMessageStatusEnum: "queued" | "sending" | "sent" | "delivered" | "read" | "failed";
+        DeveloperMessageTemplate: {
+            name: string;
+            language: string;
+            category: string;
+        };
         EmailVerifyRequest: {
             token: string;
         };
@@ -5091,6 +5303,19 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["ConversationNote"][];
+        };
+        PaginatedDeveloperApiRequestList: {
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?cursor=cD00ODY%3D"
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?cursor=cj0xJnA9NDg3
+             */
+            previous?: string | null;
+            results: components["schemas"]["DeveloperApiRequest"][];
         };
         PaginatedFlowList: {
             /**
@@ -9544,6 +9769,169 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Tag"];
+                };
+            };
+        };
+    };
+    developer_keys_list: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeveloperApiKey"][];
+                };
+            };
+        };
+    };
+    developer_keys_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeveloperApiKeyCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["DeveloperApiKeyCreateRequest"];
+                "multipart/form-data": components["schemas"]["DeveloperApiKeyCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeveloperApiKeyCreated"];
+                };
+            };
+        };
+    };
+    developer_keys_cancel_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeveloperApiKey"];
+                };
+            };
+        };
+    };
+    developer_messages_send: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeveloperMessageRequestRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeveloperMessageAccepted"];
+                };
+            };
+            /** @description `invalid`, `invalid_phone`, `permission_required`, `marketing_permission_required`, `workspace_header_not_allowed`, `language_required`, `template_category_not_supported`, `template_not_supported`, `wrong_value_count` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `invalid_api_key` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `template_not_found`, `phone_number_not_found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `reference_conflict`, `trial_required`, `plan_ended`, `feature_not_available`, `template_not_approved`, `whatsapp_not_connected`, `phone_number_not_registered`, `contact_opted_out`, `quota_exceeded` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `throttled`; wait `Retry-After` seconds */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    developer_requests_list: {
+        parameters: {
+            query?: {
+                /** @description The pagination cursor value. */
+                cursor?: string;
+                /** @description Only these. */
+                outcome?: "accepted" | "refused";
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Only this reference. */
+                reference?: string;
+            };
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedDeveloperApiRequestList"];
                 };
             };
         };

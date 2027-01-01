@@ -3683,6 +3683,183 @@ paths:
       responses:
         '204':
           description: No response body
+  /api/v1/developer/keys/:
+    get:
+      operationId: developer_keys_list
+      description: The workspace's API keys (admin and owner). Create shows the full
+        key once.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      tags:
+      - developer
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DeveloperApiKey'
+          description: ''
+    post:
+      operationId: developer_keys_create
+      description: Create a key. The response's `key` is the only time the full key
+        is shown. 409 `api_key_limit` at 10 active keys.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      tags:
+      - developer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeveloperApiKeyCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DeveloperApiKeyCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DeveloperApiKeyCreateRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeveloperApiKeyCreated'
+          description: ''
+  /api/v1/developer/keys/{id}/cancel/:
+    post:
+      operationId: developer_keys_cancel_create
+      description: Cancel the key now. Cancelling a cancelled key changes nothing.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9a-fA-F-]{36}$
+        required: true
+      tags:
+      - developer
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeveloperApiKey'
+          description: ''
+  /api/v1/developer/messages/:
+    post:
+      operationId: developer_messages_send
+      description: 'Send one approved WhatsApp template to one person, from your server
+        only (`Authorization: Bearer upc_live_…`). Accepted means queued, not delivered.
+        The same `reference` with the same body returns the first result (`replayed:
+        true`) and sends nothing; with a different body it is a 409 `reference_conflict`.'
+      tags:
+      - developer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeveloperMessageRequestRequest'
+        required: true
+      security:
+      - upchatzApiKey: []
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeveloperMessageAccepted'
+          description: ''
+        '400':
+          description: '`invalid`, `invalid_phone`, `permission_required`, `marketing_permission_required`,
+            `workspace_header_not_allowed`, `language_required`, `template_category_not_supported`,
+            `template_not_supported`, `wrong_value_count`'
+        '401':
+          description: '`invalid_api_key`'
+        '404':
+          description: '`template_not_found`, `phone_number_not_found`'
+        '409':
+          description: '`reference_conflict`, `trial_required`, `plan_ended`, `feature_not_available`,
+            `template_not_approved`, `whatsapp_not_connected`, `phone_number_not_registered`,
+            `contact_opted_out`, `quota_exceeded`'
+        '429':
+          description: '`throttled`; wait `Retry-After` seconds'
+  /api/v1/developer/requests/:
+    get:
+      operationId: developer_requests_list
+      description: Requests made with the workspace's keys, newest first (admin and
+        owner).
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - name: cursor
+        required: false
+        in: query
+        description: The pagination cursor value.
+        schema:
+          type: string
+      - in: query
+        name: outcome
+        schema:
+          type: string
+          enum:
+          - accepted
+          - refused
+        description: Only these.
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: reference
+        schema:
+          type: string
+        description: Only this reference.
+      tags:
+      - developer
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedDeveloperApiRequestList'
+          description: ''
   /api/v1/inbox/conversations/:
     get:
       operationId: inbox_conversations_list
@@ -9274,6 +9451,350 @@ components:
       required:
       - code
       - phone
+    DeveloperApiKey:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        prefix:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/DeveloperApiKeyStatusEnum'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        created_by_name:
+          type: string
+          readOnly: true
+        created_by_is_member:
+          type: boolean
+          readOnly: true
+        last_used_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        cancelled_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        cancelled_by_name:
+          type: string
+          readOnly: true
+      required:
+      - cancelled_at
+      - cancelled_by_name
+      - created_at
+      - created_by_is_member
+      - created_by_name
+      - id
+      - last_used_at
+      - name
+      - prefix
+      - status
+    DeveloperApiKeyCreateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Where the key is used, e.g. Website.
+          maxLength: 80
+      required:
+      - name
+    DeveloperApiKeyCreated:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        prefix:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/DeveloperApiKeyStatusEnum'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        created_by_name:
+          type: string
+          readOnly: true
+        created_by_is_member:
+          type: boolean
+          readOnly: true
+        last_used_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        cancelled_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        cancelled_by_name:
+          type: string
+          readOnly: true
+        key:
+          type: string
+          description: The full key. Returned only in this response; UpChatz can't
+            show it again.
+          readOnly: true
+      required:
+      - cancelled_at
+      - cancelled_by_name
+      - created_at
+      - created_by_is_member
+      - created_by_name
+      - id
+      - key
+      - last_used_at
+      - name
+      - prefix
+      - status
+    DeveloperApiKeyStatusEnum:
+      enum:
+      - active
+      - cancelled
+      type: string
+      description: |-
+        * `active` - active
+        * `cancelled` - cancelled
+    DeveloperApiRequest:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        reference:
+          type: string
+          readOnly: true
+        key_name:
+          type: string
+          readOnly: true
+        phone_masked:
+          type: string
+          readOnly: true
+        template_name:
+          type: string
+          readOnly: true
+        template_language:
+          type: string
+          readOnly: true
+        template_category:
+          type: string
+          readOnly: true
+        outcome:
+          allOf:
+          - $ref: '#/components/schemas/DeveloperApiRequestOutcomeEnum'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/DeveloperApiRequestStatusEnum'
+          readOnly: true
+        error_code:
+          type: string
+          readOnly: true
+        error_message:
+          type: string
+          readOnly: true
+        message_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+      required:
+      - created_at
+      - error_code
+      - error_message
+      - id
+      - key_name
+      - message_id
+      - outcome
+      - phone_masked
+      - reference
+      - status
+      - template_category
+      - template_language
+      - template_name
+    DeveloperApiRequestOutcomeEnum:
+      enum:
+      - accepted
+      - refused
+      type: string
+      description: |-
+        * `accepted` - Accepted
+        * `refused` - Refused
+    DeveloperApiRequestStatusEnum:
+      enum:
+      - refused
+      - queued
+      - sending
+      - sent
+      - delivered
+      - read
+      - failed
+      type: string
+      description: |-
+        * `refused` - refused
+        * `queued` - queued
+        * `sending` - sending
+        * `sent` - sent
+        * `delivered` - delivered
+        * `read` - read
+        * `failed` - failed
+    DeveloperMessageAccepted:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          type: string
+        status:
+          allOf:
+          - $ref: '#/components/schemas/DeveloperMessageAcceptedStatusEnum'
+          readOnly: true
+        message_status:
+          allOf:
+          - $ref: '#/components/schemas/DeveloperMessageStatusEnum'
+          readOnly: true
+        phone:
+          type: string
+        template:
+          allOf:
+          - $ref: '#/components/schemas/DeveloperMessageTemplate'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+        replayed:
+          type: boolean
+      required:
+      - created_at
+      - id
+      - message_status
+      - phone
+      - reference
+      - replayed
+      - status
+      - template
+    DeveloperMessageAcceptedStatusEnum:
+      enum:
+      - accepted
+      type: string
+      description: '* `accepted` - accepted'
+    DeveloperMessageRequestRequest:
+      type: object
+      properties:
+        phone:
+          type: string
+          minLength: 1
+          description: The person's WhatsApp number in E.164, e.g. +919876543210.
+          maxLength: 20
+        name:
+          type: string
+          default: ''
+          description: Used for a new contact, or one without a name. Never overwrites
+            a name.
+          maxLength: 255
+        template:
+          type: string
+          minLength: 1
+          description: The approved template's name.
+          maxLength: 512
+        language:
+          type: string
+          default: ''
+          description: The template's language code; needed when the name has several
+            languages.
+          maxLength: 16
+        values:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 1024
+          description: Body values {{1}}, {{2}}... in order.
+          maxItems: 50
+        whatsapp_permission:
+          type: boolean
+          nullable: true
+          description: 'Must be true: the person agreed to get WhatsApp messages from
+            the business.'
+        marketing_permission:
+          type: boolean
+          default: false
+          description: The person agreed to offers and promotions. Required for marketing
+            templates.
+        reference:
+          type: string
+          minLength: 1
+          description: Your own id for this message (letters, digits, . _ - :). Sending
+            the same reference again never sends a second message.
+          maxLength: 100
+          pattern: ^[A-Za-z0-9._:-]{1,100}$
+        from_number:
+          type: string
+          default: ''
+          description: 'Your business number to send from, in E.164. Default: the
+            default number.'
+          maxLength: 20
+      required:
+      - phone
+      - reference
+      - template
+    DeveloperMessageStatusEnum:
+      enum:
+      - queued
+      - sending
+      - sent
+      - delivered
+      - read
+      - failed
+      type: string
+      description: |-
+        * `queued` - queued
+        * `sending` - sending
+        * `sent` - sent
+        * `delivered` - delivered
+        * `read` - read
+        * `failed` - failed
+    DeveloperMessageTemplate:
+      type: object
+      properties:
+        name:
+          type: string
+        language:
+          type: string
+        category:
+          type: string
+      required:
+      - category
+      - language
+      - name
     EmailVerifyRequest:
       type: object
       properties:
@@ -12712,6 +13233,25 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ConversationNote'
+    PaginatedDeveloperApiRequestList:
+      type: object
+      required:
+      - results
+      properties:
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?cursor=cD00ODY%3D"
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?cursor=cj0xJnA9NDg3
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeveloperApiRequest'
     PaginatedFlowList:
       type: object
       required:
@@ -15761,3 +16301,8 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    upchatzApiKey:
+      type: http
+      scheme: bearer
+      description: An UpChatz API key (`upc_live_…`), created on the API page of the
+        dashboard. Server to server only.
