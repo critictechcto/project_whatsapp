@@ -5,7 +5,6 @@ import hmac
 import secrets
 from dataclasses import dataclass
 from datetime import timedelta
-from functools import partial
 
 from django.db import transaction
 from django.db.models import Q
@@ -102,18 +101,20 @@ def _notify(api_key: ApiKey, action: str, actor, at) -> None:
     recipients = Membership.objects.filter(
         workspace_id=api_key.workspace_id, role__in=(Role.OWNER, Role.ADMIN)
     ).values_list("user_id", flat=True)
+    actor_id = str(actor.pk) if actor is not None else None
     for user_id in recipients:
-        transaction.on_commit(
-            partial(
-                send_key_notice.delay,
+        # A plain function (not a partial): Django names a failing robust callback by its
+        # __qualname__ when it logs the error.
+        def queue_notice(recipient_id=str(user_id)):
+            send_key_notice.delay(
                 key_id=str(api_key.pk),
                 action=action,
-                actor_id=str(actor.pk) if actor is not None else None,
-                recipient_id=str(user_id),
+                actor_id=actor_id,
+                recipient_id=recipient_id,
                 at=at.isoformat(),
-            ),
-            robust=True,
-        )
+            )
+
+        transaction.on_commit(queue_notice, robust=True)
 
 
 def lookup(raw: str) -> tuple[ApiKey | None, str]:

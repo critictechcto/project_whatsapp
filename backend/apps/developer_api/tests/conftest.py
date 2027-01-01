@@ -74,6 +74,13 @@ def error(response) -> dict:
     return response.json()["error"]
 
 
+def details(response) -> dict:
+    """The error's details without ``request_id``, which every developer API error carries."""
+    found = dict(error(response)["details"] or {})
+    assert found.pop("request_id") == response.headers["X-Request-Id"]
+    return found
+
+
 def set_status(workspace, status: str) -> None:
     subscription = billing_services.get_subscription(workspace)
     Subscription.objects.filter(pk=subscription.pk).update(status=status)

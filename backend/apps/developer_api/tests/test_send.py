@@ -11,7 +11,7 @@ from apps.message_templates.models import MessageTemplate
 from apps.tenants.factories import WorkspaceFactory
 from apps.whatsapp.factories import PhoneNumberFactory
 
-from .conftest import PHONE, URL, error, payload, set_plan, set_status
+from .conftest import PHONE, URL, details, error, payload, set_plan, set_status
 
 pytestmark = pytest.mark.django_db
 
@@ -123,7 +123,7 @@ def test_template_in_the_wrong_language(api, template):
     response = send(api, language="hi")
     assert response.status_code == 404
     assert error(response)["code"] == "template_not_found"
-    assert error(response)["details"] == {"languages": ["en"]}
+    assert details(response) == {"languages": ["en"]}
 
 
 def test_unknown_template(api, template):
@@ -143,7 +143,7 @@ def test_a_name_in_several_languages_needs_the_language(api, number, template):
     response = send(api)
     assert response.status_code == 400
     assert error(response)["code"] == "language_required"
-    assert error(response)["details"] == {"languages": ["en", "hi"]}
+    assert details(response) == {"languages": ["en", "hi"]}
     assert send(api, language="hi").status_code == 202
 
 
@@ -152,7 +152,7 @@ def test_wrong_value_count(api, template, values):
     response = send(api, values=values)
     assert response.status_code == 400
     assert error(response)["code"] == "wrong_value_count"
-    assert error(response)["details"] == {"expected": 2, "given": len(values)}
+    assert details(response) == {"expected": 2, "given": len(values)}
 
 
 @pytest.mark.parametrize("value", ["two\nlines", "tab\there", "five     spaces", "   "])
@@ -292,7 +292,7 @@ def test_marketing_needs_campaigns(api, workspace, number):
     response = send(api, template="offer", marketing_permission=True)
     assert response.status_code == 409
     assert error(response)["code"] == "feature_not_available"
-    assert error(response)["details"] == {"feature": "campaigns"}
+    assert details(response) == {"feature": "campaigns"}
 
     set_plan(workspace, "marketer")
     assert send(api, template="offer", marketing_permission=True).status_code == 202
@@ -351,7 +351,9 @@ def test_new_contacts_respect_the_plan_limit(api, workspace, template):
 
 
 @pytest.mark.parametrize("marketing", [False, True])
-def test_opted_out_people_get_nothing_and_stay_opted_out(api, workspace, number, marketing):
+def test_opted_out_people_get_nothing_and_stay_opted_out(
+    api, workspace, number, template, marketing
+):
     _marketing(number)
     contact = ContactFactory(workspace=workspace, phone_e164=PHONE)
     contact_services.record_opt_out(contact, source=ConsentEvent.Source.WHATSAPP_KEYWORD)
