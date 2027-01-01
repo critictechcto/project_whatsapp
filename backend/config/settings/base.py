@@ -334,6 +334,10 @@ CORS_ALLOW_CREDENTIALS = True
 # No CORS on the public developer API: it is called server to server with a secret key, never
 # from a browser (docs/contracts/developer-api.md).
 CORS_URLS_REGEX = r"^(?!/api/v1/developer/messages).*$"
+# The header that carries the caller's real IP, set by a trusted proxy in front of the app.
+# Empty = REMOTE_ADDR. Only production sets it (App Platform's do-connecting-ip): elsewhere a
+# client could send it. apps.developer_api.client_ip never reads X-Forwarded-For.
+CLIENT_IP_HEADER = ""
 # The dashboard names CSV downloads (analytics export) from this header on cross-origin setups.
 CORS_EXPOSE_HEADERS = ("content-disposition",)
 

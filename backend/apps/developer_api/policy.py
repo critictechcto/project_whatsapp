@@ -137,6 +137,9 @@ def _variable_count(text: Any) -> int:
     return variable_count(text if isinstance(text, str) else "")
 
 
+_HEADER_FILES = {"IMAGE": "a picture", "VIDEO": "a video", "DOCUMENT": "a document"}
+
+
 def shape_problem(template: MessageTemplate) -> str | None:
     """Why the API (body values only in v1) can't send ``template``, or None."""
     if problem := template_services.send_problem(template):
@@ -145,9 +148,9 @@ def shape_problem(template: MessageTemplate) -> str | None:
     header = components.get("HEADER")
     if header is not None:
         header_format = str(header.get("format") or "TEXT").upper()
-        if header_format in ("IMAGE", "VIDEO", "DOCUMENT"):
+        if header_format in _HEADER_FILES:
             return (
-                f"This template's header needs a {header_format.lower()} file, which the API "
+                f"This template's header needs {_HEADER_FILES[header_format]}, which the API "
                 "can't send yet. Use a template with a text header or no header."
             )
         if header_format == "TEXT" and _variable_count(header.get("text")):

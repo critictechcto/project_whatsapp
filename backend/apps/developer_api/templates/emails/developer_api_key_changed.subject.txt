@@ -1,0 +1,1 @@
+{% autoescape off %}API key {% if action == "cancelled" %}cancelled{% else %}created{% endif %} for {{ workspace }}{% endautoescape %}

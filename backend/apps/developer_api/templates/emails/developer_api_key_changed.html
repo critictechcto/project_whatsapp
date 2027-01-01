@@ -1,0 +1,22 @@
+{% extends "emails/base.html" %}
+{% block title %}API key {% if action == "cancelled" %}cancelled{% else %}created{% endif %} for {{ workspace }}{% endblock %}
+{% block preheader %}Check that this change to your API keys was expected.{% endblock %}
+{% block content %}
+<h1 style="margin:0 0 16px 0;font-size:22px;line-height:30px;color:#16181d;">API key {% if action == "cancelled" %}cancelled{% else %}created{% endif %}</h1>
+<p style="margin:0 0 16px 0;">An API key of <strong>{{ workspace }}</strong> on {{ brand }} was {% if action == "cancelled" %}cancelled{% else %}created{% endif %}. API keys let your own systems, such as your website, send WhatsApp messages through {{ brand }}.</p>
+<p style="margin:0 0 16px 0;">
+Key name: <strong>{{ key_name }}</strong><br>
+Key starts with: {{ key_prefix }}<br>
+{% if actor_email %}{% if action == "cancelled" %}Cancelled{% else %}Created{% endif %} by: <strong>{% if actor_name %}{{ actor_name }} ({{ actor_email }}){% else %}{{ actor_email }}{% endif %}</strong><br>
+{% endif %}When: {{ changed_at }}</p>
+<p style="margin:0 0 16px 0;">If you expected this, there is nothing to do.</p>
+<p style="margin:0 0 8px 0;"><strong>If you didn't expect this:</strong></p>
+<ol style="margin:0;padding:0 0 0 20px;">
+<li style="margin:0 0 8px 0;">Open the API page and cancel any key you don't recognise.</li>
+<li style="margin:0 0 8px 0;">Check the activity list there for messages you didn't send, and the IP addresses they came from.</li>
+<li style="margin:0;">Ask the person named above to change their {{ brand }} password, and check who is an owner or admin on the Team page.</li>
+</ol>
+{% include "emails/_button.html" with url=link label="Open the API page" %}
+<p style="margin:0;color:#5f636b;">We never email API keys. Reply to this email if you need help.</p>
+{% endblock %}
+{% block reason %}{{ email }} is an owner or admin of a {{ brand }} workspace{% endblock %}

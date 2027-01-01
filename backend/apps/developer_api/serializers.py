@@ -1,4 +1,5 @@
 import re
+import unicodedata
 
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -6,7 +7,7 @@ from rest_framework import serializers
 from apps.inbox.models import Message
 from common.phone import InvalidPhoneNumber, normalize_e164
 
-from .models import ApiKey, ApiRequest
+from .models import MAX_DAILY_LIMIT, ApiKey, ApiRequest
 from .policy import ApiError
 from .schema_enums import (
     DEVELOPER_API_KEY_STATUSES,
@@ -18,6 +19,8 @@ E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
 REFERENCE_RE = r"^[A-Za-z0-9._:-]{1,100}$"
 MAX_VALUES = 50
 MAX_VALUE_LENGTH = 1024
+# Bidirectional overrides and isolates: they can make text read differently from what it is.
+_BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
 class InvalidPhone(ApiError):
@@ -53,6 +56,20 @@ def e164(value: str, field: str) -> str:
     return value
 
 
+def has_control_characters(value: str) -> bool:
+    """Control characters, line or paragraph separators and bidirectional controls. The joiners
+    Indian scripts and emoji need (format characters such as U+200D) are allowed."""
+    return any(
+        unicodedata.category(char) in ("Cc", "Zl", "Zp") or char in _BIDI_CONTROLS for char in value
+    )
+
+
+def plain_text(value: str) -> str:
+    if has_control_characters(value):
+        raise serializers.ValidationError("Remove line breaks, tabs and other control characters.")
+    return value
+
+
 # --- Public API ---------------------------------------------------------------------------------
 
 
@@ -80,7 +97,7 @@ class DeveloperMessageRequestSerializer(serializers.Serializer):
         max_length=MAX_VALUES,
         required=False,
         default=list,
-        help_text="Body values {{1}}, {{2}}... in order.",
+        help_text="Body values {{1}}, {{2}}... in order. Plain text.",
     )
     whatsapp_permission = serializers.BooleanField(
         required=False,
@@ -97,8 +114,8 @@ class DeveloperMessageRequestSerializer(serializers.Serializer):
         REFERENCE_RE,
         max_length=100,
         help_text=(
-            "Your own id for this message (letters, digits, . _ - :). Sending the same "
-            "reference again never sends a second message."
+            "Your own id for this message (letters, digits, . _ - :). The same reference is "
+            "never sent twice within 12 months."
         ),
     )
     from_number = serializers.CharField(
@@ -109,11 +126,33 @@ class DeveloperMessageRequestSerializer(serializers.Serializer):
         help_text="Your business number to send from, in E.164. Default: the default number.",
     )
 
+    def to_internal_value(self, data):
+        if not isinstance(data, dict):
+            raise serializers.ValidationError({"non_field_errors": ["Send a JSON object."]})
+        unknown = sorted(str(key)[:50] for key in data if key not in self.fields)
+        if unknown:
+            raise serializers.ValidationError({key: ["Unknown field."] for key in unknown[:10]})
+        for name in ("whatsapp_permission", "marketing_permission"):
+            if name in data and not isinstance(data[name], bool):
+                if name == "whatsapp_permission":
+                    raise PermissionRequired()
+                raise serializers.ValidationError({name: ["Send true or false."]})
+        return super().to_internal_value(data)
+
     def validate_phone(self, value: str) -> str:
         return e164(value, "phone")
 
     def validate_from_number(self, value: str) -> str:
         return e164(value, "from_number") if value else ""
+
+    def validate_name(self, value: str) -> str:
+        return plain_text(value)
+
+    def validate_template(self, value: str) -> str:
+        return plain_text(value)
+
+    def validate_language(self, value: str) -> str:
+        return plain_text(value)
 
     def validate_whatsapp_permission(self, value):
         if value is not True:
@@ -124,10 +163,10 @@ class DeveloperMessageRequestSerializer(serializers.Serializer):
         for position, value in enumerate(values, start=1):
             if not value.strip():
                 raise serializers.ValidationError(f"Value {position} is empty.")
-            if "\n" in value or "\r" in value or "\t" in value:
+            if has_control_characters(value):
                 raise serializers.ValidationError(
-                    f"Value {position} has a new line or a tab, which WhatsApp doesn't allow "
-                    "in template values."
+                    f"Value {position} has a new line, a tab or another control character, "
+                    "which WhatsApp doesn't allow in template values."
                 )
             if "     " in value:
                 raise serializers.ValidationError(
@@ -140,38 +179,23 @@ class DeveloperMessageRequestSerializer(serializers.Serializer):
 class DeveloperMessageTemplateSerializer(serializers.Serializer):
     name = serializers.CharField()
     language = serializers.CharField()
-    category = serializers.CharField()
+    category = serializers.CharField(allow_null=True)
 
 
 class DeveloperMessageAcceptedSerializer(serializers.Serializer):
-    id = serializers.UUIDField(source="request.id")
-    reference = serializers.CharField(source="request.reference")
-    status = serializers.SerializerMethodField()
-    message_status = serializers.SerializerMethodField()
-    phone = serializers.CharField(source="request.phone_e164")
-    template = serializers.SerializerMethodField()
-    created_at = serializers.DateTimeField(source="request.created_at")
+    id = serializers.UUIDField(help_text="This request's id (also X-Request-Id of the first).")
+    reference = serializers.CharField()
+    status = serializers.ChoiceField(choices=["accepted"])
+    message_id = serializers.UUIDField(allow_null=True)
+    message_status = serializers.ChoiceField(
+        choices=DEVELOPER_MESSAGE_STATUSES,
+        allow_null=True,
+        help_text="Queued means accepted, not delivered. Null once the message is deleted.",
+    )
+    phone = serializers.CharField()
+    template = DeveloperMessageTemplateSerializer()
+    created_at = serializers.DateTimeField()
     replayed = serializers.BooleanField()
-
-    @extend_schema_field(serializers.ChoiceField(choices=["accepted"]))
-    def get_status(self, result) -> str:
-        return "accepted"
-
-    @extend_schema_field(serializers.ChoiceField(choices=DEVELOPER_MESSAGE_STATUSES))
-    def get_message_status(self, result) -> str:
-        message = result.request.message
-        return message.status if message is not None else Message.Status.QUEUED
-
-    @extend_schema_field(DeveloperMessageTemplateSerializer)
-    def get_template(self, result) -> dict:
-        row = result.request
-        return DeveloperMessageTemplateSerializer(
-            {
-                "name": row.template_name,
-                "language": row.template_language,
-                "category": row.template_category,
-            }
-        ).data
 
 
 # --- Dashboard ----------------------------------------------------------------------------------
@@ -198,6 +222,7 @@ class DeveloperApiKeySerializer(serializers.ModelSerializer):
             "created_by_name",
             "created_by_is_member",
             "last_used_at",
+            "last_used_ip",
             "cancelled_at",
             "cancelled_by_name",
         )
@@ -221,7 +246,7 @@ class DeveloperApiKeyCreateSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=80, help_text="Where the key is used, e.g. Website.")
 
     def validate_name(self, value: str) -> str:
-        value = value.strip()
+        value = plain_text(value).strip()
         if not value:
             raise serializers.ValidationError("Give the key a name.")
         return value
@@ -239,29 +264,30 @@ class DeveloperApiKeyCreatedSerializer(DeveloperApiKeySerializer):
         return self.context["secret"]
 
 
-def mask_phone(phone: str) -> str:
-    """``+919876543210`` → ``+9198******10``."""
-    if not phone:
-        return ""
-    if len(phone) <= 6:
-        return phone[:2] + "*" * (len(phone) - 2)
-    return phone[:5] + "*" * (len(phone) - 7) + phone[-2:]
-
-
 class DeveloperApiRequestSerializer(serializers.ModelSerializer):
-    phone_masked = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
     error_code = serializers.SerializerMethodField()
     error_message = serializers.SerializerMethodField()
     message_id = serializers.UUIDField(allow_null=True, read_only=True)
+    api_key_id = serializers.UUIDField(allow_null=True, read_only=True)
 
     class Meta:
         model = ApiRequest
         fields = (
             "id",
+            "request_id",
             "created_at",
+            "updated_at",
             "reference",
+            "api_key_id",
             "key_name",
+            "key_prefix",
+            "ip",
+            "new_ip",
+            "user_agent",
+            "http_status",
+            "duration_ms",
+            "count",
             "phone_masked",
             "template_name",
             "template_language",
@@ -274,9 +300,6 @@ class DeveloperApiRequestSerializer(serializers.ModelSerializer):
         )
         read_only_fields = fields
 
-    def get_phone_masked(self, row) -> str:
-        return mask_phone(row.phone_e164)
-
     @extend_schema_field(serializers.ChoiceField(choices=DEVELOPER_API_REQUEST_STATUSES))
     def get_status(self, row) -> str:
         if row.outcome == ApiRequest.Outcome.REFUSED:
@@ -284,11 +307,22 @@ class DeveloperApiRequestSerializer(serializers.ModelSerializer):
         return row.message.status if row.message is not None else Message.Status.QUEUED
 
     def get_error_code(self, row) -> str:
-        if row.outcome == ApiRequest.Outcome.ACCEPTED and row.message is not None:
+        if row.outcome != ApiRequest.Outcome.REFUSED and row.message is not None:
             return row.message.error_code or ""
         return row.error_code
 
     def get_error_message(self, row) -> str:
-        if row.outcome == ApiRequest.Outcome.ACCEPTED and row.message is not None:
+        if row.outcome != ApiRequest.Outcome.REFUSED and row.message is not None:
             return row.message.error_message or ""
         return row.error_message
+
+
+class DeveloperApiSettingsSerializer(serializers.Serializer):
+    daily_limit = serializers.IntegerField(
+        min_value=1,
+        max_value=MAX_DAILY_LIMIT,
+        help_text="Accepted API messages allowed in any 24 hours.",
+    )
+    daily_limit_default = serializers.IntegerField(read_only=True)
+    daily_limit_max = serializers.IntegerField(read_only=True)
+    accepted_last_24h = serializers.IntegerField(read_only=True)

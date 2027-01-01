@@ -3,8 +3,8 @@
 from celery.schedules import crontab
 
 BEAT_SCHEDULE = {
-    "developer_api.prune_refused_requests": {
-        "task": "developer_api.prune_refused_requests",
+    "developer_api.prune_requests": {
+        "task": "developer_api.prune_requests",
         "schedule": crontab(minute=40, hour=3),
     },
 }

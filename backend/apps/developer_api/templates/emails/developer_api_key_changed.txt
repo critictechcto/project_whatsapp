@@ -1,0 +1,17 @@
+{% autoescape off %}An API key of {{ workspace }} on {{ brand }} was {% if action == "cancelled" %}cancelled{% else %}created{% endif %}. API keys let your own systems, such as your website, send WhatsApp messages through {{ brand }}.
+
+Key name: {{ key_name }}
+Key starts with: {{ key_prefix }}
+{% if actor_email %}{% if action == "cancelled" %}Cancelled{% else %}Created{% endif %} by: {% if actor_name %}{{ actor_name }} ({{ actor_email }}){% else %}{{ actor_email }}{% endif %}
+{% endif %}When: {{ changed_at }}
+
+If you expected this, there is nothing to do.
+
+If you didn't expect this:
+1. Open the API page and cancel any key you don't recognise: {{ link }}
+2. Check the activity list there for messages you didn't send, and the IP addresses they came from.
+3. Ask the person named above to change their {{ brand }} password, and check who is an owner or admin on the Team page.
+
+We never email API keys. Reply to this email if you need help.
+
+{{ brand }} · {{ support_email }}{% endautoescape %}

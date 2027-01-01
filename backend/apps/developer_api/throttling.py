@@ -17,7 +17,8 @@ from django.conf import settings
 from django.core.cache import cache
 from django.utils import timezone
 from rest_framework import exceptions
-from rest_framework.throttling import BaseThrottle
+
+from .client_ip import client_ip as real_client_ip
 
 logger = logging.getLogger(__name__)
 
@@ -88,8 +89,8 @@ IP_SCOPE = "ip"
 
 
 def client_ip(request) -> str:
-    """The caller's address as DRF's throttles see it."""
-    return BaseThrottle().get_ident(request) or "unknown"
+    """The caller's real address (never a client-sent ``X-Forwarded-For``)."""
+    return real_client_ip(request) or "unknown"
 
 
 def check_ip(request) -> None:

@@ -2,16 +2,19 @@
 
 Dashboard views keep JWT only, and the public views use only this class, so a key never opens
 the dashboard and a dashboard token never opens the public API. The key is never logged or put
-in an error message.
+in an error message. What happened is left on the request (``auth_state``) for the request log.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from urllib.parse import unquote_plus
 
 from rest_framework import exceptions
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
 
 from . import keys, throttling
+from .client_ip import client_ip
 from .models import ApiKey
+from .policy import ApiError
 
 
 class InvalidApiKey(exceptions.AuthenticationFailed):
@@ -19,6 +22,33 @@ class InvalidApiKey(exceptions.AuthenticationFailed):
     default_detail = (
         "The API key is missing, wrong or cancelled. Send it as 'Authorization: Bearer <key>'."
     )
+
+
+class ApiKeyInWrongPlace(ApiError):
+    default_code = "api_key_in_wrong_place"
+    default_detail = (
+        "Send the API key only in the Authorization header, never in the URL or the body. If "
+        "the key was in a URL, cancel it in UpChatz and create a new one."
+    )
+
+
+@dataclass
+class AuthState:
+    """What authentication found, for the request log (never the key itself)."""
+
+    ip: str = ""
+    reason: str = ""  # a keys.* reason, "ip_blocked" or "key_in_wrong_place"
+    api_key: ApiKey | None = None  # usable, or cancelled (reason keys.CANCELLED)
+    extra: dict = field(default_factory=dict)
+
+
+def auth_state(request) -> AuthState:
+    django_request = getattr(request, "_request", request)
+    state = getattr(django_request, "developer_api_auth", None)
+    if state is None:
+        state = AuthState(ip=client_ip(django_request))
+        django_request.developer_api_auth = state
+    return state
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,23 +72,49 @@ class ApiKeyPrincipal:
         return None
 
 
+def key_in_wrong_place(request) -> bool:
+    """A key-like value in the URL query or the body (checked on the raw bytes)."""
+    django_request = getattr(request, "_request", request)
+    query = unquote_plus(django_request.META.get("QUERY_STRING", "") or "")
+    if keys.KEY_PREFIX in query:
+        return True
+    try:
+        body = django_request.body
+    except Exception:
+        return False
+    return keys.KEY_PREFIX.encode() in body
+
+
 class ApiKeyAuthentication(BaseAuthentication):
     keyword = b"bearer"
 
     def authenticate(self, request):
-        throttling.check_ip(request)
+        state = auth_state(request)
+        try:
+            throttling.check_ip(request)
+        except throttling.RateLimited:
+            state.reason = "ip_blocked"
+            raise
         parts = get_authorization_header(request).split()
         raw = ""
         if len(parts) == 2 and parts[0].lower() == self.keyword:
             try:
                 raw = parts[1].decode("ascii")
             except UnicodeDecodeError:
-                raw = ""
-        api_key = keys.find_active_key(raw) if raw else None
-        if api_key is None:
+                raw = "?"
+        elif parts:
+            raw = "?"  # some other scheme or shape: not an UpChatz key
+        api_key, reason = keys.lookup(raw)
+        state.api_key, state.reason = api_key, reason
+        if key_in_wrong_place(request):
+            if reason != keys.OK:
+                throttling.record_failure(request)
+                state.reason = "key_in_wrong_place" if api_key is None else reason
+            raise ApiKeyInWrongPlace()
+        if reason != keys.OK:
             throttling.record_failure(request)
             raise InvalidApiKey()
-        keys.touch_last_used(api_key)
+        keys.touch_last_used(api_key, state.ip)
         return ApiKeyPrincipal(api_key), api_key
 
     def authenticate_header(self, request) -> str:
