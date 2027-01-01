@@ -22,7 +22,7 @@ Policy errors subclass :class:`SendPolicyError` (a 409 ``common.exceptions.Confl
 """
 
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -395,9 +395,25 @@ def check_dispatch_policy(message: Message) -> None:
     )
     check_phone_number(conversation.phone_number)
     if message.type == Message.Type.TEMPLATE:
+        source_check = _DISPATCH_CHECKS.get(message.source)
+        if source_check is not None:
+            source_check(message)
         check_template_policy(message.template, conversation.contact)
     else:
         check_session_policy(conversation.contact, conversation)
+
+
+# Extra checks at dispatch for template messages of one source, registered by the app that owns
+# that source (the developer API re-applies its plan rule to a template Meta re-categorised after
+# the request was accepted). A check raises a SendPolicyError to stop the message.
+_DISPATCH_CHECKS: dict[str, Callable[[Message], None]] = {}
+
+
+def register_dispatch_check(source: str, check: Callable[[Message], None]) -> None:
+    """Run ``check(message)`` at dispatch for template messages from ``source``."""
+    if source not in Message.Source.values or source == Message.Source.INBOUND:
+        raise ValueError(f"Invalid outbound message source {source!r}.")
+    _DISPATCH_CHECKS[source] = check
 
 
 def _reengaged(contact: Contact, conversation: Conversation | None) -> bool:
