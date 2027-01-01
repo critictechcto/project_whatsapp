@@ -7,25 +7,14 @@
 // (…/whatsapp/templates/template-categorization) says mixed utility and marketing content is marketing
 // and that Meta can change a template's category. Examples use fake numbers and no real key.
 import type { ReactNode } from 'react'
+import { DEVELOPER_API_URL, sampleAccepted, sampleCurl } from '../../../config/developerApi'
 import { site } from '../../../config/site'
 import { Callout } from '../components/Callout'
 import { GuideLink, GuideSection, List, Problem, Ui } from '../components/prose'
 import { Step, Steps } from '../components/Steps'
 
-const ENDPOINT = 'https://app.upchatz.com/api/v1/developer/messages/'
-
-const curl = `curl ${ENDPOINT} \\
-  -H "Authorization: Bearer $UPCHATZ_API_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "phone": "+919876543210",
-    "name": "Asha Rao",
-    "template": "welcome",
-    "language": "en",
-    "values": ["Asha"],
-    "whatsapp_permission": true,
-    "reference": "signup-10045"
-  }'`
+const ENDPOINT = DEVELOPER_API_URL
+const curl = sampleCurl()
 
 const node = `// Node 18 or later, on your server only.
 const response = await fetch("${ENDPOINT}", {
@@ -97,17 +86,7 @@ if response.status_code != 202:
     error = response.json()["error"]
     print(response.status_code, error["code"], error["details"].get("request_id"))`
 
-const accepted = `{
-  "id": "4b0f3c2e-8a51-4c7d-9e2f-1a6b3c5d7e90",
-  "reference": "signup-10045",
-  "status": "accepted",
-  "message_id": "9d2e4f6a-1b3c-4d5e-8f7a-0b1c2d3e4f5a",
-  "message_status": "queued",
-  "phone": "+919876543210",
-  "template": { "name": "welcome", "language": "en", "category": "UTILITY" },
-  "created_at": "2027-01-01T10:15:00Z",
-  "replayed": false
-}`
+const accepted = JSON.stringify(sampleAccepted, null, 2)
 
 function Code({ label, children }: { label: string; children: string }) {
   return (

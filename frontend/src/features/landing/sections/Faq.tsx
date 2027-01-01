@@ -48,7 +48,7 @@ const faqs: AccordionItem[] = [
   {
     question: 'Do you have an API?',
     answer:
-      'Not yet. A developer API with webhooks is planned but isn’t available on any plan today. Email us if you need one, so we know what to build first.',
+      'Yes, on every plan. Your own server can send an approved WhatsApp template to one person with one request, such as a welcome message when someone signs up. Utility templates work on every plan; marketing templates need a plan with campaigns. Delivery updates show on the API page in the dashboard: there are no webhooks to your own system yet.',
   },
   {
     question: 'How does the trial work?',

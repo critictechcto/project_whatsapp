@@ -102,6 +102,6 @@ Both give at most ₹50–200 of trial credit. Paying Meta directly is therefore
 - Trials usually last 7 days. Quarterly billing is common.
 
 ## Later options (not decided)
-- Seat and number add-ons, or a Pro plan above Complete, once custom roles, the audit log, flows or the developer API are built.
+- Seat and number add-ons, or a Pro plan above Complete, once custom roles, the audit log, flows or more of the developer API (webhooks) are built.
 - A prepaid message wallet (UpChatz billing Meta charges itself). This needs a Meta Solution Partner credit line.
 - A higher Seller plan based on order volume.

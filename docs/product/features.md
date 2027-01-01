@@ -42,7 +42,7 @@ This document explains the product, not the code. For API details see `docs/cont
 | 18 | Offer codes | Codes buyers send on WhatsApp, discounts at checkout, counter redemption, ad source | Promotions and walk-in tracking without a website | Live |
 | 19 | Analytics | Reports on messages, templates, campaigns, team and sales, with CSV export | Sellers need to see what works | Live |
 | 20 | Marketing site | Landing page, pricing (prices read from the API), FAQ, "Sell on WhatsApp" section, legal pages | Explains the product and brings sign-ups | Live |
-| 21 | Developer API | API keys and outbound webhooks for the business's own systems | Integrations with existing software | Planned |
+| 21 | Developer API | API keys to send one approved template per request from the business's own server (no outbound webhooks yet) | Integrations with existing software | Built (v1, `docs/contracts/developer-api.md`); release pending |
 | 22 | Message credit wallet | UpChatz collects message charges and pays Meta | Removes the "add a card in WhatsApp Manager" step | Planned (needs Meta Solution Partner status) |
 
 ---
@@ -192,7 +192,7 @@ Shop messages (menu buttons, carts, addresses, payment choices) are **claimed** 
   - A billing profile with GSTIN, and invoices numbered per financial year with a PDF download. GST (CGST + SGST, or IGST) is charged only when `BILLING_GST_ENABLED` is on; it is off while UpChatz isn't GST-registered.
 - **Limits per plan:** WhatsApp numbers, team members (including open invitations) and contacts.
 - **Features per plan:**
-  - scheduled campaigns, keyword automations, analytics and API access are on Growth and Pro (API access isn't checked anywhere yet and the Plans page hides it: the developer API isn't built);
+  - scheduled campaigns, keyword automations, analytics and API access are on Growth and Pro (the `api_access` key isn't checked anywhere and the Plans page hides it: every plan has the developer API by its other features);
   - the store (`commerce`) is on every plan for now.
   - The dashboard Plans page shows each feature by name ("Scheduled campaigns", "Sell on WhatsApp").
 - **How:** other features ask one module (`entitlements`) "may this workspace do X?". If a subscription is halted, cancelled or expired, existing data stays but nothing new can be added.
@@ -506,7 +506,7 @@ sequenceDiagram
 - **Why:** explains the product honestly and brings sign-ups. Meta claims stay hedged ("under Meta's current pricing").
 
 ### 3.21 Planned
-- **Developer API:** API keys and outbound webhooks. The API access plan feature already exists but nothing checks it yet.
+- **Developer API:** v1 is built (API keys, one approved template per request, activity list with IPs). Outbound webhooks to the business's own systems are not built yet. The `api_access` plan feature key exists but nothing checks it.
 - **Message credit wallet:** sellers top up with UpChatz and UpChatz pays Meta. This needs Meta **Solution Partner** status (credit line sharing) or a partnership with an existing Solution Partner; as a Tech Provider we can't pay for a seller's WABA.
 - **Later commerce:**
   - Shiprocket and other couriers;

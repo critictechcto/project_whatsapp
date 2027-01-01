@@ -37,7 +37,7 @@ function footerColumns(): { title: string; links: FooterLink[] }[] {
         { label: 'Setup checklist', href: site.links.setupChecklist },
         { label: 'Help Centre', href: site.links.help },
         { label: 'Setup requirements', href: sectionHref('requirements') },
-        { label: 'Developer API (soon)', href: sectionHref('developers') },
+        { label: 'Developer API', href: sectionHref('developers') },
         { label: 'FAQ', href: sectionHref('faq') },
       ],
     },

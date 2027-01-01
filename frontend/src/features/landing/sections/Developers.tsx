@@ -4,50 +4,26 @@ import { Container } from '../../../components/ui/Container'
 import { Reveal } from '../../../components/ui/Reveal'
 import { ScrollDepth } from '../../../components/ui/ScrollDepth'
 import { SectionHeader } from '../../../components/ui/SectionHeader'
-import { site } from '../../../config/site'
+import { sampleAccepted, sampleCurl } from '../../../config/developerApi'
+import { helpHref } from '../../../config/site'
 import { cn } from '../../../lib/cn'
 
-const apiHost = `api.${site.domain}`
+/** The developer guide (help centre), which has the full reference and Node, PHP and Python examples. */
+const DEVELOPER_GUIDE_SLUG = 'developer-api'
 
+// Exactly what v1 of the developer API does (docs/contracts/developer-api.md): one approved template
+// to one person per request. No webhooks to the business's system, no free-form messages, no test keys.
 const snippets = {
-  request: {
-    label: 'Send a message',
-    code: `curl -X POST https://${apiHost}/v1/messages \\
-  -H "Authorization: Bearer upc_live_••••••••••••" \\
-  -H "Idempotency-Key: order-20418-shipped" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "from": "+919800041207",
-    "to": "+919800022031",
-    "template": {
-      "name": "order_shipped",
-      "language": "en",
-      "variables": ["Priya", "#SR-20418", "Thursday"]
-    }
-  }'`,
-  },
-  webhook: {
-    label: 'Webhook event',
-    code: `POST https://your-app.example/webhooks/whatsapp
-X-Signature: sha256=9f2c41e0b7…
-
-{
-  "event": "message.read",
-  "message_id": "msg_01J8Z6V4K2QX",
-  "to": "+919800022031",
-  "template": "order_shipped",
-  "occurred_at": "2026-09-18T10:42:07+05:30"
-}`,
-  },
+  request: { label: 'Send a template', code: sampleCurl() },
+  response: { label: 'Response (202)', code: JSON.stringify(sampleAccepted, null, 2) },
 }
 
-// What the planned API is meant to cover. It isn't built yet: keep this list as plans, not features.
 const points = [
-  'Send template and free-form messages with one endpoint',
-  'Create contacts, manage opt-in and tags from your system',
-  'Signed webhooks for delivered, read, failed and replied events',
-  'Idempotency keys so retries never send twice',
-  'Separate test and live API keys per workspace',
+  'One request sends one approved template to one person, such as a welcome message at sign-up',
+  'Utility templates on every plan; marketing templates need a plan with campaigns',
+  'A reference on every message, so a retry never sends it twice',
+  'People who opted out get nothing, and each permission is recorded',
+  'Keys shown once, a daily limit, and an activity list with the IP address of every request',
 ]
 
 export function Developers() {
@@ -61,15 +37,14 @@ export function Developers() {
             inverse
             index="11"
             eyebrow="Developers"
-            title="Developer API, coming soon."
-            description="We’re building an API so you can trigger messages from your store, CRM or billing system, with UpChatz handling Meta’s tokens, template formats, retries and rate limits. It isn’t available yet."
+            title="Send WhatsApp messages from your own code."
+            description="Your website or app sends one request and UpChatz sends an approved WhatsApp template through the official WhatsApp Business Platform: it checks your plan, the number and the person’s permission, saves the contact and queues the message."
           />
           <p className="mt-6 inline-flex items-center gap-2 rounded-full border border-paper/25 px-3 py-1 font-mono text-[12px] uppercase tracking-wide text-paper/85">
             <span className="size-1.5 rounded-full bg-[#8fd0ab]" aria-hidden="true" />
-            Coming soon
+            On every plan
           </p>
-          <p className="mt-8 text-[14px] font-medium text-paper/85">What we’re planning:</p>
-          <ul className="mt-3 space-y-3 text-[15px] text-paper/85">
+          <ul className="mt-8 space-y-3 text-[15px] text-paper/85">
             {points.map((point) => (
               <li key={point} className="flex gap-2.5">
                 <Check className="mt-0.5 size-4 shrink-0 text-[#8fd0ab]" aria-hidden="true" />
@@ -78,14 +53,13 @@ export function Developers() {
             ))}
           </ul>
           <p className="mt-8 text-[14px] text-paper/70">
-            Need an API now?{' '}
+            Call it from your server only, never from a browser or a phone app.{' '}
             <a
-              href={`${site.links.contact}#sales`}
+              href={helpHref(DEVELOPER_GUIDE_SLUG)}
               className="text-paper underline decoration-paper/40 underline-offset-[3px] hover:decoration-paper max-md:inline-flex max-md:min-h-11 max-md:items-center"
             >
-              Tell us what you’d use it for
+              Read the developer guide
             </a>
-            , so we know what to build first.
           </p>
         </div>
 
@@ -93,7 +67,7 @@ export function Developers() {
           <ScrollDepth>
             <div className="overflow-hidden rounded-xl border border-paper/15 bg-[#0a1d17]">
               <p className="border-b border-paper/10 px-4 py-2 font-mono text-[11.5px] text-paper/60 md:pointer-coarse:text-[12px]">
-                Preview of the planned design. Endpoints and fields may change before launch.
+                Accepted means queued, not delivered: the API page shows what happened next.
               </p>
               <div className="flex items-center gap-1 border-b border-paper/10 px-3 py-2">
                 {(Object.keys(snippets) as Array<keyof typeof snippets>).map((key) => (

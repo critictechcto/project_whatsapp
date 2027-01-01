@@ -1,21 +1,9 @@
+import { sampleCurl } from '../../../../config/developerApi'
 import { helpUrl } from '../../../../config/site'
 import { SectionCard } from '../../settings/ui/SectionCard'
 import { API_GUIDE_SLUG } from './DeveloperFrame'
 
-/** The public endpoint, shown in the quick start and the guide. */
-export const MESSAGES_ENDPOINT = 'https://app.upchatz.com/api/v1/developer/messages/'
-
-const example = `curl ${MESSAGES_ENDPOINT} \\
-  -H "Authorization: Bearer $UPCHATZ_API_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "phone": "+919876543210",
-    "name": "Asha Rao",
-    "template": "welcome",
-    "values": ["Asha"],
-    "whatsapp_permission": true,
-    "reference": "signup-10045"
-  }'`
+const example = sampleCurl()
 
 const steps = [
   'Create a key here and save it in your server’s settings, never in a web page or a phone app.',
