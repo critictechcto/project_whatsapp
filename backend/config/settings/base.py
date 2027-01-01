@@ -331,6 +331,9 @@ CORS_ALLOW_HEADERS = (
 )
 # The dashboard sends the refresh cookie to /api/v1/auth/ with `credentials: 'include'`.
 CORS_ALLOW_CREDENTIALS = True
+# No CORS on the public developer API: it is called server to server with a secret key, never
+# from a browser (docs/contracts/developer-api.md).
+CORS_URLS_REGEX = r"^(?!/api/v1/developer/messages).*$"
 # The dashboard names CSV downloads (analytics export) from this header on cross-origin setups.
 CORS_EXPOSE_HEADERS = ("content-disposition",)
 
