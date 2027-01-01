@@ -16,8 +16,8 @@ const published = helpGuides.filter((guide) => guide.status === 'published')
 const drafts = helpGuides.filter((guide) => guide.status === 'draft')
 
 describe('help registry', () => {
-  it('lists all 17 guides with unique, flat addresses', () => {
-    expect(helpGuides).toHaveLength(17)
+  it('lists all 18 guides with unique, flat addresses', () => {
+    expect(helpGuides).toHaveLength(18)
     const slugs = helpGuides.map((guide) => guide.slug)
     expect(new Set(slugs).size).toBe(slugs.length)
     for (const slug of slugs) expect(slug).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/)

@@ -234,6 +234,21 @@ export const failureCodes: readonly FailureCode[] = [
     explanation: 'Choose a plan to send messages again.',
     outcome: 'not_sent',
   },
+  // Stopped at dispatch for a message sent with the developer API (apps.developer_api).
+  {
+    codes: ['template_now_marketing'],
+    anchor: 'template-now-marketing',
+    reason: 'Meta now treats the template as marketing',
+    explanation: 'The API sends it only on plans with campaigns, and only to people who agreed to offers.',
+    outcome: 'not_sent',
+  },
+  {
+    codes: ['api_key_cancelled'],
+    anchor: 'api-key-cancelled',
+    reason: 'the API key was cancelled before it went out',
+    explanation: 'Send it again with a key that is still active.',
+    outcome: 'not_sent',
+  },
   {
     codes: ['trial_required'],
     anchor: 'trial-required',
