@@ -536,7 +536,6 @@ def check_at_dispatch(message: Message) -> None:
     row = (
         ApiRequest.objects.select_related("api_key")
         .filter(message_id=message.pk, outcome=ApiRequest.Outcome.ACCEPTED)
-        .only("template_category", "marketing_permission", "api_key__cancelled_at", "stripped")
         .first()
     )
     if row is None:
