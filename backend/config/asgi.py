@@ -6,6 +6,11 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.dev")
 
 django_asgi_app = get_asgi_application()
 
+from common import access_log  # noqa: E402
+
+# daphne's access log keeps method, path and status, never the query string (common/access_log.py).
+access_log.install()
+
 from django.conf import settings  # noqa: E402
 from django.core.exceptions import ImproperlyConfigured  # noqa: E402
 
