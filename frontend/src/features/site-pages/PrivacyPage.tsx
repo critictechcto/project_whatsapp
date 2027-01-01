@@ -189,9 +189,9 @@ export function PrivacyPage() {
           We keep data for as long as a workspace is active and as needed to provide the service. When a business
           deletes data or closes its workspace, we delete or anonymise that data within a reasonable period, except
           where we must keep records longer for legal, tax or dispute reasons. Copies in backups are removed as those
-          backups expire. Records of API requests are deleted after 90 days, except a scrambled copy of the reference,
-          kept for 12 months so the same message isn’t sent twice. Records of requests made with a missing or wrong API
-          key are deleted after 30 days.
+          backups expire. Records of API requests are deleted after 90 days, except a scrambled copy of the reference and
+          of the request, the date and a link to the message, kept for 12 months so the same message isn’t sent twice.
+          Records of requests made with a missing or wrong API key are deleted after 30 days.
         </p>
       </ProseSection>
 

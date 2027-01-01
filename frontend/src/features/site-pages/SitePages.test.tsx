@@ -87,7 +87,7 @@ describe('site pages', () => {
     )
     const retention = screen.getByRole('heading', { name: 'Retention and deletion' }).closest('section')!
     expect(retention).toHaveTextContent(
-      'Records of API requests are deleted after 90 days, except a scrambled copy of the reference, kept for 12 months so the same message isn’t sent twice. Records of requests made with a missing or wrong API key are deleted after 30 days.',
+      'Records of API requests are deleted after 90 days, except a scrambled copy of the reference and of the request, the date and a link to the message, kept for 12 months so the same message isn’t sent twice. Records of requests made with a missing or wrong API key are deleted after 30 days.',
     )
   })
 
