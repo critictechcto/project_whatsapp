@@ -194,3 +194,36 @@ Added on the user's request (1 January 2027). Later options, not built: IP allow
 8. **Privacy and retention.** Request rows store the masked phone only (the contact holds the full number), no values, and the error code and message. Every request row (accepted and refused) is deleted **90 days** after it was made, by the daily beat task `developer_api.prune_requests`. **A reference is remembered for 90 days**: within them the same reference never sends twice; after them it counts as new. The `whatsapp_permission` evidence on the row goes with it, so the guide tells businesses to keep their own record of the checkbox; marketing opt-ins stay in the contact's consent history (`ConsentEvent`).
 9. **Owner and admin only, on the server.** The keys, activity and settings endpoints check the caller's role on every request (`read_role = write_role = admin`); hiding the nav item is only cosmetic. Tests try viewers and agents on every endpoint.
 10. **Real client IP for the failed-key limit.** DRF's `get_ident` trusts `X-Forwarded-For`, which a client can fake. The developer API reads the address from the header named by the setting `CLIENT_IP_HEADER` (production: `do-connecting-ip`, which App Platform's ingress sets; DigitalOcean's support docs say `X-Forwarded-For` there holds the ingress address), else `REMOTE_ADDR`; it never reads `X-Forwarded-For`. Keys are 256-bit random either way, so this limit is defence in depth. Setting it needs one line in `config/settings/prod.py`.
+
+## Request log
+
+The user's decision (1 January 2027): every API request is recorded with its core details, IP included, and the IP is visible to the business.
+
+**Request id.** Every public API response has an `X-Request-Id` header (a UUID made when the request arrives), and every error envelope carries it in `details.request_id` (added to the details object; an error without details gets `{"request_id": …}`). A client quotes it to support; the log row has the same id.
+
+**Workspace log** (`ApiRequest`, the same table as the reference rows above): every request whose key was found (active or cancelled) is recorded in the key's workspace.
+
+| Recorded | Never recorded |
+|---|---|
+| time, request id, key name and prefix, IP, user agent (≤ 200 characters, control characters removed), method, path (no query string), HTTP status, our error code and message, time taken (ms), reference, template name, masked phone, the message link (if one was created), `new_ip` | the key or any part of a wrong key, the `Authorization` header, the raw body, template values, the person's name, the full phone |
+
+- Outcomes: `accepted` (holds the reference), `replayed` (the same reference and body again; links the first message), `refused` (validation, policy, plan, cancelled key, and the limits below).
+- **Flood-safe:** requests over the per-minute limits, over the daily cap, or made with a cancelled key are **aggregated**: one row per key, minute and error code, with a `count`, upserted in the database (unique `(api_key, window_start, error_code)`; works with the cache down). Every other request has already passed the per-key and per-workspace minute limits, so a workspace gets at most about 120 single rows a minute.
+- `new_ip`: true when the key had never been used from that IP before (an indexed exists-check on `(api_key, ip)`). No email in v1.
+- **Written outside the send's transaction:** an accepted request's row is created inside the accept transaction (it reserves the reference) and its request details (IP, user agent, status, time taken) are filled in after the commit; a refused request's row is written after its transaction rolled back. A failing log write is logged as a warning (never with the key) and never changes the response.
+- The key row keeps `last_used_at` **and `last_used_ip`** (updated together, at most once a minute unless the IP changes).
+
+**Platform log** (`ApiAccessFailure`, platform only: Django admin, read-only, never shown to clients): requests without a usable key (missing, malformed, unknown, inactive workspace), requests refused by the failed-key-per-IP limit, and a key sent in the wrong place without a valid key in the header. One row per IP, minute and reason with a `count`, the last user agent, path and request id (a database upsert on `(ip, window_start, reason)`, so flooding adds at most one row per IP and reason a minute, with or without the cache). Nothing from the key is stored, only the reason.
+
+**IP.** `apps.developer_api.client_ip.client_ip(request)`: the header named by `CLIENT_IP_HEADER` (production `do-connecting-ip`), stripped and validated as an IP address (garbage counts as missing), else `REMOTE_ADDR` (validated), else unknown; never `X-Forwarded-For`. The throttles and both logs use it. The project has no trusted-IP helper to reuse: DRF's `get_ident` and the payments return page read `REMOTE_ADDR`, which daphne `--proxy-headers` fills from the first, client-controlled `X-Forwarded-For` entry. **Unverified:** whether App Platform overwrites a client-supplied `do-connecting-ip`; the impact is limited to the failed-key-per-IP limit and the logged IP (keys are 256-bit random). **Release checklist:** after deploy, send one request with a fake `do-connecting-ip` and check the logged IP.
+
+**Dashboard (owner and admin, own workspace, checked on the server).**
+- Keys list: "Last used" shows the time and the IP (`last_used_ip`).
+- Activity list (`GET developer/requests/`): an IP on every row, on desktop and phone, with a "New IP address" label next to it; time, reference, key, template, masked phone, status, reason, the count of aggregated rows, the request id. Filters: `outcome=accepted|replayed|refused`, `reference`, `key` (id), `ip` (exact). Help line: "This is the address of the server that sent the request, usually your website's server."
+- New fields on `DeveloperApiRequest`: `request_id`, `key_prefix`, `ip`, `new_ip`, `user_agent`, `http_status`, `duration_ms`, `count`; on `DeveloperApiKey`: `last_used_ip`. Mock data uses documentation IP ranges only (203.0.113.x, 198.51.100.x, 192.0.2.x, 2001:db8::/32).
+
+**Retention.** A daily beat task `developer_api.prune_requests` deletes workspace log rows after **90 days** and platform log rows after **30 days**. How long a reference protects against duplicates is its own promise: **90 days**, because the accepted row that holds the reference is a log row and goes with it.
+
+**Indexes:** `(workspace, created_at)`, `(api_key, created_at)`, `(api_key, ip)`, `(workspace, ip)`, the accepted partial index, and `(window_start)` on the platform log. Admin: no add, change or delete; every field read-only.
+
+**Privacy policy:** the privacy page mentions "activity needed to run and secure the service, such as sign-in times, IP address and device details" but not API request records or their retention. Proposed wording goes to the lead before it is committed.
