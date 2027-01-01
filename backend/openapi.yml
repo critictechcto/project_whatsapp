@@ -3812,6 +3812,8 @@ paths:
           description: '`reference_conflict`, `trial_required`, `plan_ended`, `feature_not_available`,
             `template_not_approved`, `whatsapp_not_connected`, `phone_number_not_registered`,
             `contact_opted_out`, `quota_exceeded`'
+        '411':
+          description: '`length_required`'
         '413':
           description: '`request_too_large`'
         '415':
@@ -9553,6 +9555,12 @@ components:
         created_by_is_member:
           type: boolean
           readOnly: true
+        created_by_is_admin:
+          type: boolean
+          description: |-
+            The creator is still an owner or admin here (false once they left or were
+            demoted: they may still have the key but can no longer manage keys).
+          readOnly: true
         last_used_at:
           type: string
           format: date-time
@@ -9573,6 +9581,7 @@ components:
       - cancelled_at
       - cancelled_by_name
       - created_at
+      - created_by_is_admin
       - created_by_is_member
       - created_by_name
       - id
@@ -9618,6 +9627,12 @@ components:
         created_by_is_member:
           type: boolean
           readOnly: true
+        created_by_is_admin:
+          type: boolean
+          description: |-
+            The creator is still an owner or admin here (false once they left or were
+            demoted: they may still have the key but can no longer manage keys).
+          readOnly: true
         last_used_at:
           type: string
           format: date-time
@@ -9643,6 +9658,7 @@ components:
       - cancelled_at
       - cancelled_by_name
       - created_at
+      - created_by_is_admin
       - created_by_is_member
       - created_by_name
       - id
@@ -9882,7 +9898,6 @@ components:
           maxLength: 20
         name:
           type: string
-          default: ''
           description: Used for a new contact, or one without a name. Never overwrites
             a name.
           maxLength: 255
@@ -9893,7 +9908,6 @@ components:
           maxLength: 512
         language:
           type: string
-          default: ''
           description: The template's language code; needed when the name has several
             languages.
           maxLength: 16
@@ -9907,12 +9921,10 @@ components:
           maxItems: 50
         whatsapp_permission:
           type: boolean
-          nullable: true
           description: 'Must be true: the person agreed to get WhatsApp messages from
             the business.'
         marketing_permission:
           type: boolean
-          default: false
           description: The person agreed to offers and promotions. Required for marketing
             templates.
         reference:
@@ -9924,7 +9936,6 @@ components:
           pattern: ^[A-Za-z0-9._:-]{1,100}$
         from_number:
           type: string
-          default: ''
           description: 'Your business number to send from, in E.164. Default: the
             default number.'
           maxLength: 20
@@ -9932,6 +9943,7 @@ components:
       - phone
       - reference
       - template
+      - whatsapp_permission
     DeveloperMessageStatusEnum:
       enum:
       - queued

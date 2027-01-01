@@ -3680,6 +3680,11 @@ export interface components {
             readonly created_at: string;
             readonly created_by_name: string;
             readonly created_by_is_member: boolean;
+            /**
+             * @description The creator is still an owner or admin here (false once they left or were
+             *     demoted: they may still have the key but can no longer manage keys).
+             */
+            readonly created_by_is_admin: boolean;
             /** Format: date-time */
             readonly last_used_at: string | null;
             readonly last_used_ip: string;
@@ -3701,6 +3706,11 @@ export interface components {
             readonly created_at: string;
             readonly created_by_name: string;
             readonly created_by_is_member: boolean;
+            /**
+             * @description The creator is still an owner or admin here (false once they left or were
+             *     demoted: they may still have the key but can no longer manage keys).
+             */
+            readonly created_by_is_admin: boolean;
             /** Format: date-time */
             readonly last_used_at: string | null;
             readonly last_used_ip: string;
@@ -3807,34 +3817,22 @@ export interface components {
         DeveloperMessageRequestRequest: {
             /** @description The person's WhatsApp number in E.164, e.g. +919876543210. */
             phone: string;
-            /**
-             * @description Used for a new contact, or one without a name. Never overwrites a name.
-             * @default
-             */
-            name: string;
+            /** @description Used for a new contact, or one without a name. Never overwrites a name. */
+            name?: string;
             /** @description The approved template's name. */
             template: string;
-            /**
-             * @description The template's language code; needed when the name has several languages.
-             * @default
-             */
-            language: string;
+            /** @description The template's language code; needed when the name has several languages. */
+            language?: string;
             /** @description Body values {{1}}, {{2}}... in order. Plain text. */
             values?: string[];
             /** @description Must be true: the person agreed to get WhatsApp messages from the business. */
-            whatsapp_permission?: boolean | null;
-            /**
-             * @description The person agreed to offers and promotions. Required for marketing templates.
-             * @default false
-             */
-            marketing_permission: boolean;
+            whatsapp_permission: boolean;
+            /** @description The person agreed to offers and promotions. Required for marketing templates. */
+            marketing_permission?: boolean;
             /** @description Your own id for this message (letters, digits, . _ - :). The same reference is never sent twice within 12 months. */
             reference: string;
-            /**
-             * @description Your business number to send from, in E.164. Default: the default number.
-             * @default
-             */
-            from_number: string;
+            /** @description Your business number to send from, in E.164. Default: the default number. */
+            from_number?: string;
         };
         /**
          * @description * `queued` - queued
@@ -9951,6 +9949,13 @@ export interface operations {
             };
             /** @description `reference_conflict`, `trial_required`, `plan_ended`, `feature_not_available`, `template_not_approved`, `whatsapp_not_connected`, `phone_number_not_registered`, `contact_opted_out`, `quota_exceeded` */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `length_required` */
+            411: {
                 headers: {
                     [name: string]: unknown;
                 };

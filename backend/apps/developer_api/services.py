@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
@@ -107,6 +108,9 @@ class Attempt:
     reference: str = ""
     reference_hash: str = ""
     body_hash: str = ""
+    # The same hashes under SECRET_KEY_FALLBACKS, so a rotated secret doesn't forget references.
+    reference_hashes: tuple[str, ...] = ()
+    body_hashes: frozenset[str] = frozenset()
     phone: str = ""
     template_name: str = ""
     template_language: str = ""
@@ -124,18 +128,32 @@ class Result:
 # --- Hashes -------------------------------------------------------------------------------------
 
 
-def _keyed(kind: str, workspace_id, value: str) -> str:
-    """HMAC-SHA256 with the server's secret, salted per workspace: scrambled, not reversible by
-    guessing (phone numbers and references are easy to guess without the secret)."""
+def _secrets() -> list[str]:
+    return [settings.SECRET_KEY, *getattr(settings, "SECRET_KEY_FALLBACKS", [])]
+
+
+def _keyed(kind: str, workspace_id, value: str, secret: str | None = None) -> str:
+    """HMAC-SHA256 with the server's secret (``SECRET_KEY``) and a purpose label per kind and
+    workspace: scrambled, not reversible by guessing (phone numbers and references are easy to
+    guess without the secret)."""
     salt = f"upchatz.developer_api.{kind}.{workspace_id}"
-    return salted_hmac(salt, value, algorithm="sha256").hexdigest()
+    return salted_hmac(salt, value, secret=secret, algorithm="sha256").hexdigest()
 
 
-def reference_hash(workspace_id, reference: str) -> str:
-    return _keyed("reference", workspace_id, reference)
+def reference_hash(workspace_id, reference: str, secret: str | None = None) -> str:
+    return _keyed("reference", workspace_id, reference, secret)
 
 
-def body_hash(workspace_id, data: dict[str, Any]) -> str:
+def reference_hashes(workspace_id, reference: str) -> tuple[str, ...]:
+    """Under the current secret first, then each fallback secret."""
+    return tuple(reference_hash(workspace_id, reference, secret) for secret in _secrets())
+
+
+def body_hashes(workspace_id, data: dict[str, Any]) -> frozenset[str]:
+    return frozenset(body_hash(workspace_id, data, secret) for secret in _secrets())
+
+
+def body_hash(workspace_id, data: dict[str, Any], secret: str | None = None) -> str:
     """The validated request fields, in a fixed form (the key used is not part of it)."""
     canonical = {
         "phone": data["phone"],
@@ -148,7 +166,7 @@ def body_hash(workspace_id, data: dict[str, Any]) -> str:
         "from_number": data.get("from_number") or "",
     }
     encoded = json.dumps(canonical, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-    return _keyed("body", workspace_id, encoded)
+    return _keyed("body", workspace_id, encoded, secret)
 
 
 def mask_phone(phone: str) -> str:
@@ -192,8 +210,10 @@ def submit(attempt: Attempt, data: dict[str, Any]) -> Result:
     attempt.template_language = data.get("language") or ""
     attempt.marketing_permission = bool(data.get("marketing_permission"))
     attempt.body_hash = body_hash(workspace.pk, data)
+    attempt.reference_hashes = reference_hashes(workspace.pk, attempt.reference)
+    attempt.body_hashes = body_hashes(workspace.pk, data)
 
-    existing = _accepted(workspace, attempt.reference_hash)
+    existing = _accepted(workspace, attempt.reference_hashes)
     if existing is not None:
         return _replay(existing, attempt)
 
@@ -281,7 +301,7 @@ def _accept(attempt: Attempt, phone_number: PhoneNumber, template, values: list[
             row.message = message
             row.save(update_fields=["contact", "message", "updated_at"])
     except IntegrityError:
-        existing = _accepted(workspace, attempt.reference_hash)
+        existing = _accepted(workspace, attempt.reference_hashes)
         if existing is None:
             raise
         return _replay(existing, attempt)
@@ -349,12 +369,12 @@ def _save_contact(workspace, phone: str, name: str) -> Contact:
     return contact
 
 
-def _accepted(workspace, reference_hash_value: str) -> ApiRequest | None:
+def _accepted(workspace, hashes: tuple[str, ...]) -> ApiRequest | None:
     return (
         ApiRequest.objects.select_related("message")
         .filter(
             workspace=workspace,
-            reference_hash=reference_hash_value,
+            reference_hash__in=hashes,
             outcome=ApiRequest.Outcome.ACCEPTED,
         )
         .first()
@@ -362,7 +382,7 @@ def _accepted(workspace, reference_hash_value: str) -> ApiRequest | None:
 
 
 def _replay(existing: ApiRequest, attempt: Attempt) -> Result:
-    if existing.body_hash != attempt.body_hash:
+    if existing.body_hash not in (attempt.body_hashes or {attempt.body_hash}):
         raise ReferenceConflict()
     return Result(request=existing, replayed=True)
 

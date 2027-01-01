@@ -77,11 +77,12 @@ class DeveloperMessageRequestSerializer(serializers.Serializer):
     phone = serializers.CharField(
         max_length=20, help_text="The person's WhatsApp number in E.164, e.g. +919876543210."
     )
+    # Optional fields have no ``default``: the generated client types would read a default as
+    # "always present". The services read them with ``.get()``.
     name = serializers.CharField(
         max_length=255,
         required=False,
         allow_blank=True,
-        default="",
         help_text="Used for a new contact, or one without a name. Never overwrites a name.",
     )
     template = serializers.CharField(max_length=512, help_text="The approved template's name.")
@@ -89,25 +90,19 @@ class DeveloperMessageRequestSerializer(serializers.Serializer):
         max_length=16,
         required=False,
         allow_blank=True,
-        default="",
         help_text="The template's language code; needed when the name has several languages.",
     )
     values = serializers.ListField(
         child=serializers.CharField(max_length=MAX_VALUE_LENGTH, trim_whitespace=False),
         max_length=MAX_VALUES,
         required=False,
-        default=list,
         help_text="Body values {{1}}, {{2}}... in order. Plain text.",
     )
     whatsapp_permission = serializers.BooleanField(
-        required=False,
-        allow_null=True,
-        default=None,
         help_text="Must be true: the person agreed to get WhatsApp messages from the business.",
     )
     marketing_permission = serializers.BooleanField(
         required=False,
-        default=False,
         help_text="The person agreed to offers and promotions. Required for marketing templates.",
     )
     reference = serializers.RegexField(
@@ -122,7 +117,6 @@ class DeveloperMessageRequestSerializer(serializers.Serializer):
         max_length=20,
         required=False,
         allow_blank=True,
-        default="",
         help_text="Your business number to send from, in E.164. Default: the default number.",
     )
 
@@ -132,6 +126,8 @@ class DeveloperMessageRequestSerializer(serializers.Serializer):
         unknown = sorted(str(key)[:50] for key in data if key not in self.fields)
         if unknown:
             raise serializers.ValidationError({key: ["Unknown field."] for key in unknown[:10]})
+        if "whatsapp_permission" not in data:
+            raise PermissionRequired()
         for name in ("whatsapp_permission", "marketing_permission"):
             if name in data and not isinstance(data[name], bool):
                 if name == "whatsapp_permission":
@@ -209,6 +205,7 @@ class DeveloperApiKeySerializer(serializers.ModelSerializer):
     status = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
     created_by_is_member = serializers.SerializerMethodField()
+    created_by_is_admin = serializers.SerializerMethodField()
     cancelled_by_name = serializers.SerializerMethodField()
 
     class Meta:
@@ -221,6 +218,7 @@ class DeveloperApiKeySerializer(serializers.ModelSerializer):
             "created_at",
             "created_by_name",
             "created_by_is_member",
+            "created_by_is_admin",
             "last_used_at",
             "last_used_ip",
             "cancelled_at",
@@ -237,6 +235,11 @@ class DeveloperApiKeySerializer(serializers.ModelSerializer):
 
     def get_created_by_is_member(self, api_key) -> bool:
         return bool(getattr(api_key, "created_by_is_member", False))
+
+    def get_created_by_is_admin(self, api_key) -> bool:
+        """The creator is still an owner or admin here (false once they left or were
+        demoted: they may still have the key but can no longer manage keys)."""
+        return bool(getattr(api_key, "created_by_is_admin", False))
 
     def get_cancelled_by_name(self, api_key) -> str:
         return _name(api_key.cancelled_by)

@@ -61,6 +61,23 @@ class MarketingPermissionRequired(ApiError):
     )
 
 
+class PlanLostFeature(sending.SendPolicyError):
+    """At dispatch: the plan no longer includes the feature the template's category needs."""
+
+    default_code = "feature_not_available"
+    default_detail = (
+        "Not sent: your plan no longer includes campaigns, which marketing templates sent with "
+        "the API need."
+    )
+
+
+class TemplateNoLongerSupported(sending.SendPolicyError):
+    """At dispatch: Meta moved the template to a category the API can't send."""
+
+    default_code = "template_not_supported"
+    default_detail = "Not sent: the API can't send this template any more."
+
+
 class TemplateNowMarketing(sending.SendPolicyError):
     """At dispatch: Meta re-categorised the template as marketing after the request was
     accepted, and the plan or the request doesn't allow marketing."""
@@ -104,19 +121,26 @@ def check_category(workspace, category: str, *, marketing_permission: bool) -> N
 def check_category_at_dispatch(
     workspace, accepted_category: str, category: str, *, marketing_permission: bool
 ) -> None:
-    """At dispatch, with the template's category now: the same rule as at request time. A
-    template that became marketing gets Meta's wording, naming the plan rule or the permission."""
+    """At dispatch, with the template's category now: the same rule as at request time.
+
+    - the template BECAME marketing: ``template_now_marketing``, naming the plan rule or the
+      permission;
+    - it was marketing already and the plan lost ``campaigns``: ``feature_not_available``;
+    - it became a category the API can't send (authentication): ``template_not_supported``.
+    """
+    became_marketing = category == Category.MARKETING and accepted_category != category
     try:
         check_category(workspace, category, marketing_permission=marketing_permission)
     except FeatureNotAvailable as exc:
-        message = NOW_MARKETING_PLAN if category != accepted_category else str(exc.default_detail)
-        raise TemplateNowMarketing(message) from exc
+        if became_marketing:
+            raise TemplateNowMarketing(NOW_MARKETING_PLAN) from exc
+        raise PlanLostFeature() from exc
     except MarketingPermissionRequired as exc:
         raise TemplateNowMarketing(NOW_MARKETING_PERMISSION) from exc
     except TemplateCategoryNotSupported as exc:
-        raise TemplateNowMarketing(
-            f"Meta now treats this template as {category.lower()}, which the UpChatz API "
-            "can't send."
+        raise TemplateNoLongerSupported(
+            f"Not sent: Meta now treats this template as {category.lower()}, which the UpChatz "
+            "API can't send."
         ) from exc
 
 
@@ -140,11 +164,42 @@ def _variable_count(text: Any) -> int:
 _HEADER_FILES = {"IMAGE": "a picture", "VIDEO": "a video", "DOCUMENT": "a document"}
 
 
+NAMED_VARIABLES_PROBLEM = (
+    "This template uses named variables such as {{first_name}}, which the API can't fill yet. "
+    "Use a template with numbered variables ({{1}}, {{2}}...)."
+)
+
+
+def _texts(components: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    texts = [
+        str((components.get("HEADER") or {}).get("text") or ""),
+        str((components.get("BODY") or {}).get("text") or ""),
+    ]
+    buttons = (components.get("BUTTONS") or {}).get("buttons")
+    for button in buttons if isinstance(buttons, list) else ():
+        if isinstance(button, Mapping):
+            texts += [str(button.get("url") or ""), str(button.get("text") or "")]
+    return texts
+
+
+def has_named_variables(components: Mapping[str, Mapping[str, Any]]) -> bool:
+    """Any ``{{…}}`` that isn't a number: ``values`` fill only numbered variables."""
+    from apps.message_templates.validators import PLACEHOLDER_RE
+
+    return any(
+        not match.group(1).strip().isdigit()
+        for text in _texts(components)
+        for match in PLACEHOLDER_RE.finditer(text)
+    )
+
+
 def shape_problem(template: MessageTemplate) -> str | None:
     """Why the API (body values only in v1) can't send ``template``, or None."""
     if problem := template_services.send_problem(template):
         return problem
     components = _components(template)
+    if has_named_variables(components):
+        return NAMED_VARIABLES_PROBLEM
     header = components.get("HEADER")
     if header is not None:
         header_format = str(header.get("format") or "TEXT").upper()
