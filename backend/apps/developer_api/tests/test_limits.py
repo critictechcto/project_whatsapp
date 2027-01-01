@@ -74,11 +74,13 @@ def test_failed_keys_block_the_ip(settings, api, template):
     bad = key_client("upc_live_wrongwrongwrongwrongwrongwrongwrongwrongwr")
     for _ in range(3):
         assert bad.post(URL, payload(), format="json").status_code == 401
-    blocked = api.post(URL, payload(), format="json")  # even a good key, from that IP
+    blocked = bad.post(URL, payload(), format="json")
     assert blocked.status_code == 429
     assert error(blocked)["details"]["limit"] == "ip"
-    other_ip = api.post(URL, payload(), format="json", REMOTE_ADDR="198.51.100.7")
-    assert other_ip.status_code == 202
+    # Junk keys from a shared IP never block a valid key from the same IP.
+    assert api.post(URL, payload(), format="json").status_code == 202
+    other_ip = bad.post(URL, payload(), format="json", REMOTE_ADDR="198.51.100.7")
+    assert other_ip.status_code == 401
 
 
 def test_a_spoofed_forwarded_for_neither_dodges_nor_moves_the_ip_limit(settings, api, template):
