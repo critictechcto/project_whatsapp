@@ -87,6 +87,7 @@ print(json.dumps({
     "broker_ca_certs": broker_ssl.get("ssl_ca_certs"),
     "broker_transport_options": broker.transport_options,
     "watchdog_enabled": settings.WORKER_WATCHDOG_ENABLED,
+    "client_ip_header": settings.CLIENT_IP_HEADER,
     "cert_required": int(ssl.CERT_REQUIRED),
 }))
 """
@@ -405,3 +406,24 @@ def test_other_paths_still_validate_host(client):
     response = client.get("/api/schema/", HTTP_HOST="evil.example")
 
     assert response.status_code == 400
+
+
+def test_client_ip_header_is_trusted_only_in_production():
+    """App Platform's do-connecting-ip by default in production, overridable; base, dev and test
+    settings trust no header (docs/contracts/developer-api.md, "Request log")."""
+    env = _env()
+    env.pop("CLIENT_IP_HEADER", None)
+    result = _run(_PROBE, env)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout.strip().splitlines()[-1])["client_ip_header"] == (
+        "do-connecting-ip"
+    )
+    assert _probe(CLIENT_IP_HEADER="x-real-ip")["client_ip_header"] == "x-real-ip"
+
+    from django.conf import settings
+
+    from config.settings import base, dev
+
+    assert base.CLIENT_IP_HEADER == ""
+    assert dev.CLIENT_IP_HEADER == ""
+    assert settings.CLIENT_IP_HEADER == ""
