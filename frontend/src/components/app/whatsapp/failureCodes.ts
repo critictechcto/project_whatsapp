@@ -243,6 +243,20 @@ export const failureCodes: readonly FailureCode[] = [
     outcome: 'not_sent',
   },
   {
+    codes: ['feature_not_available'],
+    anchor: 'plan-lost-campaigns',
+    reason: 'your plan no longer includes campaigns, which marketing templates sent with the API need',
+    explanation: 'Change to a plan with campaigns, or send a utility template.',
+    outcome: 'not_sent',
+  },
+  {
+    codes: ['template_not_supported'],
+    anchor: 'api-template-not-supported',
+    reason: 'the API can’t send this template any more',
+    explanation: 'Meta moved it to a category the API can’t send, such as authentication. Use another template.',
+    outcome: 'not_sent',
+  },
+  {
     codes: ['api_key_cancelled'],
     anchor: 'api-key-cancelled',
     reason: 'the API key was cancelled before it went out',

@@ -1,7 +1,16 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { DEVELOPER_API_PATH, DEVELOPER_API_URL, sampleAccepted, sampleCurl, sampleMessageRequest } from './developerApi'
+import {
+  DEVELOPER_API_PATH,
+  DEVELOPER_API_URL,
+  sampleAccepted,
+  sampleCurl,
+  sampleMessageRequest,
+  sampleNode,
+  samplePhp,
+  samplePython,
+} from './developerApi'
 
 const openapi = readFileSync(path.resolve(__dirname, '../../../backend/openapi.yml'), 'utf8').replace(/\r\n/g, '\n')
 
@@ -40,5 +49,22 @@ describe('the developer API as the website shows it', () => {
     expect(curl).toContain('-H "Authorization: Bearer $UPCHATZ_API_KEY"')
     expect(curl).not.toMatch(/upc_live_[A-Za-z0-9]/)
     expect(curl).toContain(DEVELOPER_API_URL)
+  })
+
+  it.each([
+    ['cURL', sampleCurl],
+    ['Node', sampleNode],
+    ['PHP', samplePhp],
+    ['Python', samplePython],
+  ])('the %s example sends the same fields to the same URL, with the key from the environment', (_, sample) => {
+    const code = sample()
+    const accepted = schemaProperties('DeveloperMessageRequestRequest')
+    for (const field of Object.keys(sampleMessageRequest)) {
+      expect(accepted, field).toContain(field)
+      expect(code, field).toMatch(new RegExp(`["']?${field}["']?\\s*(:|=>)`))
+    }
+    expect(code).toContain(DEVELOPER_API_URL)
+    expect(code).toContain('UPCHATZ_API_KEY')
+    expect(code).not.toMatch(/upc_live_[A-Za-z0-9]/)
   })
 })

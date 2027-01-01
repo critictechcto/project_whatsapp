@@ -67,7 +67,10 @@ export function KeyList({ onCreate }: { onCreate: () => void }) {
 function KeyCard({ apiKey, onCancel }: { apiKey: ApiKey; onCancel?: () => void }) {
   const { timeZone } = useWorkspace()
   const isActive = apiKey.status === 'active'
+  // The creator left, or was demoted below admin: they may still have the key.
   const creatorLeft = isActive && !apiKey.created_by_is_member
+  const creatorDemoted = isActive && apiKey.created_by_is_member && !apiKey.created_by_is_admin
+  const creatorWarning = creatorLeft || creatorDemoted
   return (
     <li className="rounded-xl border border-line bg-card px-4 py-3">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -76,6 +79,7 @@ function KeyCard({ apiKey, onCancel }: { apiKey: ApiKey; onCancel?: () => void }
             <h3 className="font-medium text-ink">{apiKey.name}</h3>
             <StatusBadge tone={isActive ? 'green' : 'neutral'}>{isActive ? 'Active' : 'Cancelled'}</StatusBadge>
             {creatorLeft && <StatusBadge tone="amber">Creator has left</StatusBadge>}
+            {creatorDemoted && <StatusBadge tone="amber">Creator is no longer an admin</StatusBadge>}
           </div>
           <p className="mt-1 font-mono text-[13px] text-muted">{apiKey.prefix}…</p>
           <dl className="mt-2 grid gap-x-6 gap-y-1 text-[13px] sm:grid-cols-2">
@@ -123,7 +127,7 @@ function KeyCard({ apiKey, onCancel }: { apiKey: ApiKey; onCancel?: () => void }
           </Button>
         )}
       </div>
-      {creatorLeft && (
+      {creatorWarning && (
         <p role="note" className="mt-3 flex items-start gap-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-ink">
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber" aria-hidden="true" />
           {CREATOR_LEFT_WARNING}

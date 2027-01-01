@@ -15,7 +15,7 @@ export const IP_HELP = "This is the address of the server that sent the request,
 
 const outcomeFilters: { value: ActivityFilters['outcome']; label: string }[] = [
   { value: '', label: 'All' },
-  { value: 'accepted', label: 'Sent' },
+  { value: 'accepted', label: 'Accepted' },
   { value: 'refused', label: 'Refused' },
 ]
 

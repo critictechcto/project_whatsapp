@@ -72,8 +72,9 @@ export const handlers: AreaMockHandlers = [
       prefix: secret.slice(0, 'upc_live_'.length + 8),
       status: 'active',
       created_at: nowIso(),
-      created_by_name: ctx.user.full_name,
+      created_by_name: ctx.user.full_name ?? '',
       created_by_is_member: true,
+      created_by_is_admin: true,
       last_used_at: null,
       last_used_ip: '',
       cancelled_at: null,
@@ -92,7 +93,7 @@ export const handlers: AreaMockHandlers = [
     if (key.status === 'active') {
       key.status = 'cancelled'
       key.cancelled_at = nowIso()
-      key.cancelled_by_name = ctx.user.full_name
+      key.cancelled_by_name = ctx.user.full_name ?? ''
     }
     return response(200).json(toKey(key))
   }),

@@ -51,3 +51,90 @@ export const sampleAccepted = {
   created_at: '2027-01-01T10:15:00Z',
   replayed: false,
 } satisfies MessageAccepted
+
+type SampleField = [name: string, value: unknown]
+
+/** The sample's fields, with the reference taken from the client's own user id in code examples. */
+function fields(): SampleField[] {
+  return Object.entries(sampleMessageRequest)
+}
+
+function bodyLines(render: (name: string, value: unknown) => string, indent: string): string {
+  return fields()
+    .map(([name, value]) => `${indent}${render(name, value)},`)
+    .join('\n')
+}
+
+/** Node 18+ (`fetch`), on the server. */
+export function sampleNode(): string {
+  const body = bodyLines(
+    (name, value) => (name === 'reference' ? `${name}: \`signup-\${user.id}\`` : `${name}: ${JSON.stringify(value)}`),
+    '    ',
+  )
+  return `// Node 18 or later, on your server only.
+const response = await fetch("${DEVELOPER_API_URL}", {
+  method: "POST",
+  headers: {
+    Authorization: \`Bearer \${process.env.${API_KEY_VARIABLE}}\`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+${body}
+  }),
+});
+const result = await response.json();
+if (!response.ok) {
+  console.error(response.status, result.error.code, result.error.details?.request_id);
+}`
+}
+
+/** PHP with cURL, on the server. */
+export function samplePhp(): string {
+  const body = bodyLines(
+    (name, value) => `"${name}" => ${name === 'reference' ? '"signup-" . $user_id' : JSON.stringify(value)}`,
+    '    ',
+  )
+  return `<?php
+// On your server only. The key comes from your server's settings, never from the page.
+$body = json_encode([
+${body}
+]);
+$ch = curl_init("${DEVELOPER_API_URL}");
+curl_setopt_array($ch, [
+    CURLOPT_POST => true,
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_HTTPHEADER => [
+        "Authorization: Bearer " . getenv("${API_KEY_VARIABLE}"),
+        "Content-Type: application/json",
+    ],
+    CURLOPT_POSTFIELDS => $body,
+    CURLOPT_TIMEOUT => 15,
+]);
+$result = json_decode(curl_exec($ch), true);
+$status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+curl_close($ch);`
+}
+
+/** Python 3 with requests, on the server. */
+export function samplePython(): string {
+  const python = (value: unknown) => (value === true ? 'True' : value === false ? 'False' : JSON.stringify(value))
+  const body = bodyLines(
+    (name, value) => `"${name}": ${name === 'reference' ? 'f"signup-{user.id}"' : python(value)}`,
+    '        ',
+  )
+  return `# Python 3 with the requests package, on your server only.
+import os
+import requests
+
+response = requests.post(
+    "${DEVELOPER_API_URL}",
+    headers={"Authorization": f"Bearer {os.environ['${API_KEY_VARIABLE}']}"},
+    json={
+${body}
+    },
+    timeout=15,
+)
+if response.status_code != 202:
+    error = response.json()["error"]
+    print(response.status_code, error["code"], error["details"].get("request_id"))`
+}

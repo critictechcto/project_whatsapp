@@ -7,7 +7,7 @@
 // (…/whatsapp/templates/template-categorization) says mixed utility and marketing content is marketing
 // and that Meta can change a template's category. Examples use fake numbers and no real key.
 import type { ReactNode } from 'react'
-import { DEVELOPER_API_URL, sampleAccepted, sampleCurl } from '../../../config/developerApi'
+import { DEVELOPER_API_URL, sampleAccepted, sampleCurl, sampleNode, samplePhp, samplePython } from '../../../config/developerApi'
 import { site } from '../../../config/site'
 import { Callout } from '../components/Callout'
 import { GuideLink, GuideSection, List, Problem, Ui } from '../components/prose'
@@ -16,75 +16,9 @@ import { Step, Steps } from '../components/Steps'
 const ENDPOINT = DEVELOPER_API_URL
 const curl = sampleCurl()
 
-const node = `// Node 18 or later, on your server only.
-const response = await fetch("${ENDPOINT}", {
-  method: "POST",
-  headers: {
-    Authorization: \`Bearer \${process.env.UPCHATZ_API_KEY}\`,
-    "Content-Type": "application/json",
-  },
-  body: JSON.stringify({
-    phone: "+919876543210",
-    name: "Asha Rao",
-    template: "welcome",
-    language: "en",
-    values: ["Asha"],
-    whatsapp_permission: true,
-    reference: \`signup-\${user.id}\`,
-  }),
-});
-const result = await response.json();
-if (!response.ok) {
-  console.error(response.status, result.error.code, result.error.details?.request_id);
-}`
-
-const php = `<?php
-// On your server only. The key comes from your server's settings, never from the page.
-$body = json_encode([
-    "phone" => "+919876543210",
-    "name" => "Asha Rao",
-    "template" => "welcome",
-    "language" => "en",
-    "values" => ["Asha"],
-    "whatsapp_permission" => true,
-    "reference" => "signup-" . $user_id,
-]);
-$ch = curl_init("${ENDPOINT}");
-curl_setopt_array($ch, [
-    CURLOPT_POST => true,
-    CURLOPT_RETURNTRANSFER => true,
-    CURLOPT_HTTPHEADER => [
-        "Authorization: Bearer " . getenv("UPCHATZ_API_KEY"),
-        "Content-Type: application/json",
-    ],
-    CURLOPT_POSTFIELDS => $body,
-    CURLOPT_TIMEOUT => 15,
-]);
-$result = json_decode(curl_exec($ch), true);
-$status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-curl_close($ch);`
-
-const python = `# Python 3 with the requests package, on your server only.
-import os
-import requests
-
-response = requests.post(
-    "${ENDPOINT}",
-    headers={"Authorization": f"Bearer {os.environ['UPCHATZ_API_KEY']}"},
-    json={
-        "phone": "+919876543210",
-        "name": "Asha Rao",
-        "template": "welcome",
-        "language": "en",
-        "values": ["Asha"],
-        "whatsapp_permission": True,
-        "reference": f"signup-{user.id}",
-    },
-    timeout=15,
-)
-if response.status_code != 202:
-    error = response.json()["error"]
-    print(response.status_code, error["code"], error["details"].get("request_id"))`
+const node = sampleNode()
+const php = samplePhp()
+const python = samplePython()
 
 const accepted = JSON.stringify(sampleAccepted, null, 2)
 

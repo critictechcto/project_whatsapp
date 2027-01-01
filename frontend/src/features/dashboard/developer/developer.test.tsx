@@ -46,11 +46,28 @@ describe('API keys page', () => {
     expect(JSON.stringify({ ...localStorage })).not.toContain(key)
     expect(JSON.stringify({ ...sessionStorage })).not.toContain(key)
 
+    // Only "I’ve saved the key" closes it: no close button, Escape and outside clicks do nothing.
+    expect(shown.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await user.click(document.body)
+    expect(screen.getByRole('dialog', { name: 'Your new key: Shop app' })).toBeInTheDocument()
+
     await user.click(shown.getByRole('button', { name: 'I’ve saved the key' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(document.body).not.toHaveTextContent(key)
     const active = within(await screen.findByRole('list', { name: 'Active keys' }))
     expect(await active.findByRole('heading', { name: 'Shop app' })).toBeInTheDocument()
+  })
+
+  it('warns about a key whose creator is no longer an admin', async () => {
+    const website = developerState().keys.find((key) => key.id === keyIds.website)!
+    website.created_by_is_admin = false
+    signIn()
+    renderDashboard(base)
+    const active = within(await screen.findByRole('list', { name: 'Active keys' }))
+    const card = active.getByRole('heading', { name: 'Website' }).closest('li')!
+    expect(card).toHaveTextContent('Creator is no longer an admin')
+    expect(within(card).getByRole('note')).toHaveTextContent(CREATOR_LEFT_WARNING)
   })
 
   it('needs a name for a new key', async () => {
