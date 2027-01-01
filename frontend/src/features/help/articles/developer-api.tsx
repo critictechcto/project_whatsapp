@@ -46,7 +46,7 @@ const errors: [string, string, string][] = [
   ['400', 'workspace_header_not_allowed', 'Don’t send X-Workspace-ID: the key decides the workspace.'],
   ['400', 'language_required', 'The template exists in several languages: add language.'],
   ['400', 'template_category_not_supported', 'Authentication (one-time code) templates can’t be sent with the API.'],
-  ['400', 'template_not_supported', 'The template needs a header file, a button value or something else the API can’t fill yet.'],
+  ['400', 'template_not_supported', 'The template needs a header file, a button value, named variables such as {{first_name}} or something else the API can’t fill yet.'],
   ['400', 'wrong_value_count', 'values has the wrong number of items. details has expected and given.'],
   ['401', 'invalid_api_key', 'The key is missing, wrong or cancelled.'],
   ['404', 'template_not_found', 'No template with that name (and language) on the sending number’s account.'],
@@ -60,10 +60,12 @@ const errors: [string, string, string][] = [
   ['409', 'phone_number_not_registered', 'The sending number isn’t registered for sending.'],
   ['409', 'contact_opted_out', 'The person opted out of your messages. Don’t send them more.'],
   ['409', 'quota_exceeded', 'A new contact would pass your plan’s contact limit.'],
+  ['411', 'length_required', 'Send a Content-Length header (no chunked bodies).'],
   ['413', 'request_too_large', 'The body is over 16 KB.'],
   ['415', 'unsupported_media_type', 'Send JSON with Content-Type: application/json.'],
   ['429', 'throttled', 'Too many requests a minute. Wait for Retry-After seconds.'],
   ['429', 'daily_limit_reached', 'Your daily limit is reached. Wait for Retry-After, or raise the limit on the API page.'],
+  ['500', 'server_error', 'Something went wrong on our side. Send the same request again with the same reference.'],
 ]
 
 export default function DeveloperApi() {
@@ -143,8 +145,8 @@ export default function DeveloperApi() {
           </li>
           <li>Authentication (one-time code) templates can’t be sent with the API.</li>
           <li>
-            Templates that need a header picture, video or document, a value in a website button, or a copy-code button can’t
-            be sent with the API yet.
+            Templates that need a header picture, video or document, a value in a website button, a copy-code button, or
+            named variables such as <Mono>{'{{first_name}}'}</Mono> can’t be sent with the API yet: use numbered variables.
           </li>
         </List>
         <Callout tone="important" title="Meta decides the category">
@@ -263,7 +265,8 @@ export default function DeveloperApi() {
       <GuideSection id="errors">
         <p>
           Every error looks like <Mono>{'{"error": {"code", "message", "details"}}'}</Mono>. Act on the <Mono>code</Mono>: it
-          doesn’t change. The message is for people and may be reworded.
+          doesn’t change. The message is for people and may be reworded. <Mono>details</Mono> always has the{' '}
+          <Mono>request_id</Mono>, plus any fields named below.
         </p>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[32rem] border-collapse text-left text-[15px]">
@@ -288,7 +291,9 @@ export default function DeveloperApi() {
         </div>
         <p>
           A message that was accepted can still fail later, for example <Mono>template_now_marketing</Mono> when Meta
-          changed the template’s category, or <Mono>api_key_cancelled</Mono> when the key was cancelled before it went out.
+          changed the template’s category, <Mono>api_key_cancelled</Mono> when the key was cancelled before it went out,{' '}
+          <Mono>feature_not_available</Mono> when your plan lost campaigns, or <Mono>template_not_supported</Mono> when Meta
+          moved the template to a category the API can’t send.
           Those show in the Activity tab.
         </p>
       </GuideSection>
