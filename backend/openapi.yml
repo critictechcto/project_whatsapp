@@ -3711,8 +3711,9 @@ paths:
           description: ''
     post:
       operationId: developer_keys_create
-      description: Create a key. The response's `key` is the only time the full key
-        is shown. 409 `api_key_limit` at 10 active keys.
+      description: 'Create a key. The response''s `key` is the only time the full
+        key is shown (`Cache-Control: no-store`). 409 `api_key_limit` at 10 active
+        keys. Every owner and admin is emailed (never the key).'
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -3747,7 +3748,8 @@ paths:
   /api/v1/developer/keys/{id}/cancel/:
     post:
       operationId: developer_keys_cancel_create
-      description: Cancel the key now. Cancelling a cancelled key changes nothing.
+      description: Cancel the key now; its messages still queued are not sent. Cancelling
+        a cancelled key changes nothing.
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -3779,7 +3781,8 @@ paths:
       description: 'Send one approved WhatsApp template to one person, from your server
         only (`Authorization: Bearer upc_live_…`). Accepted means queued, not delivered.
         The same `reference` with the same body returns the first result (`replayed:
-        true`) and sends nothing; with a different body it is a 409 `reference_conflict`.'
+        true`) and sends nothing; with a different body it is a 409 `reference_conflict`.
+        Every response has an `X-Request-Id` header; errors repeat it in `details.request_id`.'
       tags:
       - developer
       requestBody:
@@ -3799,8 +3802,8 @@ paths:
           description: ''
         '400':
           description: '`invalid`, `invalid_phone`, `permission_required`, `marketing_permission_required`,
-            `workspace_header_not_allowed`, `language_required`, `template_category_not_supported`,
-            `template_not_supported`, `wrong_value_count`'
+            `workspace_header_not_allowed`, `api_key_in_wrong_place`, `language_required`,
+            `template_category_not_supported`, `template_not_supported`, `wrong_value_count`'
         '401':
           description: '`invalid_api_key`'
         '404':
@@ -3809,13 +3812,16 @@ paths:
           description: '`reference_conflict`, `trial_required`, `plan_ended`, `feature_not_available`,
             `template_not_approved`, `whatsapp_not_connected`, `phone_number_not_registered`,
             `contact_opted_out`, `quota_exceeded`'
+        '413':
+          description: '`request_too_large`'
+        '415':
+          description: '`unsupported_media_type`'
         '429':
-          description: '`throttled`; wait `Retry-After` seconds'
+          description: '`throttled` or `daily_limit_reached`; see `Retry-After`'
   /api/v1/developer/requests/:
     get:
       operationId: developer_requests_list
-      description: Requests made with the workspace's keys, newest first (admin and
-        owner).
+      description: The workspace's request log, newest first (admin and owner).
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -3831,12 +3837,23 @@ paths:
         schema:
           type: string
       - in: query
+        name: ip
+        schema:
+          type: string
+        description: Only this IP address (exact).
+      - in: query
+        name: key
+        schema:
+          type: string
+        description: Only this key (id).
+      - in: query
         name: outcome
         schema:
           type: string
           enum:
           - accepted
           - refused
+          - replayed
         description: Only these.
       - name: page_size
         required: false
@@ -3859,6 +3876,64 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaginatedDeveloperApiRequestList'
+          description: ''
+  /api/v1/developer/settings/:
+    get:
+      operationId: developer_settings_retrieve
+      description: 'The workspace''s developer API settings: the daily cap (admin
+        and owner).'
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      tags:
+      - developer
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeveloperApiSettings'
+          description: ''
+    patch:
+      operationId: developer_settings_partial_update
+      description: 'The workspace''s developer API settings: the daily cap (admin
+        and owner).'
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      tags:
+      - developer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedDeveloperApiSettingsRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedDeveloperApiSettingsRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedDeveloperApiSettingsRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeveloperApiSettings'
           description: ''
   /api/v1/inbox/conversations/:
     get:
@@ -9483,6 +9558,9 @@ components:
           format: date-time
           readOnly: true
           nullable: true
+        last_used_ip:
+          type: string
+          readOnly: true
         cancelled_at:
           type: string
           format: date-time
@@ -9499,6 +9577,7 @@ components:
       - created_by_name
       - id
       - last_used_at
+      - last_used_ip
       - name
       - prefix
       - status
@@ -9544,6 +9623,9 @@ components:
           format: date-time
           readOnly: true
           nullable: true
+        last_used_ip:
+          type: string
+          readOnly: true
         cancelled_at:
           type: string
           format: date-time
@@ -9566,6 +9648,7 @@ components:
       - id
       - key
       - last_used_at
+      - last_used_ip
       - name
       - prefix
       - status
@@ -9584,15 +9667,52 @@ components:
           type: string
           format: uuid
           readOnly: true
+        request_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
         created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
           type: string
           format: date-time
           readOnly: true
         reference:
           type: string
           readOnly: true
+        api_key_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
         key_name:
           type: string
+          readOnly: true
+        key_prefix:
+          type: string
+          readOnly: true
+        ip:
+          type: string
+          readOnly: true
+        new_ip:
+          type: boolean
+          readOnly: true
+        user_agent:
+          type: string
+          readOnly: true
+        http_status:
+          type: integer
+          readOnly: true
+          nullable: true
+        duration_ms:
+          type: integer
+          readOnly: true
+          nullable: true
+        count:
+          type: integer
           readOnly: true
         phone_masked:
           type: string
@@ -9626,26 +9746,38 @@ components:
           readOnly: true
           nullable: true
       required:
+      - api_key_id
+      - count
       - created_at
+      - duration_ms
       - error_code
       - error_message
+      - http_status
       - id
+      - ip
       - key_name
+      - key_prefix
       - message_id
+      - new_ip
       - outcome
       - phone_masked
       - reference
+      - request_id
       - status
       - template_category
       - template_language
       - template_name
+      - updated_at
+      - user_agent
     DeveloperApiRequestOutcomeEnum:
       enum:
       - accepted
+      - replayed
       - refused
       type: string
       description: |-
         * `accepted` - Accepted
+        * `replayed` - Replayed
         * `refused` - Refused
     DeveloperApiRequestStatusEnum:
       enum:
@@ -9665,28 +9797,61 @@ components:
         * `delivered` - delivered
         * `read` - read
         * `failed` - failed
+    DeveloperApiSettings:
+      type: object
+      properties:
+        daily_limit:
+          type: integer
+          maximum: 10000
+          minimum: 1
+          description: Accepted API messages allowed in any 24 hours.
+        daily_limit_default:
+          type: integer
+          readOnly: true
+        daily_limit_max:
+          type: integer
+          readOnly: true
+        accepted_last_24h:
+          type: integer
+          readOnly: true
+      required:
+      - accepted_last_24h
+      - daily_limit
+      - daily_limit_default
+      - daily_limit_max
     DeveloperMessageAccepted:
       type: object
       properties:
         id:
           type: string
           format: uuid
+          description: This request's id (also X-Request-Id of the first).
         reference:
           type: string
         status:
-          allOf:
-          - $ref: '#/components/schemas/DeveloperMessageAcceptedStatusEnum'
-          readOnly: true
+          $ref: '#/components/schemas/DeveloperMessageAcceptedStatusEnum'
+        message_id:
+          type: string
+          format: uuid
+          nullable: true
         message_status:
-          allOf:
+          nullable: true
+          description: |-
+            Queued means accepted, not delivered. Null once the message is deleted.
+
+            * `queued` - queued
+            * `sending` - sending
+            * `sent` - sent
+            * `delivered` - delivered
+            * `read` - read
+            * `failed` - failed
+          oneOf:
           - $ref: '#/components/schemas/DeveloperMessageStatusEnum'
-          readOnly: true
+          - $ref: '#/components/schemas/NullEnum'
         phone:
           type: string
         template:
-          allOf:
-          - $ref: '#/components/schemas/DeveloperMessageTemplate'
-          readOnly: true
+          $ref: '#/components/schemas/DeveloperMessageTemplate'
         created_at:
           type: string
           format: date-time
@@ -9695,6 +9860,7 @@ components:
       required:
       - created_at
       - id
+      - message_id
       - message_status
       - phone
       - reference
@@ -9737,7 +9903,7 @@ components:
             type: string
             minLength: 1
             maxLength: 1024
-          description: Body values {{1}}, {{2}}... in order.
+          description: Body values {{1}}, {{2}}... in order. Plain text.
           maxItems: 50
         whatsapp_permission:
           type: boolean
@@ -9752,8 +9918,8 @@ components:
         reference:
           type: string
           minLength: 1
-          description: Your own id for this message (letters, digits, . _ - :). Sending
-            the same reference again never sends a second message.
+          description: Your own id for this message (letters, digits, . _ - :). The
+            same reference is never sent twice within 12 months.
           maxLength: 100
           pattern: ^[A-Za-z0-9._:-]{1,100}$
         from_number:
@@ -9791,6 +9957,7 @@ components:
           type: string
         category:
           type: string
+          nullable: true
       required:
       - category
       - language
@@ -13865,6 +14032,14 @@ components:
           items:
             type: string
             format: uuid
+    PatchedDeveloperApiSettingsRequest:
+      type: object
+      properties:
+        daily_limit:
+          type: integer
+          maximum: 10000
+          minimum: 1
+          description: Accepted API messages allowed in any 24 hours.
     PatchedFlowRequest:
       type: object
       properties:

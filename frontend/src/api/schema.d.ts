@@ -1410,7 +1410,7 @@ export interface paths {
         /** @description The workspace's API keys (admin and owner). Create shows the full key once. */
         get: operations["developer_keys_list"];
         put?: never;
-        /** @description Create a key. The response's `key` is the only time the full key is shown. 409 `api_key_limit` at 10 active keys. */
+        /** @description Create a key. The response's `key` is the only time the full key is shown (`Cache-Control: no-store`). 409 `api_key_limit` at 10 active keys. Every owner and admin is emailed (never the key). */
         post: operations["developer_keys_create"];
         delete?: never;
         options?: never;
@@ -1427,7 +1427,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Cancel the key now. Cancelling a cancelled key changes nothing. */
+        /** @description Cancel the key now; its messages still queued are not sent. Cancelling a cancelled key changes nothing. */
         post: operations["developer_keys_cancel_create"];
         delete?: never;
         options?: never;
@@ -1444,7 +1444,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Send one approved WhatsApp template to one person, from your server only (`Authorization: Bearer upc_live_…`). Accepted means queued, not delivered. The same `reference` with the same body returns the first result (`replayed: true`) and sends nothing; with a different body it is a 409 `reference_conflict`. */
+        /** @description Send one approved WhatsApp template to one person, from your server only (`Authorization: Bearer upc_live_…`). Accepted means queued, not delivered. The same `reference` with the same body returns the first result (`replayed: true`) and sends nothing; with a different body it is a 409 `reference_conflict`. Every response has an `X-Request-Id` header; errors repeat it in `details.request_id`. */
         post: operations["developer_messages_send"];
         delete?: never;
         options?: never;
@@ -1459,7 +1459,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Requests made with the workspace's keys, newest first (admin and owner). */
+        /** @description The workspace's request log, newest first (admin and owner). */
         get: operations["developer_requests_list"];
         put?: never;
         post?: never;
@@ -1467,6 +1467,24 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/developer/settings/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The workspace's developer API settings: the daily cap (admin and owner). */
+        get: operations["developer_settings_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description The workspace's developer API settings: the daily cap (admin and owner). */
+        patch: operations["developer_settings_partial_update"];
         trace?: never;
     };
     "/api/v1/inbox/conversations/": {
@@ -3664,6 +3682,7 @@ export interface components {
             readonly created_by_is_member: boolean;
             /** Format: date-time */
             readonly last_used_at: string | null;
+            readonly last_used_ip: string;
             /** Format: date-time */
             readonly cancelled_at: string | null;
             readonly cancelled_by_name: string;
@@ -3684,6 +3703,7 @@ export interface components {
             readonly created_by_is_member: boolean;
             /** Format: date-time */
             readonly last_used_at: string | null;
+            readonly last_used_ip: string;
             /** Format: date-time */
             readonly cancelled_at: string | null;
             readonly cancelled_by_name: string;
@@ -3699,10 +3719,23 @@ export interface components {
         DeveloperApiRequest: {
             /** Format: uuid */
             readonly id: string;
+            /** Format: uuid */
+            readonly request_id: string | null;
             /** Format: date-time */
             readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
             readonly reference: string;
+            /** Format: uuid */
+            readonly api_key_id: string | null;
             readonly key_name: string;
+            readonly key_prefix: string;
+            readonly ip: string;
+            readonly new_ip: boolean;
+            readonly user_agent: string;
+            readonly http_status: number | null;
+            readonly duration_ms: number | null;
+            readonly count: number;
             readonly phone_masked: string;
             readonly template_name: string;
             readonly template_language: string;
@@ -3716,10 +3749,11 @@ export interface components {
         };
         /**
          * @description * `accepted` - Accepted
+         *     * `replayed` - Replayed
          *     * `refused` - Refused
          * @enum {string}
          */
-        DeveloperApiRequestOutcomeEnum: "accepted" | "refused";
+        DeveloperApiRequestOutcomeEnum: "accepted" | "replayed" | "refused";
         /**
          * @description * `refused` - refused
          *     * `queued` - queued
@@ -3731,14 +3765,36 @@ export interface components {
          * @enum {string}
          */
         DeveloperApiRequestStatusEnum: "refused" | "queued" | "sending" | "sent" | "delivered" | "read" | "failed";
+        DeveloperApiSettings: {
+            /** @description Accepted API messages allowed in any 24 hours. */
+            daily_limit: number;
+            readonly daily_limit_default: number;
+            readonly daily_limit_max: number;
+            readonly accepted_last_24h: number;
+        };
         DeveloperMessageAccepted: {
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description This request's id (also X-Request-Id of the first).
+             */
             id: string;
             reference: string;
-            readonly status: components["schemas"]["DeveloperMessageAcceptedStatusEnum"];
-            readonly message_status: components["schemas"]["DeveloperMessageStatusEnum"];
+            status: components["schemas"]["DeveloperMessageAcceptedStatusEnum"];
+            /** Format: uuid */
+            message_id: string | null;
+            /**
+             * @description Queued means accepted, not delivered. Null once the message is deleted.
+             *
+             *     * `queued` - queued
+             *     * `sending` - sending
+             *     * `sent` - sent
+             *     * `delivered` - delivered
+             *     * `read` - read
+             *     * `failed` - failed
+             */
+            message_status: (components["schemas"]["DeveloperMessageStatusEnum"] | components["schemas"]["NullEnum"]) | null;
             phone: string;
-            readonly template: components["schemas"]["DeveloperMessageTemplate"];
+            template: components["schemas"]["DeveloperMessageTemplate"];
             /** Format: date-time */
             created_at: string;
             replayed: boolean;
@@ -3763,7 +3819,7 @@ export interface components {
              * @default
              */
             language: string;
-            /** @description Body values {{1}}, {{2}}... in order. */
+            /** @description Body values {{1}}, {{2}}... in order. Plain text. */
             values?: string[];
             /** @description Must be true: the person agreed to get WhatsApp messages from the business. */
             whatsapp_permission?: boolean | null;
@@ -3772,7 +3828,7 @@ export interface components {
              * @default false
              */
             marketing_permission: boolean;
-            /** @description Your own id for this message (letters, digits, . _ - :). Sending the same reference again never sends a second message. */
+            /** @description Your own id for this message (letters, digits, . _ - :). The same reference is never sent twice within 12 months. */
             reference: string;
             /**
              * @description Your business number to send from, in E.164. Default: the default number.
@@ -3793,7 +3849,7 @@ export interface components {
         DeveloperMessageTemplate: {
             name: string;
             language: string;
-            category: string;
+            category: string | null;
         };
         EmailVerifyRequest: {
             token: string;
@@ -5680,6 +5736,10 @@ export interface components {
                 [key: string]: unknown;
             };
             tags?: string[];
+        };
+        PatchedDeveloperApiSettingsRequest: {
+            /** @description Accepted API messages allowed in any 24 hours. */
+            daily_limit?: number;
         };
         PatchedFlowRequest: {
             name?: string;
@@ -9868,7 +9928,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeveloperMessageAccepted"];
                 };
             };
-            /** @description `invalid`, `invalid_phone`, `permission_required`, `marketing_permission_required`, `workspace_header_not_allowed`, `language_required`, `template_category_not_supported`, `template_not_supported`, `wrong_value_count` */
+            /** @description `invalid`, `invalid_phone`, `permission_required`, `marketing_permission_required`, `workspace_header_not_allowed`, `api_key_in_wrong_place`, `language_required`, `template_category_not_supported`, `template_not_supported`, `wrong_value_count` */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9896,7 +9956,21 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description `throttled`; wait `Retry-After` seconds */
+            /** @description `request_too_large` */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unsupported_media_type` */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `throttled` or `daily_limit_reached`; see `Retry-After` */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -9910,8 +9984,12 @@ export interface operations {
             query?: {
                 /** @description The pagination cursor value. */
                 cursor?: string;
+                /** @description Only this IP address (exact). */
+                ip?: string;
+                /** @description Only this key (id). */
+                key?: string;
                 /** @description Only these. */
-                outcome?: "accepted" | "refused";
+                outcome?: "accepted" | "refused" | "replayed";
                 /** @description Number of results to return per page. */
                 page_size?: number;
                 /** @description Only this reference. */
@@ -9932,6 +10010,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaginatedDeveloperApiRequestList"];
+                };
+            };
+        };
+    };
+    developer_settings_retrieve: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeveloperApiSettings"];
+                };
+            };
+        };
+    };
+    developer_settings_partial_update: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedDeveloperApiSettingsRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedDeveloperApiSettingsRequest"];
+                "multipart/form-data": components["schemas"]["PatchedDeveloperApiSettingsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeveloperApiSettings"];
                 };
             };
         };
