@@ -236,6 +236,7 @@ export const plans: Plan[] = [
     features: [
       'Campaigns, sent now or scheduled',
       'Keyword automations and opt-in requests',
+      'API to send utility and marketing templates from your website',
       'Shared team inbox and templates',
       'CSV contact import with tags',
       'Welcome and away messages, opt-in and opt-out',
@@ -254,6 +255,7 @@ export const plans: Plan[] = [
       'Orders, and bookings with advance payment',
       'Offer codes and order alerts on your WhatsApp',
       'Chatbot flows: menus, questions and replies built on a canvas',
+      'API to send utility templates from your website',
       'Shared team inbox and templates',
       'Welcome and away messages, opt-in and opt-out',
       'Analytics reports',

@@ -35,10 +35,12 @@ From `backend/apps/billing/plans.py` and `entitlements.py` (decided 2026-11-30, 
 | `scheduled_campaigns` | – | yes | yes |
 | `keyword_automations` | – | yes | yes |
 | `analytics` | yes | yes | yes |
-| `api_access` | – | – | – (on no plan until the developer API is built) |
+| `api_access` | – | – | – (checked nowhere: every plan has the developer API) |
+| Developer API (`docs/contracts/developer-api.md`) | utility templates | utility and marketing templates | utility and marketing templates |
 
 - **Trial:** 14 days on Complete (`TRIAL_PLAN_SLUG`, `TRIAL_DAYS`).
 - **Every plan:** the inbox, templates, contacts, CSV import, consent, welcome/away rules and number health are not gated.
+- **Developer API (built 1 January 2027, not released yet):** every plan, the trial included, gets API keys (owners and admins, on the API page under Workspace). `POST /api/v1/developer/messages/` sends one approved template to one person from the business's own server. UTILITY templates on every plan; MARKETING templates need `campaigns` (so not Seller) and `marketing_permission: true`; AUTHENTICATION templates are refused. Sending stops with the plan (`trial_required`, `plan_ended`). Legacy Starter, Growth and Pro have `campaigns`, so they may send both, within their contact limits. Not in v1: campaigns, chat replies, outbound webhooks, several recipients per request, reading contacts or messages.
 - **Legacy plans:** Starter, Growth and Pro stay in the table, inactive (billing migration 0008). They are hidden from the plans list and checkout; existing subscriptions keep them until the business changes plan.
 - **When a subscription is halted, cancelled or expired:** every feature is off, and each limit is frozen at current usage. Nothing is deleted, but nothing new can be added.
 - **Only these exist:** three quota metrics and six feature keys. Anything else is not metered (see section 5).
@@ -198,7 +200,7 @@ These are claims on the site or the plan cards with no matching feature.
 
 | Claim | Where it's claimed | What exists |
 |---|---|---|
-| REST API and webhooks, test and live API keys | Growth card, `landing/sections/Developers.tsx`, `Faq.tsx` | Nothing. `api_access` is checked nowhere; `backend/apps/developer_api` has no endpoints |
+| Webhooks, test keys and the wider REST API | `landing/sections/Developers.tsx`, `Faq.tsx` | The developer API (v1) sends one approved template per request with live keys; no webhooks, no test keys, no reading of contacts or messages |
 | Recurring campaigns (daily, weekly, monthly) | Growth card, `Features.tsx` | One-time schedule only |
 | Quiet hours; pause or edit an upcoming run | `Features.tsx` | A scheduled campaign can only be cancelled |
 | Advanced automation flows | Pro card | Single-step rules with up to 5 actions; no flow builder |
@@ -238,7 +240,7 @@ These could become a plan limit or gate, but the code doesn't count or check the
 
 ## 6. Gaps found while listing (resolved 2026-10-22)
 
-- **Plans page showed raw keys.** The dashboard Plans page now names each feature ("Scheduled campaigns", "Sell on WhatsApp"); unknown keys are shown as words (`frontend/src/features/dashboard/billing/plans.ts` `featureLabel`). The mock returns the backend's keys, so tests cover it. `api_access` is hidden until the developer API is built.
+- **Plans page showed raw keys.** The dashboard Plans page now names each feature ("Scheduled campaigns", "Sell on WhatsApp"); unknown keys are shown as words (`frontend/src/features/dashboard/billing/plans.ts` `featureLabel`). The mock returns the backend's keys, so tests cover it. `api_access` stays hidden: nothing checks it (the developer API is on every plan by its features).
 - **Contacts from chats.** Every contact counts towards the `contacts` limit, including ones created when a customer writes in. Those inbound contacts are never blocked, so a customer's message is never dropped; reaching the limit then blocks manual adds and imports. The inbox only starts conversations with existing contacts, so nothing business-initiated creates contacts past the limit.
 - **Schedules are re-checked.** When a scheduled campaign is due and the plan no longer has `scheduled_campaigns`, it is paused with the reason and sends nothing; *Resume* sends it now. Resuming into a future time needs the feature.
 - **Payment reminder is sent.** `orders.send_payment_reminders` (every 5 minutes) reminds the buyer once per checkout attempt, 15 minutes after the link was sent (`ORDER_PAYMENT_REMINDER_MINUTES`, 0 = off), while the link has more than 5 minutes left.

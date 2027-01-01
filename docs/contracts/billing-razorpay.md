@@ -108,4 +108,4 @@ Research and reasons: `docs/product/pricing-research.md`. Prices live in Razorpa
 - Legacy plans `starter`, `growth` and `pro` stay in the table with `is_active=False` (billing migration 0008): they leave `public-plans` and checkout, while existing subscriptions and trials keep them until the business changes plan.
 - Bigger teams: "Talk to sales"; limits are raised per workspace by the owner in admin. No add-ons yet.
 - Dashboard Plans page: when no plan is chosen yet, it preselects from the workspace goals — only `sell` → Seller; `marketing` and/or `support` without `sell` → Marketer; `sell` plus another goal → Complete; no goals → Complete.
-- `api_access` is on no plan until the developer API is built.
+- `api_access` is on no plan and checked nowhere: every plan has the developer API, limited by the plan's other features (UTILITY templates on every plan, MARKETING with `campaigns`; `docs/contracts/developer-api.md`).

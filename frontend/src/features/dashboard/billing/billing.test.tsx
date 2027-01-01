@@ -272,8 +272,9 @@ describe('billing', () => {
     expect(within(complete).getByText('Everything in Seller')).toBeInTheDocument()
     expect(screen.getAllByText('Analytics reports')).toHaveLength(3)
     expect(screen.queryByText('scheduled_campaigns')).not.toBeInTheDocument()
-    // The developer API isn't built, so `api_access` isn't shown.
+    // Every plan has the developer API (by its features), so the unused `api_access` key isn't shown.
     expect(screen.queryByText('API access')).not.toBeInTheDocument()
+    expect(within(marketer).getByText('API to send utility and marketing templates from your website')).toBeInTheDocument()
   })
 
   it('shows an interval without a price as not available and blocks its checkout', async () => {

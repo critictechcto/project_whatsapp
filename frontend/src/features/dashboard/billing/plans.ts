@@ -30,7 +30,8 @@ const featureNames: Record<string, string> = {
   chatbot_flows: 'Chatbot flows',
 }
 
-// Plan features not shown to customers yet: the developer API behind `api_access` isn't built.
+// Plan features not shown to customers: `api_access` is checked nowhere (every plan has the developer
+// API, by the plan's other features; docs/contracts/developer-api.md).
 const hiddenFeatures = new Set(['api_access'])
 
 /** A plan's features as display names, without the hidden ones. */
