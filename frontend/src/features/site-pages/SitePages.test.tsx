@@ -79,6 +79,18 @@ describe('site pages', () => {
     expect(await screen.findByRole('heading', { name: 'Deleting data received from Meta' })).toBeInTheDocument()
   })
 
+  it('privacy describes API request records and how long they are kept', async () => {
+    visit('/privacy/')
+    const data = (await screen.findByRole('heading', { name: 'What we process' })).closest('section')!
+    expect(data).toHaveTextContent(
+      `Requests a business’s own systems make to the ${site.name} API: the time, the IP address and software name (user agent) of the sending server, the result, the template used, the reference the business gave the request and a masked phone number. We don’t keep the full API key, only a secure hash and its first few characters.`,
+    )
+    const retention = screen.getByRole('heading', { name: 'Retention and deletion' }).closest('section')!
+    expect(retention).toHaveTextContent(
+      'Records of API requests are deleted after 90 days, except a scrambled copy of the reference, kept for 12 months so the same message isn’t sent twice. Records of requests made with a missing or wrong API key are deleted after 30 days.',
+    )
+  })
+
   it('privacy says the public website uses Google Analytics and the dashboard does not', async () => {
     visit('/privacy/')
     const cookies = (await screen.findByRole('heading', { name: 'Cookies and local storage' })).closest('section')!

@@ -62,6 +62,11 @@ export function PrivacyPage() {
           <li>Your name, email address and password (stored only as a secure hash).</li>
           <li>Workspace details such as business name, team members, their roles and invitations.</li>
           <li>Activity needed to run and secure the service, such as sign-in times, IP address and device details.</li>
+          <li>
+            Requests a business’s own systems make to the {name} API: the time, the IP address and software name (user
+            agent) of the sending server, the result, the template used, the reference the business gave the request and
+            a masked phone number. We don’t keep the full API key, only a secure hash and its first few characters.
+          </li>
         </BulletList>
 
         <Subheading>WhatsApp business data</Subheading>
@@ -184,7 +189,9 @@ export function PrivacyPage() {
           We keep data for as long as a workspace is active and as needed to provide the service. When a business
           deletes data or closes its workspace, we delete or anonymise that data within a reasonable period, except
           where we must keep records longer for legal, tax or dispute reasons. Copies in backups are removed as those
-          backups expire.
+          backups expire. Records of API requests are deleted after 90 days, except a scrambled copy of the reference,
+          kept for 12 months so the same message isn’t sent twice. Records of requests made with a missing or wrong API
+          key are deleted after 30 days.
         </p>
       </ProseSection>
 
