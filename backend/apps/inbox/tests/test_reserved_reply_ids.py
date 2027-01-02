@@ -81,7 +81,7 @@ def test_builder_allows_a_reserved_payload_with_the_trusted_flag(quick_reply_tem
         allow_reserved_reply_ids=True,
     )
 
-    [button] = [c for c in template_object["components"] if c["sub_type"] == "quick_reply"]
+    [button] = [c for c in template_object["components"] if c.get("sub_type") == "quick_reply"]
     assert button["parameters"] == [{"type": "payload", "payload": RESERVED}]
 
 
