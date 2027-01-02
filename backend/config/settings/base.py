@@ -396,6 +396,10 @@ CELERY_TIMEZONE = TIME_ZONE
 # django-celery-beat's DatabaseScheduler that keeps its last good schedule when the database fails
 # and never loses a saved run time (common/beat_scheduler.py).
 CELERY_BEAT_SCHEDULER = "common.beat_scheduler:ResilientDatabaseScheduler"
+# Save each task's run time right after it is sent (Celery's default saves every 3 minutes), so a
+# beat that is killed repeats at most its last send. Two small queries per send; while the
+# database is unavailable the scheduler skips these saves and keeps the run times until it's back.
+CELERY_BEAT_SYNC_EVERY = 1
 CELERY_TASK_ALWAYS_EAGER = False
 # How long beat retries loading the schedule at startup before it exits (code 75) so the platform
 # restarts it. Keep it below BEAT_WATCHDOG_STARTUP_SECONDS.

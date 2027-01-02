@@ -22,8 +22,11 @@ minutes, so the default limit of 4 minutes is well clear of normal slowness.
 
 Settings (Django, from environment variables in ``config/settings/base.py``):
 ``BEAT_WATCHDOG_ENABLED``, ``BEAT_WATCHDOG_STALL_SECONDS``, ``BEAT_WATCHDOG_STARTUP_SECONDS``,
-``BEAT_WATCHDOG_CHECK_SECONDS``. It only runs in a ``celery beat`` process (not in a worker with an
-embedded ``-B`` beat, the API, management commands or tests) and never in eager mode.
+``BEAT_WATCHDOG_CHECK_SECONDS``. It only runs in beat: started at import when argv looks like
+``celery ... beat``, and otherwise by ``common.beat_scheduler`` when beat builds its scheduler.
+Never in a worker (not even one with an embedded ``-B`` beat), the API, management commands, tests
+or eager mode. ``celery beat --detach`` forks after the import-time start; the child starts its own
+thread. The scheduler logs whether it runs once logging is set up.
 
 Nothing it writes contains a host name, a URL, credentials or an error message.
 """
@@ -180,7 +183,10 @@ def terminate_beat(
 
 _lock = threading.Lock()
 _watchdog: BeatWatchdog | None = None
+_thread: threading.Thread | None = None
 _stop = threading.Event()
+_skip_reason: str | None = None
+_status_logged = False
 
 
 def note_tick() -> None:
@@ -207,48 +213,125 @@ def is_beat_command(argv: Sequence[str]) -> bool:
     return runs_celery and "beat" in args and "worker" not in args
 
 
-def start(*, argv: Sequence[str] | None = None) -> threading.Thread | None:
-    """Start the watchdog thread if this process is ``celery beat`` (once per process)."""
-    global _watchdog
-    if not is_beat_command(sys.argv if argv is None else argv):
-        return None
+def _why_not(argv: Sequence[str], *, require_program: bool, django_settings) -> str | None:
+    """Why the watchdog must not run in this process, or None when it may."""
+    if "worker" in [str(arg) for arg in argv[1:]]:
+        return "beat runs inside a worker"
+    if require_program and not is_beat_command(argv):
+        return "not a celery beat command"
+    if getattr(django_settings, "CELERY_TASK_ALWAYS_EAGER", False):
+        return "eager mode"
+    if not getattr(django_settings, "BEAT_WATCHDOG_ENABLED", False):
+        return "BEAT_WATCHDOG_ENABLED is off"
+    return None
+
+
+def start(
+    *, argv: Sequence[str] | None = None, require_program: bool = True
+) -> threading.Thread | None:
+    """Start the watchdog thread (once per process) where it may run.
+
+    ``require_program`` (the import-time start) also requires argv to look like ``celery beat``,
+    so nothing else that imports ``config.celery`` starts it. The scheduler's own call passes
+    False: only beat builds the scheduler, so argv[0] doesn't matter there. Never in a worker.
+    """
+    global _watchdog, _thread, _skip_reason
+    argv = sys.argv if argv is None else argv
+    if require_program and not is_beat_command(argv):
+        return None  # before touching Django: most processes importing config.celery end here
     from django.conf import settings as django_settings
 
-    if getattr(django_settings, "CELERY_TASK_ALWAYS_EAGER", False):
+    reason = _why_not(argv, require_program=require_program, django_settings=django_settings)
+    if reason is not None:
+        _skip_reason = reason
         return None
     watchdog_settings = BeatWatchdogSettings.from_django(django_settings)
-    if watchdog_settings is None:
-        return None
     with _lock:
         if _watchdog is not None:
             return None
         _stop.clear()
-        _watchdog = BeatWatchdog(settings=watchdog_settings, on_stall=terminate_beat)
-        watchdog = _watchdog
-    thread = threading.Thread(
-        target=watchdog.run, args=(_stop,), name="celery-beat-watchdog", daemon=True
-    )
-    thread.start()
-    logger.info(
-        "Celery beat watchdog started: restart when no scheduler tick finishes for %.0fs "
-        "(%.0fs for the first one), checks every %.0fs.",
-        watchdog_settings.stall_seconds,
-        watchdog_settings.startup_seconds,
-        watchdog_settings.check_seconds,
-    )
+        watchdog = BeatWatchdog(settings=watchdog_settings, on_stall=terminate_beat)
+        thread = threading.Thread(
+            target=watchdog.run, args=(_stop,), name="celery-beat-watchdog", daemon=True
+        )
+        thread.start()
+        _watchdog, _thread, _skip_reason = watchdog, thread, None
     return thread
 
 
-def start_safely() -> None:
-    """``start()`` that never breaks the process importing it (``config/celery.py``)."""
+def start_safely(*, require_program: bool = True) -> None:
+    """``start()`` that never breaks the process calling it."""
+    global _skip_reason
     try:
-        start()
+        start(require_program=require_program)
     except Exception:
+        _skip_reason = "it could not start"
         logger.exception("Celery beat watchdog could not start; beat runs without it.")
+
+
+def is_running() -> bool:
+    thread = _thread
+    return _watchdog is not None and thread is not None and thread.is_alive()
+
+
+def report_status() -> None:
+    """Log once per process whether the watchdog runs (the scheduler calls this at setup, when
+    logging works; the import-time start is too early for its lines to show)."""
+    global _status_logged
+    if _status_logged:
+        return
+    _status_logged = True
+    watchdog = _watchdog
+    if is_running() and watchdog is not None:
+        logger.info(
+            "Beat watchdog running: restart after %.0fs without a completed tick (first tick "
+            "within %.0fs).",
+            watchdog.settings.stall_seconds,
+            watchdog.settings.startup_seconds,
+        )
+        return
+    from django.conf import settings as django_settings
+
+    if getattr(django_settings, "BEAT_WATCHDOG_ENABLED", False):
+        logger.warning(
+            "Beat watchdog enabled but not running (%s): beat will not be restarted if its "
+            "loop stops.",
+            _skip_reason or "its thread has stopped",
+        )
+    else:
+        logger.info("Beat watchdog off (BEAT_WATCHDOG_ENABLED).")
+
+
+def startup_time_left() -> float | None:
+    """Seconds left before the startup deadline, or None (not running, or already ticking)."""
+    watchdog = _watchdog
+    if watchdog is None or watchdog.last_tick is not None:
+        return None
+    return watchdog.settings.startup_seconds - (watchdog._clock() - watchdog.started_at)
 
 
 def stop() -> None:
     """Stop the watchdog (tests; beat shutting down on purpose)."""
-    global _watchdog
+    global _watchdog, _thread, _skip_reason, _status_logged
     _stop.set()
     _watchdog = None
+    _thread = None
+    _skip_reason = None
+    _status_logged = False
+
+
+def _after_fork_in_child() -> None:
+    """``celery beat --detach`` forks after the import-time start: the child has no watchdog
+    thread, so start a fresh one there (with a fresh startup deadline)."""
+    global _lock, _stop, _watchdog, _thread
+    was_running = _watchdog is not None
+    _lock = threading.Lock()  # the parent's lock may have been held at the fork
+    _stop = threading.Event()
+    _watchdog = None
+    _thread = None
+    if was_running:
+        start_safely(require_program=False)
+
+
+if hasattr(os, "register_at_fork"):  # not on Windows
+    os.register_at_fork(after_in_child=_after_fork_in_child)

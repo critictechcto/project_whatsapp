@@ -1,3 +1,4 @@
+import logging
 import socket
 import threading
 
@@ -7,6 +8,27 @@ from django.db.backends.base.base import BaseDatabaseWrapper
 from common import beat_watchdog as bw
 
 SETTINGS = bw.BeatWatchdogSettings(stall_seconds=240, startup_seconds=300, check_seconds=15)
+
+
+@pytest.fixture(autouse=True)
+def reset_watchdog():
+    """Each test starts and ends with no watchdog in this process (stops any thread started)."""
+    bw.stop()
+    yield
+    thread = bw._thread
+    bw.stop()
+    if thread is not None:
+        thread.join(timeout=5)
+
+
+@pytest.fixture
+def enabled(settings):
+    settings.BEAT_WATCHDOG_ENABLED = True
+    settings.CELERY_TASK_ALWAYS_EAGER = False
+    settings.BEAT_WATCHDOG_STALL_SECONDS = 240
+    settings.BEAT_WATCHDOG_STARTUP_SECONDS = 300
+    settings.BEAT_WATCHDOG_CHECK_SECONDS = 15
+    return settings
 
 
 class Clock:
@@ -211,26 +233,113 @@ def test_start_is_off_in_tests():
     assert bw._watchdog is None
 
 
-def test_start_runs_one_daemon_thread_per_process(settings):
-    settings.BEAT_WATCHDOG_ENABLED = True
-    settings.CELERY_TASK_ALWAYS_EAGER = False
-    try:
-        thread = bw.start(argv=["celery", "-A", "config", "beat"])
-        assert isinstance(thread, threading.Thread)
-        assert thread.daemon
-        assert bw.start(argv=["celery", "-A", "config", "beat"]) is None
-        bw.note_tick()
-        assert bw._watchdog.last_tick is not None
-    finally:
-        bw.stop()
-        thread.join(timeout=5)
+def test_start_runs_one_daemon_thread_per_process(enabled):
+    thread = bw.start(argv=["celery", "-A", "config", "beat"])
+    assert isinstance(thread, threading.Thread)
+    assert thread.daemon
+    assert bw.is_running()
+    assert bw.start(argv=["celery", "-A", "config", "beat"]) is None
+    bw.note_tick()
+    assert bw._watchdog.last_tick is not None
+    bw.stop()
+    thread.join(timeout=5)
     assert not thread.is_alive()
 
 
-def test_start_is_off_in_eager_mode(settings):
-    settings.BEAT_WATCHDOG_ENABLED = True
-    settings.CELERY_TASK_ALWAYS_EAGER = True
+def test_start_is_off_in_eager_mode(enabled):
+    enabled.CELERY_TASK_ALWAYS_EAGER = True
     assert bw.start(argv=["celery", "-A", "config", "beat"]) is None
+    assert bw.start(argv=["celery", "-A", "config", "beat"], require_program=False) is None
+
+
+def test_scheduler_start_does_not_depend_on_argv0(enabled):
+    # A launcher whose argv[0] isn't `celery`: the import-time start misses it ...
+    argv = ["/app/bin/python", "/app/bin/run-beat", "-A", "config", "beat"]
+    assert bw.start(argv=argv) is None
+    # ... and the scheduler's own start catches it.
+    assert bw.start(argv=argv, require_program=False) is not None
+    assert bw.is_running()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["/app/.venv/bin/celery", "-A", "config", "worker", "-B"],
+        ["/app/.venv/bin/celery", "-A", "config", "worker", "--beat", "-l", "info"],
+    ],
+)
+def test_never_starts_inside_a_worker(enabled, argv, caplog):
+    assert bw.start(argv=argv) is None
+    assert bw.start(argv=argv, require_program=False) is None
+    assert not bw.is_running()
+    with caplog.at_level(logging.INFO, logger="common.beat_watchdog"):
+        bw.report_status()
+    assert "enabled but not running (beat runs inside a worker)" in caplog.text
+
+
+def test_status_line_is_logged_once_when_running(enabled, caplog):
+    bw.start(argv=["celery", "-A", "config", "beat"])
+    with caplog.at_level(logging.INFO, logger="common.beat_watchdog"):
+        bw.report_status()
+        bw.report_status()
+    lines = [r.getMessage() for r in caplog.records if r.name == "common.beat_watchdog"]
+    assert lines == [
+        "Beat watchdog running: restart after 240s without a completed tick (first tick "
+        "within 300s)."
+    ]
+
+
+def test_status_warns_when_enabled_but_not_running(enabled, caplog, monkeypatch):
+    enabled.BEAT_WATCHDOG_CHECK_SECONDS = 200  # invalid: more than half the stall limit
+    with caplog.at_level(logging.INFO, logger="common.beat_watchdog"):
+        bw.start_safely(require_program=False)
+        bw.report_status()
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "enabled but not running (it could not start)" in warnings[0].getMessage()
+
+
+def test_status_says_off_when_disabled(caplog):
+    with caplog.at_level(logging.INFO, logger="common.beat_watchdog"):
+        bw.report_status()
+    assert "Beat watchdog off" in caplog.text
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_startup_time_left(enabled, monkeypatch):
+    clock = Clock()
+    bw._watchdog = bw.BeatWatchdog(settings=SETTINGS, on_stall=lambda report: None, clock=clock)
+    clock.advance(100)
+    assert bw.startup_time_left() == 200
+    bw.note_tick()
+    assert bw.startup_time_left() is None
+
+
+def test_startup_time_left_without_a_watchdog():
+    assert bw.startup_time_left() is None
+
+
+def test_fork_child_starts_its_own_thread(enabled, monkeypatch):
+    monkeypatch.setattr(bw.sys, "argv", ["/app/.venv/bin/celery", "-A", "config", "beat"])
+    parent_thread = bw.start()
+    assert parent_thread is not None
+    parent_watchdog, parent_stop = bw._watchdog, bw._stop
+    try:
+        bw._after_fork_in_child()  # what os.register_at_fork runs in the child
+        assert bw._watchdog is not None
+        assert bw._watchdog is not parent_watchdog
+        assert bw._thread is not parent_thread
+        assert bw.is_running()
+    finally:
+        # In a real fork the parent's thread isn't in the child; here it is, so end it.
+        parent_stop.set()
+        parent_thread.join(timeout=5)
+    assert not parent_thread.is_alive()
+
+
+def test_fork_child_of_a_process_without_watchdog_starts_nothing(enabled):
+    bw._after_fork_in_child()
+    assert bw._watchdog is None
 
 
 def test_note_tick_without_a_watchdog_is_harmless():

@@ -158,9 +158,9 @@ The login locks an account for 15 minutes after 5 failed attempts. The lock ends
 
 The broker connections also have socket timeouts and TCP keepalive (`CELERY_BROKER_TRANSPORT_OPTIONS` in `config/settings/base.py`), so a connection whose network path died fails within about 90 seconds and Celery reconnects.
 
-**Scheduler recovery.** `scheduler` runs `backend/common/beat_scheduler.py`, django-celery-beat's scheduler with three changes. When reloading the schedule from the database fails, it keeps the schedule it has and keeps sending tasks, logs `Celery beat: could not reload the schedule (...)` and tries again after 5 seconds, doubling up to 1 minute. When loading fails at startup, it retries for 2 minutes (`BEAT_STARTUP_DB_RETRY_SECONDS`) and then exits with code 75. And when a task's last run time can't be saved, it keeps it and saves it later, so the task isn't sent again after a reload or a restart. Every process also gives up on one database connection attempt after 10 seconds (`DATABASE_CONNECT_TIMEOUT`, or `connect_timeout` in `DATABASE_URL`). That timeout doesn't cover looking up the database's host name, so there is also a watchdog.
+**Scheduler recovery.** `scheduler` runs `backend/common/beat_scheduler.py`, django-celery-beat's scheduler with a few changes. When the database is unavailable (checking for schedule changes, reloading the schedule or saving run times fails), it keeps the schedule it has and keeps sending tasks, logs `Celery beat: the database is unavailable (...)` and leaves the database alone for 5 seconds, doubling up to 1 minute, before it tries again. When loading fails at startup, it retries for 2 minutes (`BEAT_STARTUP_DB_RETRY_SECONDS`, shortened if needed to end before the watchdog's startup limit) and then exits with code 75. Each task's run time is saved right after it is sent (`CELERY_BEAT_SYNC_EVERY = 1`). A run time that can't be saved is kept and saved once the database is back, so the task isn't sent again after a reload. If run times stay unsaved for more than 10 minutes, the log shows an error. Every process also gives up on one database connection attempt after 10 seconds (`DATABASE_CONNECT_TIMEOUT`, or `connect_timeout` in `DATABASE_URL`). That timeout doesn't cover looking up the database's host name, so there is also a watchdog. django-celery-beat and Celery themselves still log the full text of some errors, for example when an entry can't be added or a task can't be sent to Valkey.
 
-**Scheduler watchdog.** A thread in `scheduler` (`backend/common/beat_watchdog.py`) uses no database or network. It checks every 15 seconds when the scheduler last finished a pass of its loop, which normally happens at least every 5 seconds. After 4 minutes without one, or when the first pass hasn't finished 5 minutes after the process started, it writes `Celery beat watchdog: ...` plus the stack of every thread to the `scheduler` log and exits with code 71, and App Platform starts a new container. It can't catch a container that hangs before Python imports `config.celery`. Settings, all optional:
+**Scheduler watchdog.** A thread in `scheduler` (`backend/common/beat_watchdog.py`) uses no database or network. It checks every 15 seconds when the scheduler last finished a pass of its loop, which normally happens at least every 5 seconds. After 4 minutes without one, or when the first pass hasn't finished 5 minutes after the process started, it writes `Celery beat watchdog: ...` plus the stack of every thread to the `scheduler` log and exits with code 71, and App Platform starts a new container. After such a restart at most the last task sent can be sent once more, or, if the database was unavailable, each task sent while its run time couldn't be saved. It can't catch a container that hangs before Python imports `config.celery`. Once beat has started, its log says `Beat watchdog running: restart after 240s without a completed tick (first tick within 300s).`; a warning `Beat watchdog enabled but not running (...)` means it isn't protected. Settings, all optional:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -169,6 +169,30 @@ The broker connections also have socket timeouts and TCP keepalive (`CELERY_BROK
 | `BEAT_WATCHDOG_STARTUP_SECONDS` | `300` | How long after start the first pass may take |
 | `BEAT_WATCHDOG_CHECK_SECONDS` | `15` | Time between checks |
 | `BEAT_STARTUP_DB_RETRY_SECONDS` | `120` | How long startup retries loading the schedule; keep it below `BEAT_WATCHDOG_STARTUP_SECONDS` |
+
+**Late, repeated and duplicate scheduled tasks.** After a stall or a restart, beat sends each overdue task once (not once per missed slot), one after another. A daily task whose hour passed more than 2 hours ago waits for the next day, and then runs once up to 2 hours early and again at its hour (django-celery-beat only loads daily tasks within 2 hours of their hour). Each task was checked for three cases: running late, running twice in a row (a restart), and running twice at the same time (two `scheduler` instances for a while, for example while App Platform replaces a container; both send every task on their own). None of them sends the same WhatsApp message, email or refund twice; the last column names what prevents it.
+
+| Task | Late | Twice in a row | Two schedulers at once | Why |
+|---|---|---|---|---|
+| `common.send_heartbeat` | ok | ok | ok (two pings) | One request; dropped if it waits more than 4 minutes |
+| `automations.resume_flow_waits` | late follow-ups | ok | ok | Sessions locked and re-checked; one send key per wait |
+| `automations.expire_flow_sessions` | ok | ok | ok | Locked bulk update; sends nothing |
+| `billing.expire_trials`, `billing.expire_prepaid` | access lasts until it runs | ok | ok | One conditional update |
+| `billing.send_renewal_reminders`, `billing.send_trial_emails` | emails sent late | ok | ok | Each email claimed on its row before it is queued; send keys |
+| `billing.reconcile_autopay_checkouts`, `billing.end_cancelled_autopay` | ok | ok | ok | Row locks and refund ids; at worst extra Razorpay lookups |
+| `campaigns.start_due` | starts however late | ok | ok | Campaign locked and checked as scheduled; one message per contact |
+| `catalog.poll_sync_status` | ok | ok | ok (extra reads) | Reads only |
+| `developer_api.prune_requests`, `webhooks.purge_old_events` | ok | ok | ok | Deletes by date |
+| `inbox.fail_stuck_messages` | ok | ok | ok | Conditional update; never resends |
+| `message_templates.sync_all` | ok | ok | mostly (extra reads; fixes itself within the hour) | Unique constraints |
+| `message_templates.sweep_unused_samples` | ok | ok | ok | Locked and re-checked |
+| `offers.expire_claims` | ok | ok | ok | One conditional update |
+| `orders.expire_checkouts` | buyer told late | ok | ok (extra link cancels) | Order locked and re-checked; one message key |
+| `orders.send_payment_reminders`, `orders.send_booking_reminders` | ok | ok | ok | Order locked; reminder marked sent in the same transaction |
+| `payments.poll_open_links` | ok | ok | ok | Links claimed with skip-locked |
+| `webhooks.requeue_stuck_events` | replies late | ok | ok | Events claimed before processing |
+| `whatsapp.refresh_all_phone_numbers` | ok | ok | ok (extra reads) | Saves only synced fields |
+| `celery.backend_cleanup` | ok | ok | ok | Does nothing here (no result backend) |
 
 ### Updating the spec
 
