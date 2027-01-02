@@ -83,10 +83,12 @@ export function WhatsAppPage() {
                 </Button>
               )
             }
+            footer={
+              <HelpLink slug="connect-whatsapp-number" className="touch-target">
+                How to connect your number, step by step
+              </HelpLink>
+            }
           />
-          <p className="-mt-2 flex justify-center px-5 pb-6">
-            <HelpLink slug="connect-whatsapp-number">How to connect your number, step by step</HelpLink>
-          </p>
         </div>
       )}
 

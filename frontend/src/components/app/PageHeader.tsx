@@ -28,10 +28,12 @@ type EmptyStateProps = {
   title: ReactNode
   description?: ReactNode
   action?: ReactNode
+  /** A line inside the box below the action, such as a help link. */
+  footer?: ReactNode
   className?: string
 }
 
-export function EmptyState({ icon, title, description, action, className }: EmptyStateProps) {
+export function EmptyState({ icon, title, description, action, footer, className }: EmptyStateProps) {
   return (
     <div className={cn('flex flex-col items-center rounded-xl border border-dashed border-line px-6 py-14 text-center', className)}>
       {icon && (
@@ -42,6 +44,7 @@ export function EmptyState({ icon, title, description, action, className }: Empt
       <h2 className="font-display text-lg font-semibold tracking-[-0.01em] text-ink">{title}</h2>
       {description && <p className="mt-1.5 max-w-md text-sm text-muted">{description}</p>}
       {action && <div className="mt-5">{action}</div>}
+      {footer && <div className={cn('flex max-w-md justify-center', action ? 'mt-4' : 'mt-5')}>{footer}</div>}
     </div>
   )
 }
