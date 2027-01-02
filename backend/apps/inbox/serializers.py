@@ -15,7 +15,7 @@ from rest_framework import serializers
 
 from apps.catalog.models import Product
 from apps.contacts.models import Contact
-from common.commerce import parse_reply_id
+from common.commerce import RESERVED_REPLY_ID_MESSAGE, is_reserved_reply_id, parse_reply_id
 
 from . import media
 from .models import Conversation, Message
@@ -512,6 +512,8 @@ class SendMessageSerializer(serializers.Serializer):
     def validate_button_params(self, value: dict) -> dict:
         if any(not str(key).isdigit() for key in value):
             raise serializers.ValidationError("Keys must be button indexes such as '0'.")
+        if any(is_reserved_reply_id(item) for item in value.values()):
+            raise serializers.ValidationError(RESERVED_REPLY_ID_MESSAGE)
         return value
 
     def validate(self, attrs: dict) -> dict:

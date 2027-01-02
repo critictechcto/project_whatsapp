@@ -107,17 +107,19 @@ class WhatsAppUser:
     def says(self, text: str) -> dict:
         return self.send({"type": "text", "text": {"body": text}})
 
-    def taps(self, reply_id: str, title: str = "Option") -> dict:
-        """A reply button on an interactive message."""
-        return self.send(
-            {
-                "type": "interactive",
-                "interactive": {
-                    "type": "button_reply",
-                    "button_reply": {"id": reply_id, "title": title},
-                },
-            }
-        )
+    def taps(self, reply_id: str, title: str = "Option", *, on: str | None = None) -> dict:
+        """A reply button on an interactive message; ``on`` is the wamid of the message tapped
+        (Meta's reply context)."""
+        body: dict = {
+            "type": "interactive",
+            "interactive": {
+                "type": "button_reply",
+                "button_reply": {"id": reply_id, "title": title},
+            },
+        }
+        if on:
+            body["context"] = {"from": self.display, "id": on}
+        return self.send(body)
 
     def picks(self, reply_id: str, title: str = "Row") -> dict:
         """A list row."""

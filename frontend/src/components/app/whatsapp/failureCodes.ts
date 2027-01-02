@@ -332,7 +332,7 @@ export const failureCodes: readonly FailureCode[] = [
     outcome: 'not_sent',
   },
   {
-    codes: ['invalid_parameters'],
+    codes: ['invalid_parameters', 'reserved_reply_id'],
     anchor: 'values-dont-fit',
     reason: "a value for this contact's message didn't fit the template",
     explanation: "Check the contact's details and the fallback values.",

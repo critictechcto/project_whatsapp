@@ -59,6 +59,16 @@ def build_reply_id(scope: str, action: str, *args: object) -> str:
     return reply_id
 
 
+RESERVED_REPLY_ID_MESSAGE = "Button replies starting with 'upc:' are reserved for UpChatz."
+
+
+def is_reserved_reply_id(value: object) -> bool:
+    """Whether ``value`` starts with the reserved ``upc:`` prefix (any case, surrounding spaces
+    ignored). Reserved reply ids can only come from UpChatz's own messages, so values a member
+    types, such as a template's quick-reply payload, may not use the prefix."""
+    return isinstance(value, str) and value.strip().lower().startswith(f"{REPLY_ID_PREFIX}:")
+
+
 def parse_reply_id(value: object) -> ReplyId | None:
     """The parsed id, or None when ``value`` is not a well-formed commerce reply id."""
     if not isinstance(value, str) or len(value) > REPLY_ID_MAX_LENGTH:

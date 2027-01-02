@@ -20,6 +20,7 @@ from apps.inbox.sending import TemplateContent
 from apps.message_templates import services as template_services
 from apps.message_templates import validators
 from apps.message_templates.models import MessageTemplate
+from common.commerce import RESERVED_REPLY_ID_MESSAGE, is_reserved_reply_id
 
 CONTACT_FIELDS = ("name", "phone_e164", "email")
 MEDIA_HEADER_FORMATS = ("IMAGE", "VIDEO", "DOCUMENT")
@@ -125,9 +126,35 @@ def mapping_errors(template: MessageTemplate, mapping: Mapping[str, Any]) -> dic
         problem := _offer_code_problem(buttons.get(str(slots.copy_code)))
     ):
         button_errors.append(problem)
+    for key, source in buttons.items():
+        if _uses_reserved_reply_id(source):
+            button_errors.append(f"Button {key}: {RESERVED_REPLY_ID_MESSAGE}")
+    for index, text in _quick_reply_texts(template).items():
+        # Sent without a value, a quick reply's text may come back as its reply id.
+        if str(index) not in buttons and is_reserved_reply_id(text):
+            button_errors.append(f"Button {index}: {RESERVED_REPLY_ID_MESSAGE}")
     if button_errors:
         errors["buttons"] = button_errors
     return errors
+
+
+def _quick_reply_texts(template: MessageTemplate) -> dict[int, str]:
+    raw_buttons = (_components(template).get("BUTTONS") or {}).get("buttons")
+    return {
+        index: str(button.get("text") or "")
+        for index, button in enumerate(raw_buttons if isinstance(raw_buttons, list) else [])
+        if isinstance(button, Mapping) and str(button.get("type", "")).upper() == "QUICK_REPLY"
+    }
+
+
+def _uses_reserved_reply_id(source: Any) -> bool:
+    """Whether a button source's fixed text or fallback uses the reserved ``upc:`` prefix.
+    A contact field or attribute is checked per recipient when it is sent
+    (``tasks.RESERVED_REPLY_ID``)."""
+    if not isinstance(source, Mapping):
+        return False
+    fixed = source.get("value") if source.get("source") == "static" else None
+    return is_reserved_reply_id(fixed) or is_reserved_reply_id(source.get("fallback"))
 
 
 def _offer_code_problem(source: Any) -> str | None:

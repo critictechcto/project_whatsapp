@@ -7,6 +7,11 @@ claimed and never triggers automation rules). Tapping *yes* records a marketing 
 the decline text when the rule has one. A deleted or edited rule still records the opt-in (the
 customer tapped it) and falls back to the default confirmation. Handling is idempotent: the consent
 event is keyed on the tap's ``wamid`` and the reply on the tap message.
+
+A tap counts only when it answers an opt-in request this action really sent to the same contact:
+the tap's reply context (the wamid it replied to) must be an interactive automation message of the
+same workspace and contact whose buttons carry the tapped id (:func:`sent_request`). Anything else
+records and sends nothing. The consent event's evidence names that request message and the rule.
 """
 
 import logging
@@ -20,6 +25,7 @@ from rest_framework.exceptions import APIException
 from apps.contacts import services as contact_services
 from apps.contacts.models import ConsentEvent
 from apps.inbox import interactive, sending
+from apps.inbox import services as inbox_services
 from apps.inbox.models import Message
 from common.commerce import build_reply_id, parse_reply_id
 
@@ -82,6 +88,28 @@ def _action_config(rule: AutomationRule | None, index: int) -> Mapping[str, Any]
     return {}
 
 
+def sent_request(message: Message, reply_id_value: str, tapped: ConsentReply) -> Message | None:
+    """The opt-in request that inbound ``message`` answers: an interactive message this action
+    sent (source automation, the tapped rule) to the same contact in the same workspace, whose
+    buttons carry the tapped id. None when the tap doesn't answer one."""
+    request = inbox_services.tapped_interactive_message(message, reply_id_value)
+    if (
+        request is None
+        or request.source != Message.Source.AUTOMATION
+        or request.source_ref != str(tapped.rule_id)
+    ):
+        return None
+    return request
+
+
+def evidence(message: Message, request: Message, tapped: ConsentReply) -> str:
+    """The consent event's evidence: the button text, the request message and the rule."""
+    return (
+        f"Tapped {message.text.strip()!r} on an opt-in request sent on WhatsApp "
+        f"(request message {request.pk}, automation rule {tapped.rule_id})."
+    )
+
+
 def handle_reply(message_id, reply_id_value: str | None) -> str | None:
     """Record the answer to an opt-in button and reply. Returns the answer, or None if ignored."""
     tapped = parse(reply_id_value)
@@ -94,6 +122,14 @@ def handle_reply(message_id, reply_id_value: str | None) -> str | None:
     )
     if message is None:
         return None
+    request = sent_request(message, str(reply_id_value), tapped)
+    if request is None:
+        logger.info(
+            "Opt-in tap on message %s ignored: it doesn't answer an opt-in request sent to "
+            "this contact.",
+            message.pk,
+        )
+        return None
     conversation = message.conversation
     contact = conversation.contact
     rule = AutomationRule.objects.filter(
@@ -105,7 +141,7 @@ def handle_reply(message_id, reply_id_value: str | None) -> str | None:
         contact_services.record_opt_in(
             contact,
             source=ConsentEvent.Source.WHATSAPP_BUTTON,
-            evidence=f"Tapped {message.text.strip()!r} on an opt-in request sent on WhatsApp.",
+            evidence=evidence(message, request, tapped),
             wamid=message.wamid or "",
             occurred_at=message.sent_at or message.created_at,
         )

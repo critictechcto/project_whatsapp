@@ -169,15 +169,19 @@ def test_an_opt_in_tap_is_recorded_without_a_confirmation(
             }
         ],
     )
+    # The request went out while the workspace could still send.
+    customer.says("offers")
+    request = outbound(workspace).get()
+    assert [sent["wamid"] for sent in fake_graph.sent_messages] == [request.wamid]
     set_status(workspace, AWAITING_PAYMENT)
 
-    customer.taps(consent.reply_id(consent.YES, rule, 0), "Yes")
+    customer.taps(consent.reply_id(consent.YES, rule, 0), "Yes", on=request.wamid)
 
     contact = Contact.objects.get(workspace=workspace, wa_id=CUSTOMER_WA_ID)
     assert contact.marketing_opt_in_status == Contact.OptInStatus.OPTED_IN
     assert ConsentEvent.objects.filter(contact=contact, action="opt_in").exists()
-    assert not outbound(workspace).exists()
-    assert fake_graph.sent_messages == []
+    assert not outbound(workspace).exclude(pk=request.pk).exists()
+    assert len(fake_graph.sent_messages) == 1
     assert_all_processed()
 
 

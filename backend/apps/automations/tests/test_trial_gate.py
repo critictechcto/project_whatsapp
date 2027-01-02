@@ -155,20 +155,21 @@ def test_welcome_away_and_new_contact_rules_are_skipped_once_access_ended(
 
 
 def test_an_opt_in_tap_after_the_end_is_recorded_without_a_reply(
-    workspace, conversation, contact, inbound, fake_graph
+    workspace, conversation, contact, opt_in_tap, fake_graph
 ):
     rule = AutomationRuleFactory(workspace=workspace, keywords=["offers"], actions=[OPT_IN])
     Contact.objects.filter(pk=contact.pk).update(
         marketing_opt_in_status=Contact.OptInStatus.UNKNOWN
     )
+    # The request went out while the plan was active.
+    message, reply_id, request = opt_in_tap(rule, consent.YES)
     set_status(workspace, "expired")
-    message = inbound("Yes please", type=Message.Type.INTERACTIVE)
 
-    assert consent.handle_reply(message.pk, consent.reply_id(consent.YES, rule, 0)) == consent.YES
+    assert consent.handle_reply(message.pk, reply_id) == consent.YES
 
     contact.refresh_from_db()
     assert contact.marketing_opt_in_status == Contact.OptInStatus.OPTED_IN
-    assert not outbound(conversation).exists()
+    assert not outbound(conversation).exclude(pk=request.pk).exists()
 
 
 def test_no_flow_runs_once_access_ended(workspace, conversation, inbound, fake_graph):
@@ -186,22 +187,22 @@ def test_no_flow_runs_once_access_ended(workspace, conversation, inbound, fake_g
 
 @pytest.mark.parametrize("answer", [consent.YES, consent.NO])
 def test_an_opt_in_tap_is_recorded_and_the_reply_skipped_quietly(
-    workspace, conversation, contact, inbound, fake_graph, answer
+    workspace, conversation, contact, opt_in_tap, fake_graph, answer
 ):
     rule = AutomationRuleFactory(workspace=workspace, keywords=["offers"], actions=[OPT_IN])
     Contact.objects.filter(pk=contact.pk).update(
         marketing_opt_in_status=Contact.OptInStatus.UNKNOWN
     )
+    message, reply_id, request = opt_in_tap(rule, answer)
     set_status(workspace, AWAITING_PAYMENT)
-    message = inbound("Yes please", type=Message.Type.INTERACTIVE)
 
-    assert consent.handle_reply(message.pk, consent.reply_id(answer, rule, 0)) == answer
+    assert consent.handle_reply(message.pk, reply_id) == answer
 
     contact.refresh_from_db()
     if answer == consent.YES:
         assert contact.marketing_opt_in_status == Contact.OptInStatus.OPTED_IN
         assert ConsentEvent.objects.filter(contact=contact, action="opt_in").exists()
-    assert not outbound(conversation).exists()
+    assert not outbound(conversation).exclude(pk=request.pk).exists()
     assert fake_graph.calls_to("send_message") == []
 
 

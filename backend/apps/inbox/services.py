@@ -8,6 +8,7 @@ Each operation sends a ``conversation.updated`` realtime frame on commit. Messag
 import logging
 import mimetypes
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
 from functools import partial
 
@@ -226,3 +227,67 @@ def _delete_stored_file(storage, name: str) -> None:
     except Exception:
         # The row is gone; a leftover file in storage is harmless.
         logger.warning("Could not delete stored file %s", name, exc_info=True)
+
+
+# --- Replies to interactive messages ------------------------------------------------------------
+
+
+def interactive_reply_ids(payload: object) -> set[str]:
+    """The button and list-row ids of an outbound interactive message's stored payload."""
+    interactive = payload.get("interactive") if isinstance(payload, Mapping) else None
+    action = interactive.get("action") if isinstance(interactive, Mapping) else None
+    if not isinstance(action, Mapping):
+        return set()
+    ids: set[str] = set()
+    for button in action.get("buttons") or ():
+        reply = button.get("reply") if isinstance(button, Mapping) else None
+        if isinstance(reply, Mapping) and isinstance(reply.get("id"), str):
+            ids.add(reply["id"])
+    for section in action.get("sections") or ():
+        rows = section.get("rows") if isinstance(section, Mapping) else None
+        for row in rows if isinstance(rows, list) else ():
+            if isinstance(row, Mapping) and isinstance(row.get("id"), str):
+                ids.add(row["id"])
+    return ids
+
+
+def tapped_interactive_message(message: Message, reply_id: str | None) -> Message | None:
+    """The interactive message that inbound ``message`` (a tap) answers, when UpChatz sent it to
+    the same contact in the same workspace and its buttons or list rows carry ``reply_id``.
+
+    None when the tap has no reply context, or the message it replied to is another contact's,
+    not interactive (a template, say) or without that id. Interactive messages are only built by
+    UpChatz itself (``apps.inbox.interactive``), so a match shows the id came from UpChatz.
+    """
+    if not reply_id or not message.reply_to_wamid:
+        return None
+    replied_to = (
+        Message.objects.filter(
+            workspace_id=message.workspace_id,
+            conversation__contact_id=message.conversation.contact_id,
+            direction=Message.Direction.OUTBOUND,
+            type=Message.Type.INTERACTIVE,
+            wamid=message.reply_to_wamid,
+        )
+        .only("pk", "wamid", "payload", "source", "source_ref", "created_at")
+        .first()
+    )
+    if replied_to is None or reply_id not in interactive_reply_ids(replied_to.payload):
+        return None
+    return replied_to
+
+
+def inbound_reply_id(payload: object) -> str | None:
+    """The tapped button or list-row id in an inbound message's stored Meta payload, if any."""
+    if not isinstance(payload, Mapping):
+        return None
+    if payload.get("type") == "button":
+        button = payload.get("button")
+        value = button.get("payload") if isinstance(button, Mapping) else None
+        return value if isinstance(value, str) else None
+    body = payload.get("interactive")
+    if not isinstance(body, Mapping) or body.get("type") not in ("button_reply", "list_reply"):
+        return None
+    reply = body.get(body["type"])
+    value = reply.get("id") if isinstance(reply, Mapping) else None
+    return value if isinstance(value, str) else None

@@ -124,7 +124,9 @@ def test_price_keyword_webhook_queues_an_automation_reply(
     assert rule.run_count == 1
 
 
-def inbound_button_reply(reply_id: str, title: str, wamid: str, timestamp: int) -> dict:
+def inbound_button_reply(
+    reply_id: str, title: str, wamid: str, timestamp: int, *, context_wamid: str = ""
+) -> dict:
     payload = inbound_text(title, wamid, timestamp)
     message = payload["entry"][0]["changes"][0]["value"]["messages"][0]
     del message["text"]
@@ -133,6 +135,8 @@ def inbound_button_reply(reply_id: str, title: str, wamid: str, timestamp: int) 
         "type": "button_reply",
         "button_reply": {"id": reply_id, "title": title},
     }
+    if context_wamid:
+        message["context"] = {"from": "919000000000", "id": context_wamid}
     return payload
 
 
@@ -168,8 +172,12 @@ def test_opt_in_buttons_record_consent_from_a_tap(deliver, workspace, number, fa
     ]
 
     yes = buttons[0]["reply"]
-    deliver(inbound_button_reply(yes["id"], yes["title"], "wamid.TAP1", now + 5))
-    deliver(inbound_button_reply(yes["id"], yes["title"], "wamid.TAP1", now + 5))  # redelivery
+    # Meta's tap names the message it replied to: the opt-in request.
+    tap = inbound_button_reply(
+        yes["id"], yes["title"], "wamid.TAP1", now + 5, context_wamid=request["wamid"]
+    )
+    deliver(tap)
+    deliver(tap)  # redelivery
 
     contact = Message.objects.get(wamid="wamid.TAP1").conversation.contact
     assert contact.marketing_opt_in_status == "opted_in"

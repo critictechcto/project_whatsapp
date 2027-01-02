@@ -354,6 +354,8 @@ Texting `STOP` sets `opted_out`.
 
 Every commerce reply id has the form `upc:<scope>:<action>[:<arg>...]`. It is at most 200 characters, and each part matches `[A-Za-z0-9_.-]+`. Build ids with `build_reply_id`, parse them with `parse_reply_id`, and re-validate every one against current state under `select_for_update`. A stale id gets a polite "This option is no longer available" plus the menu.
 
+Reserved reply ids can only come from UpChatz's own messages: values a member supplies (inbox template `button_params`, campaign button mappings) may not start with `upc:` (any case, after trimming; `is_reserved_reply_id`), and `build_send_components` refuses such a quick-reply payload unless UpChatz's own sender passes `allow_reserved_reply_ids=True` (booking reminders). An opt-in tap counts only when its reply context is the `send_opt_in_request` message sent to that contact.
+
 | Scope | Actions (args) | Owner |
 |---|---|---|
 | `shop` | `menu`, `browse` (no args: collections), `col` (collection_id, offset; or the pseudo collections `all`, offset when there are no collections, and `other`, offset for products without one), `prod` (product_id), `add` (product_id, qty), `qty` (product_id), `cart`, `clear`, `checkout`, `orders`, `talk` | shop |

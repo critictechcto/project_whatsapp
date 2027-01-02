@@ -348,6 +348,8 @@ def notify_buyer(
         ),
         button_params=button_params or None,
         header_media=header_media,
+        # The reminder's quick replies are UpChatz's own ids (reminder_buttons).
+        allow_reserved_reply_ids=True,
     )
     message = buyer.send_to_buyer(
         order, content, idempotency_key=idempotency_key, order_update=True

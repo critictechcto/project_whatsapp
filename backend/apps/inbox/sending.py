@@ -63,13 +63,18 @@ class TemplateContent:
     """A template message. For an IMAGE, VIDEO or DOCUMENT header, pass either ``header_media``
     (an uploaded :class:`MediaAsset`; it is uploaded to the sending number at dispatch and Meta's
     media id is reused for 25 days) or ``header_param`` with a public ``{"link"}`` (kept for
-    stored campaign mappings and API payloads)."""
+    stored campaign mappings and API payloads).
+
+    ``allow_reserved_reply_ids`` lets quick-reply payloads use the reserved ``upc:`` prefix. Only
+    UpChatz's own senders set it (booking reminders); values a member supplies never do, so
+    reserved reply ids can only come from UpChatz's own messages."""
 
     template: MessageTemplate
     body_params: Sequence[str] = ()
     header_param: str | Mapping[str, Any] | None = None
     button_params: Mapping[int, str] | None = None
     header_media: MediaAsset | None = None
+    allow_reserved_reply_ids: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -522,6 +527,7 @@ def _template_fields(
         body_params=body_params,
         header_param=header_param,
         button_params=content.button_params,
+        allow_reserved_reply_ids=content.allow_reserved_reply_ids,
     )
     header_variables = [content.header_param] if isinstance(content.header_param, str) else []
     try:

@@ -205,6 +205,10 @@ HEADER_FILE_MISSING = "header_file_missing"
 # Recipient error code for a contact's own offer code (a contact field or attribute, or the
 # fallback) that Meta won't take: blank, longer than 20 characters or with spaces.
 INVALID_OFFER_CODE = "invalid_offer_code"
+# Recipient error code for a quick-reply value starting with the reserved ``upc:`` prefix (a
+# campaign saved before the check, or a contact's own value): reserved reply ids can only come
+# from UpChatz's own messages, so only that recipient fails.
+RESERVED_REPLY_ID = "reserved_reply_id"
 
 
 def _skip(recipient: CampaignRecipient, reason: str) -> None:
@@ -272,6 +276,10 @@ def _send_one(campaign: Campaign, recipient: CampaignRecipient) -> Message | Non
         raise _Paused(f"{exc.detail} Sending was paused.") from exc
     except sending.SendPolicyError as exc:
         _fail(recipient, exc.default_code)
+        return None
+    except template_services.ReservedReplyId:
+        logger.info("Campaign %s recipient %s has a reserved reply id", campaign.pk, recipient.pk)
+        _fail(recipient, RESERVED_REPLY_ID)
         return None
     except ValidationError:
         logger.info("Campaign %s recipient %s has invalid parameters", campaign.pk, recipient.pk)

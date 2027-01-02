@@ -19,6 +19,7 @@ from apps.inbox.models import MediaAsset
 from apps.whatsapp.client import get_client
 from apps.whatsapp.client.errors import GraphAPIError, InvalidParameterError, TemplateError
 from apps.whatsapp.models import WhatsAppBusinessAccount
+from common.commerce import RESERVED_REPLY_ID_MESSAGE, is_reserved_reply_id
 from common.exceptions import Conflict, UpstreamUnavailable
 
 from . import validators
@@ -46,6 +47,12 @@ class TemplateNotSubmittable(Conflict):
 class TemplateNotApproved(Conflict):
     default_code = "template_not_approved"
     default_detail = "Only approved templates can be sent."
+
+
+class ReservedReplyId(ValidationError):
+    """A quick reply would come back with the reserved ``upc:`` prefix: a payload without the
+    trusted flag, or a button text sent without a payload (400, ``button_params``). Reserved
+    reply ids can only come from UpChatz's own messages."""
 
 
 class MetaRequestFailed(APIException):
@@ -683,6 +690,7 @@ def build_send_components(
     body_params: Sequence[str] = (),
     header_param: str | Mapping[str, Any] | None = None,
     button_params: Mapping[int, str] | None = None,
+    allow_reserved_reply_ids: bool = False,
 ) -> dict[str, Any]:
     """The Cloud API ``template`` object for sending ``template``.
 
@@ -694,6 +702,10 @@ def build_send_components(
     - ``button_params``: by button index; required for URL buttons with a variable (the URL
       suffix), COPY_CODE buttons (the coupon code) and OTP buttons (the code, defaults to the
       body code); optional for QUICK_REPLY buttons (the payload returned on tap).
+    - ``allow_reserved_reply_ids``: only UpChatz's own senders pass True. Without it a
+      QUICK_REPLY payload starting with ``upc:`` raises :class:`ReservedReplyId`, because
+      reserved reply ids can only come from UpChatz's own messages. A QUICK_REPLY button sent
+      without a payload whose text starts with ``upc:`` raises it either way.
     """
     if template.status != Status.APPROVED:
         raise TemplateNotApproved(
@@ -723,6 +735,13 @@ def build_send_components(
         send_components.append({"type": "body", "parameters": _text_parameters(body_params)})
 
     buttons = _buttons(components)
+    reserved = [
+        f"Button {index}: {RESERVED_REPLY_ID_MESSAGE}"
+        for index, button in enumerate(buttons)
+        if _reserved_quick_reply(index, button, button_params, allow_reserved_reply_ids)
+    ]
+    if reserved:
+        raise ReservedReplyId({"button_params": reserved})
     for index in button_params:
         if not isinstance(index, int) or not 0 <= index < len(buttons):
             errors.setdefault("button_params", []).append(f"There is no button at index {index}.")
@@ -777,6 +796,19 @@ def _header_parameters(
         errors["header_param"] = [MISSING_HEADER_FILE.get(header_format, "Add the header file.")]
         return None
     return {"type": "header", "parameters": [{"type": kind, kind: dict(header_param)}]}
+
+
+def _reserved_quick_reply(
+    index: int, button: Mapping[str, Any], button_params: Mapping[int, str], allowed: bool
+) -> bool:
+    """Whether a QUICK_REPLY button would come back with a reserved reply id: its payload, or,
+    without one, its text (which Meta may return as the payload). Only the payload is exempt when
+    UpChatz's own sender passes ``allow_reserved_reply_ids``."""
+    if str(button.get("type", "")).upper() != "QUICK_REPLY":
+        return False
+    if index in button_params:
+        return not allowed and is_reserved_reply_id(button_params[index])
+    return is_reserved_reply_id(button.get("text"))
 
 
 def _button_parameters(
