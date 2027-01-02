@@ -14,6 +14,28 @@ VARIABLE_SOURCE_TYPES = ("contact_field", "attribute", "static")
 # The header also takes an uploaded file (picture, video or document headers).
 HEADER_SOURCE_TYPES = (*VARIABLE_SOURCE_TYPES, "media")
 AUDIENCE_MATCHES = ("any", "all")
+# Resend to failed contacts (resend.py): the fix an included failure needs first, and why a failed
+# contact is left out.
+RESEND_FIXES = (
+    "payment",
+    "template",
+    "values",
+    "account",
+    "number",
+    "connection",
+    "file",
+    "plan",
+)
+RESEND_LEFT_OUT_REASONS = (
+    "opted_out",
+    "unconfirmed",
+    "cannot_help",
+    "not_opted_in",
+    "invalid",
+    "already_resent",
+    "wait_24_hours",
+    "over_limit",
+)
 
 ENUM_NAME_OVERRIDES = {
     "CampaignStatusEnum": CAMPAIGN_STATUSES,
@@ -21,4 +43,6 @@ ENUM_NAME_OVERRIDES = {
     "VariableSourceTypeEnum": VARIABLE_SOURCE_TYPES,
     "HeaderSourceTypeEnum": HEADER_SOURCE_TYPES,
     "AudienceMatchEnum": AUDIENCE_MATCHES,
+    "ResendFixEnum": RESEND_FIXES,
+    "ResendLeftOutReasonEnum": RESEND_LEFT_OUT_REASONS,
 }

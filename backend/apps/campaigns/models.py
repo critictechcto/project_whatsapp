@@ -99,6 +99,17 @@ class Campaign(TenantScopedModel):
         blank=True,
         related_name="+",
     )
+    # A draft made by "Resend to failed contacts" (``resend.py``) names the finished campaign it
+    # resends, and the one error code it was made for ("" for every failed contact). They find
+    # earlier resends, so nobody gets the same campaign twice. Never changed after creation.
+    resent_from = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="resends",
+    )
+    resend_error_code = models.CharField(max_length=64, blank=True, default="", db_default="")
 
     total_count = models.PositiveIntegerField(default=0)
     skipped_count = models.PositiveIntegerField(default=0)

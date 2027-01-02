@@ -2284,6 +2284,100 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedCampaignRecipientList'
           description: ''
+  /api/v1/campaigns/{id}/resend-failed/:
+    post:
+      operationId: campaigns_resend_failed_create
+      description: 'Make a NEW draft with the same template, number and values for
+        the failed contacts a resend can help (docs/contracts/campaign-resend.md).
+        Nothing is sent: launch the draft as usual. The campaign itself is not changed.
+        A second request for the same campaign and code returns the same draft while
+        it is still a draft. Needs the plan''s `campaigns` feature (409 `feature_not_available`,
+        `details: {"feature": "campaigns"}`).'
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - campaigns
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResendFailedRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ResendFailedRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ResendFailedRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Campaign'
+          description: ''
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Campaign'
+          description: The open draft already made for this campaign and code.
+        '409':
+          description: '`feature_not_available` (the plan lacks `campaigns`), `invalid_campaign_transition`
+            (not finished or cancelled), `nothing_to_resend`, `template_not_approved`
+            (the template was deleted)'
+  /api/v1/campaigns/{id}/resend-failed/preview/:
+    get:
+      operationId: campaigns_resend_failed_preview_retrieve
+      description: Who a resend to failed contacts would include and leave out, by
+        code and reason (docs/contracts/campaign-resend.md). Changes nothing.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: query
+        name: error_code
+        schema:
+          type: string
+        description: 'Only the contacts that failed with this code. Omitted: every
+          failed contact.'
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResendFailedPreview'
+          description: ''
+        '409':
+          description: '`invalid_campaign_transition`: the campaign isn''t finished
+            or cancelled'
   /api/v1/campaigns/{id}/resume/:
     post:
       operationId: campaigns_resume_create
@@ -8719,6 +8813,18 @@ components:
           allOf:
           - $ref: '#/components/schemas/UserSummary'
           readOnly: true
+        resent_from:
+          allOf:
+          - $ref: '#/components/schemas/CampaignSource'
+          readOnly: true
+          nullable: true
+          description: 'Set on a draft made by resend-failed: the campaign it resends.
+            Never written.'
+        resend_error_code:
+          type: string
+          readOnly: true
+          description: The one error code a resend was made for; empty for every failed
+            contact, and on campaigns that aren't resends.
         created_at:
           type: string
           format: date-time
@@ -8739,6 +8845,8 @@ components:
       - last_error_code
       - name
       - phone_number
+      - resend_error_code
+      - resent_from
       - scheduled_at
       - started_at
       - stats
@@ -8859,6 +8967,20 @@ components:
       - skip_reason
       - status
       - updated_at
+    CampaignSource:
+      type: object
+      description: The finished campaign a resend draft was made from.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+      required:
+      - id
+      - name
     CampaignStats:
       type: object
       properties:
@@ -15773,6 +15895,164 @@ components:
           maxItems: 5000
       required:
       - ids
+    ResendFailedPreview:
+      type: object
+      properties:
+        campaign_id:
+          type: string
+          format: uuid
+          readOnly: true
+        error_code:
+          type: string
+          readOnly: true
+          nullable: true
+        failed:
+          type: integer
+          readOnly: true
+          description: Failed contacts considered.
+        included:
+          type: integer
+          readOnly: true
+        left_out:
+          type: integer
+          readOnly: true
+        include:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResendIncluded'
+          readOnly: true
+        leave_out:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResendLeftOut'
+          readOnly: true
+        template_problem:
+          type: string
+          readOnly: true
+          description: Why the template can't be sent now; empty when it can.
+        header_file_missing:
+          type: boolean
+          readOnly: true
+        existing_draft_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+          description: 'An open draft already made for this campaign and code: creating
+            returns it.'
+      required:
+      - campaign_id
+      - error_code
+      - existing_draft_id
+      - failed
+      - header_file_missing
+      - include
+      - included
+      - leave_out
+      - left_out
+      - template_problem
+    ResendFailedRequest:
+      type: object
+      properties:
+        error_code:
+          type: string
+          description: 'Resend only the contacts that failed with this code. Omitted
+            or empty: every failed contact.'
+          maxLength: 64
+    ResendFixEnum:
+      enum:
+      - payment
+      - template
+      - values
+      - account
+      - number
+      - connection
+      - file
+      - plan
+      type: string
+      description: |-
+        * `payment` - payment
+        * `template` - template
+        * `values` - values
+        * `account` - account
+        * `number` - number
+        * `connection` - connection
+        * `file` - file
+        * `plan` - plan
+    ResendIncluded:
+      type: object
+      properties:
+        error_code:
+          type: string
+          readOnly: true
+        count:
+          type: integer
+          readOnly: true
+        fix:
+          readOnly: true
+          description: |-
+            What to fix before launching (payment, template, ...); empty when nothing.
+
+            * `payment` - payment
+            * `template` - template
+            * `values` - values
+            * `account` - account
+            * `number` - number
+            * `connection` - connection
+            * `file` - file
+            * `plan` - plan
+          oneOf:
+          - $ref: '#/components/schemas/ResendFixEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+      required:
+      - count
+      - error_code
+      - fix
+    ResendLeftOut:
+      type: object
+      properties:
+        reason:
+          allOf:
+          - $ref: '#/components/schemas/ResendLeftOutReasonEnum'
+          readOnly: true
+        error_code:
+          type: string
+          readOnly: true
+          description: Empty for `over_limit`.
+        count:
+          type: integer
+          readOnly: true
+        available_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+          description: '`wait_24_hours`: when the last of them can be sent again.'
+      required:
+      - available_at
+      - count
+      - error_code
+      - reason
+    ResendLeftOutReasonEnum:
+      enum:
+      - opted_out
+      - unconfirmed
+      - cannot_help
+      - not_opted_in
+      - invalid
+      - already_resent
+      - wait_24_hours
+      - over_limit
+      type: string
+      description: |-
+        * `opted_out` - opted_out
+        * `unconfirmed` - unconfirmed
+        * `cannot_help` - cannot_help
+        * `not_opted_in` - not_opted_in
+        * `invalid` - invalid
+        * `already_resent` - already_resent
+        * `wait_24_hours` - wait_24_hours
+        * `over_limit` - over_limit
     RetryRegistrationRequest:
       type: object
       description: 'The PIN is write-only: stored encrypted, never returned or logged.'

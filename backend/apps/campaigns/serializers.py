@@ -14,6 +14,8 @@ from .schema_enums import (
     CAMPAIGN_STATUSES,
     HEADER_SOURCE_TYPES,
     RECIPIENT_STATUSES,
+    RESEND_FIXES,
+    RESEND_LEFT_OUT_REASONS,
     VARIABLE_SOURCE_TYPES,
 )
 
@@ -109,6 +111,13 @@ class CampaignTemplateSerializer(serializers.Serializer):
     category = serializers.ChoiceField(choices=MessageTemplate.Category.choices, read_only=True)
 
 
+class CampaignSourceSerializer(serializers.Serializer):
+    """The finished campaign a resend draft was made from."""
+
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(read_only=True)
+
+
 class CampaignSerializer(serializers.Serializer):
     id = serializers.UUIDField(read_only=True)
     name = serializers.CharField(read_only=True)
@@ -134,6 +143,16 @@ class CampaignSerializer(serializers.Serializer):
         "docs/contracts/messaging-limits.md.",
     )
     created_by = UserSummarySerializer(read_only=True)
+    resent_from = CampaignSourceSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="Set on a draft made by resend-failed: the campaign it resends. Never written.",
+    )
+    resend_error_code = serializers.CharField(
+        read_only=True,
+        help_text="The one error code a resend was made for; empty for every failed contact, and "
+        "on campaigns that aren't resends.",
+    )
     created_at = serializers.DateTimeField(read_only=True)
     updated_at = serializers.DateTimeField(read_only=True)
 
@@ -203,3 +222,57 @@ class CampaignFailureReasonSerializer(serializers.Serializer):
 class CampaignFailureReasonsSerializer(serializers.Serializer):
     total_failed = serializers.IntegerField(read_only=True)
     reasons = CampaignFailureReasonSerializer(many=True, read_only=True)
+
+
+# --- Resend to failed contacts (resend.py) --------------------------------------------------
+
+
+class ResendFailedSerializer(serializers.Serializer):
+    error_code = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=64,
+        help_text="Resend only the contacts that failed with this code. Omitted or empty: every "
+        "failed contact.",
+    )
+
+
+class ResendIncludedSerializer(serializers.Serializer):
+    error_code = serializers.CharField(read_only=True)
+    count = serializers.IntegerField(read_only=True)
+    fix = serializers.ChoiceField(
+        choices=RESEND_FIXES,
+        allow_blank=True,
+        read_only=True,
+        help_text="What to fix before launching (payment, template, ...); empty when nothing.",
+    )
+
+
+class ResendLeftOutSerializer(serializers.Serializer):
+    reason = serializers.ChoiceField(choices=RESEND_LEFT_OUT_REASONS, read_only=True)
+    error_code = serializers.CharField(read_only=True, help_text="Empty for `over_limit`.")
+    count = serializers.IntegerField(read_only=True)
+    available_at = serializers.DateTimeField(
+        read_only=True,
+        allow_null=True,
+        help_text="`wait_24_hours`: when the last of them can be sent again.",
+    )
+
+
+class ResendFailedPreviewSerializer(serializers.Serializer):
+    campaign_id = serializers.UUIDField(read_only=True)
+    error_code = serializers.CharField(read_only=True, allow_null=True)
+    failed = serializers.IntegerField(read_only=True, help_text="Failed contacts considered.")
+    included = serializers.IntegerField(read_only=True)
+    left_out = serializers.IntegerField(read_only=True)
+    include = ResendIncludedSerializer(many=True, read_only=True)
+    leave_out = ResendLeftOutSerializer(many=True, read_only=True)
+    template_problem = serializers.CharField(
+        read_only=True, help_text="Why the template can't be sent now; empty when it can."
+    )
+    header_file_missing = serializers.BooleanField(read_only=True)
+    existing_draft_id = serializers.UUIDField(
+        read_only=True,
+        allow_null=True,
+        help_text="An open draft already made for this campaign and code: creating returns it.",
+    )

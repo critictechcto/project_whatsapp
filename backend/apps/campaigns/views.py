@@ -12,7 +12,7 @@ from common.roles import Role
 from common.schema import EMAIL_NOT_VERIFIED_403
 from common.tenancy import WorkspaceScopedGenericViewSet
 
-from . import services
+from . import resend, services
 from .models import Campaign, CampaignRecipient
 from .schema_enums import CAMPAIGN_STATUSES, RECIPIENT_STATUSES
 from .serializers import (
@@ -22,6 +22,8 @@ from .serializers import (
     CampaignSerializer,
     CampaignWriteSerializer,
     LaunchCampaignSerializer,
+    ResendFailedPreviewSerializer,
+    ResendFailedSerializer,
 )
 
 CAMPAIGNS_FEATURE_NOTE = (
@@ -56,10 +58,19 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
     filter_backends: list = []
     read_role = Role.VIEWER
     write_role = Role.ADMIN
-    action_roles = {"audience_preview": Role.VIEWER}
+    action_roles = {
+        "audience_preview": Role.VIEWER,
+        # The same role as creating a campaign, for the preview too.
+        "resend_failed_preview": Role.ADMIN,
+        "resend_failed": Role.ADMIN,
+    }
 
     def get_queryset(self):
-        return super().get_queryset().select_related("template", "phone_number", "created_by")
+        return (
+            super()
+            .get_queryset()
+            .select_related("template", "phone_number", "created_by", "resent_from")
+        )
 
     def validated(self, serializer_class, data=None, **kwargs) -> dict:
         serializer = serializer_class(
@@ -253,3 +264,64 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
     def failure_reasons(self, request, pk=None):
         data = services.failure_reasons(self.get_object())
         return Response(CampaignFailureReasonsSerializer(data).data)
+
+    @extend_schema(
+        operation_id="campaigns_resend_failed_preview_retrieve",
+        parameters=[
+            OpenApiParameter(
+                "error_code",
+                OpenApiTypes.STR,
+                description="Only the contacts that failed with this code. Omitted: every "
+                "failed contact.",
+            )
+        ],
+        responses={
+            200: ResendFailedPreviewSerializer,
+            **_conflict("`invalid_campaign_transition`: the campaign isn't finished or cancelled"),
+        },
+        description=(
+            "Who a resend to failed contacts would include and leave out, by code and reason "
+            "(docs/contracts/campaign-resend.md). Changes nothing."
+        ),
+    )
+    @action(detail=True, methods=["get"], url_path="resend-failed/preview")
+    def resend_failed_preview(self, request, pk=None):
+        error_code = request.query_params.get("error_code") or None
+        if error_code and len(error_code) > ERROR_CODE_MAX_LENGTH:
+            raise ValidationError({"error_code": ["Use an error code of up to 64 characters."]})
+        data = resend.preview(self.get_object(), error_code)
+        return Response(ResendFailedPreviewSerializer(data).data)
+
+    @extend_schema(
+        operation_id="campaigns_resend_failed_create",
+        request=ResendFailedSerializer,
+        responses={
+            201: CampaignSerializer,
+            200: OpenApiResponse(
+                CampaignSerializer,
+                description="The open draft already made for this campaign and code.",
+            ),
+            **_conflict(
+                "`feature_not_available` (the plan lacks `campaigns`), "
+                "`invalid_campaign_transition` (not finished or cancelled), `nothing_to_resend`, "
+                "`template_not_approved` (the template was deleted)"
+            ),
+        },
+        description=(
+            "Make a NEW draft with the same template, number and values for the failed contacts "
+            "a resend can help (docs/contracts/campaign-resend.md). Nothing is sent: launch the "
+            "draft as usual. The campaign itself is not changed. A second request for the same "
+            "campaign and code returns the same draft while it is still a draft."
+            + CAMPAIGNS_FEATURE_NOTE
+        ),
+    )
+    @action(detail=True, methods=["post"], url_path="resend-failed")
+    def resend_failed(self, request, pk=None):
+        source = self.get_object()
+        data = self.validated(ResendFailedSerializer)
+        draft, created = resend.create_draft(
+            source, data.get("error_code") or None, actor=request.user
+        )
+        return self.respond(
+            draft, http_status.HTTP_201_CREATED if created else http_status.HTTP_200_OK
+        )
