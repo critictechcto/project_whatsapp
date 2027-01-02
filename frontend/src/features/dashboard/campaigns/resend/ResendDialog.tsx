@@ -44,6 +44,8 @@ export function ResendDialog({ campaign, errorCode, open, onOpenChange }: Resend
     onSuccess: (draft) => {
       storeCampaign(queryClient, workspaceId, draft)
       void queryClient.invalidateQueries({ queryKey: campaignKeys.lists(workspaceId) })
+      // Every campaign's failure reasons and resend previews count the family's open drafts.
+      void queryClient.invalidateQueries({ queryKey: campaignKeys.custom(workspaceId, 'recipients') })
       onOpenChange(false)
       navigate(`${base}/${draft.id}/edit?step=review`)
       toast({ title: 'Draft ready to review', description: 'Nothing is sent until you launch it.' })

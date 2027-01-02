@@ -129,6 +129,26 @@ describe('resend to failed contacts', () => {
     expect(within(rows[0]).getByRole('button', { name: /Resend to these 12/ })).toBeInTheDocument()
   })
 
+  it('opens the open resend draft of a reason instead of making another', async () => {
+    signIn()
+    const { user, router } = renderDashboard(`${base}/${campaignIds.newYear}`)
+    const section = (await screen.findByRole('heading', { name: 'Why messages failed' }, slow)).closest('section')!
+    const rows = await within(section).findAllByRole('listitem', undefined, slow)
+    await user.click(within(rows[0]).getByRole('button', { name: /Resend to these 12/ }))
+    await user.click(await within(await findDialog()).findByRole('button', { name: 'Make a draft for 12 contacts' }, slow))
+    await waitFor(() => expect(router.state.location.search).toBe('?step=review'), slow)
+    const draftId = resends()[0].campaign.id
+
+    await router.navigate(`${base}/${campaignIds.newYear}`)
+    const again = (await screen.findByRole('heading', { name: 'Why messages failed' }, slow)).closest('section')!
+    const first = (await within(again).findAllByRole('listitem', undefined, slow))[0]
+    expect(await within(first).findByRole('link', { name: /Open the resend draft/ }, slow)).toHaveAttribute(
+      'href',
+      `${base}/${draftId}/edit?step=review`,
+    )
+    expect(within(first).queryByRole('button', { name: /Resend to these/ })).not.toBeInTheDocument()
+  })
+
   it('shows the payment warning for a resend of one reason too', async () => {
     setMockMetaPaymentIssue(ids.sharmaSweets, 3)
     signIn()
@@ -167,7 +187,7 @@ describe('resend to failed contacts', () => {
     renderDashboard(`${base}/${campaignIds.newYear}`)
 
     expect(await screen.findByText(/^3 contacts were left out because they no longer qualify/, {}, slow)).toBeInTheDocument()
-    expect(screen.getByText(/^Got it in the meantime \(2\) · Opted out \(1\)/)).toBeInTheDocument()
+    expect(screen.getByText(/^Got it or still in progress \(2\) · Opted out \(1\)/)).toBeInTheDocument()
     expect(screen.queryByText(/Nobody was left to send it to/)).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Order shipped update' })).toHaveAttribute('href', `${base}/${campaignIds.orderShipped}`)
   })

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Filter, RotateCcw } from 'lucide-react'
 import { useEffect, useRef } from 'react'
-import { useLocation } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { api, unwrap } from '../../../../api/client'
 import { errorMessage } from '../../../../api/errors'
 import { failureLabelOf, isUpchatzCode } from '../../../../components/app/whatsapp/failureCodes'
@@ -110,7 +110,7 @@ function FailureGroupRow({
   onSelectCode: (code: string | null) => void
   onResend?: (code: string) => void
 }) {
-  const { timeZone } = useWorkspace()
+  const { timeZone, workspaceId } = useWorkspace()
   const label = groupLabel(group)
   const showCodes = group.codes.some((reason) => reason.error_code && !isUpchatzCode(reason.error_code))
   return (
@@ -163,25 +163,42 @@ function FailureGroupRow({
             })}
           {onResend &&
             group.codes
-              .filter((reason) => reason.error_code && reason.can_resend)
-              .map((reason) =>
-                reason.resend_available_at ? (
-                  <span key={`resend-${reason.error_code}`} className="text-[12px] text-muted">
-                    Can be resent from {formatDateTime(reason.resend_available_at, timeZone)}
-                  </span>
-                ) : (
-                <button
-                  key={`resend-${reason.error_code}`}
-                  type="button"
-                  onClick={() => onResend(reason.error_code)}
-                  className="touch-target inline-flex items-center gap-1 rounded-md border border-line bg-paper px-2 py-1 text-[12px] font-medium text-ink hover:border-ink/40 pointer-coarse:text-[13px]"
-                >
-                  <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" />
-                  {group.codes.length === 1 ? `Resend to these ${formatNumber(reason.count)}` : `Resend code ${reason.error_code} (${formatNumber(reason.count)})`}
-                  <span className="sr-only">{`: ${label}`}</span>
-                </button>
-                ),
-              )}
+              .filter((reason) => reason.error_code)
+              .map((reason) => {
+                const key = `resend-${reason.error_code}`
+                const classes =
+                  'touch-target inline-flex items-center gap-1 rounded-md border border-line bg-paper px-2 py-1 text-[12px] font-medium text-ink hover:border-ink/40 pointer-coarse:text-[13px]'
+                // The family already has an open draft for this code: open it, not a new one.
+                if (reason.resend_draft_id) {
+                  return (
+                    <Link key={key} to={`/app/w/${workspaceId}/campaigns/${reason.resend_draft_id}/edit?step=review`} className={classes}>
+                      <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" />
+                      Open the resend draft
+                      <span className="sr-only">{`: ${label}`}</span>
+                    </Link>
+                  )
+                }
+                // The same count as the resend preview for this code (the API counts both alike).
+                if (reason.resend_count > 0) {
+                  return (
+                    <button key={key} type="button" onClick={() => onResend(reason.error_code)} className={classes}>
+                      <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" />
+                      {group.codes.length === 1
+                        ? `Resend to these ${formatNumber(reason.resend_count)}`
+                        : `Resend code ${reason.error_code} (${formatNumber(reason.resend_count)})`}
+                      <span className="sr-only">{`: ${label}`}</span>
+                    </button>
+                  )
+                }
+                if (reason.resend_available_at) {
+                  return (
+                    <span key={key} className="text-[12px] text-muted">
+                      Can be resent from {formatDateTime(reason.resend_available_at, timeZone)}
+                    </span>
+                  )
+                }
+                return null
+              })}
         </div>
       </div>
     </li>

@@ -427,14 +427,24 @@ export function failureReasons(record: CampaignRecord): Schemas['CampaignFailure
   for (const recipient of record.recipients) {
     if (recipient.status === 'failed') counts.set(recipient.error_code, (counts.get(recipient.error_code) ?? 0) + 1)
   }
-  const finishedAt = new Date(record.campaign.completed_at ?? record.campaign.updated_at).getTime()
+  const resendable = isResendable(record)
   const reasons = [...counts]
-    .map(([error_code, count]) => ({
-      error_code,
-      count,
-      can_resend: !UNCONFIRMED.has(error_code) && !CANNOT_HELP.has(error_code),
-      resend_available_at: error_code === '131049' && finishedAt + DAY_MS > Date.now() ? new Date(finishedAt + DAY_MS).toISOString() : null,
-    }))
+    .map(([error_code, count]) => {
+      // Like the API: the same family count as the resend preview for the code.
+      const rows = resendable ? classify(record, error_code) : []
+      const resendCount = Math.min(rows.filter((row) => !row.reason).length, MAX_RESEND_CONTACTS)
+      const waiting = rows.filter((row) => row.reason === 'wait_24_hours').map((row) => row.failedAt + DAY_MS)
+      const availableAt = waiting.length ? Math.max(...waiting) : 0
+      const draft = resendable ? openResendDraft(familyOf(record).root, error_code) : undefined
+      return {
+        error_code,
+        count,
+        resend_count: resendCount,
+        can_resend: resendCount > 0 || Boolean(draft),
+        resend_available_at: availableAt > Date.now() ? new Date(availableAt).toISOString() : null,
+        resend_draft_id: draft?.campaign.id ?? null,
+      }
+    })
     .sort((a, b) => b.count - a.count || a.error_code.localeCompare(b.error_code))
   return { total_failed: reasons.reduce((sum, reason) => sum + reason.count, 0), reasons }
 }
@@ -527,6 +537,7 @@ type LeftOutReason = Schemas['ResendLeftOutReasonEnum']
 const RESENDABLE: readonly CampaignStatus[] = ['completed', 'failed', 'cancelled']
 const UNCONFIRMED = new Set(['network_unknown', 'invalid_response', 'graph_error'])
 const CANNOT_HELP = new Set(['131026', '131050', '130472', '131021', '130497', '1026', '131051'])
+const DEFINITE = (recipient: MockRecipient) => recipient.status === 'failed' && !UNCONFIRMED.has(recipient.error_code)
 const RESENT_STATUSES: readonly RecipientStatus[] = ['pending', 'queued', 'sent', 'delivered', 'read']
 const FIX_CODES: Record<ResendFix, readonly string[]> = {
   payment: ['131042'],
@@ -567,8 +578,13 @@ function classify(record: CampaignRecord, errorCode: string | null, excludeId?: 
     .filter((member) => member.campaign.status !== 'draft')
     .sort((a, b) => (a.campaign.started_at ?? a.campaign.created_at).localeCompare(b.campaign.started_at ?? b.campaign.created_at))
   const latest = new Map<string, { recipient: MockRecipient; member: CampaignRecord }>()
+  const attempts = new Map<string, MockRecipient[]>()
   for (const member of launched) {
-    for (const recipient of member.recipients) if (recipient.status !== 'skipped') latest.set(recipient.contact.id, { recipient, member })
+    for (const recipient of member.recipients) {
+      if (recipient.status === 'skipped') continue
+      latest.set(recipient.contact.id, { recipient, member })
+      attempts.set(recipient.contact.id, [...(attempts.get(recipient.contact.id) ?? []), recipient])
+    }
   }
   const inDrafts = new Set(
     members
@@ -587,6 +603,10 @@ function classify(record: CampaignRecord, errorCode: string | null, excludeId?: 
       if (recipient.status !== 'failed') reason = 'already_resent'
       else if (consent === 'opted_out') reason = 'opted_out'
       else if (UNCONFIRMED.has(code)) reason = 'unconfirmed'
+      // Every attempt must be a definite failure; an older unconfirmed one may have arrived.
+      else if (attempts.get(recipient.contact.id)?.some((attempt) => attempt.status === 'failed' && UNCONFIRMED.has(attempt.error_code)))
+        reason = 'unconfirmed'
+      else if (attempts.get(recipient.contact.id)?.some((attempt) => !DEFINITE(attempt))) reason = 'no_longer_failed'
       else if (CANNOT_HELP.has(code)) reason = 'cannot_help'
       else if (marketing && consent !== 'opted_in') reason = 'not_opted_in'
       else if (inDrafts.has(recipient.contact.id)) reason = 'already_resent'

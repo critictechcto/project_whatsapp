@@ -41,8 +41,12 @@ export const leftOutCopy: Record<LeftOutReason, { label: string; detail: string 
     detail: 'A draft takes up to 5,000 contacts. Once this one is sent, resend again for the rest.',
   },
   no_longer_failed: {
-    label: 'Got it in the meantime',
-    detail: 'Meta reported the earlier message delivered after the draft was made.',
+    label: 'Got it or still in progress',
+    detail: 'An earlier message to them was delivered, or is still on its way or waiting, so it is not sent again.',
+  },
+  contact_deleted: {
+    label: 'Contact deleted',
+    detail: 'The contact was deleted after the draft was made.',
   },
 }
 
