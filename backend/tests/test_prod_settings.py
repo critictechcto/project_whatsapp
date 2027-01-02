@@ -147,7 +147,7 @@ def test_prod_settings_load_with_tls_redis_and_pgbouncer_options():
     assert info["staticfiles"] == "whitenoise.storage.CompressedManifestStaticFilesStorage"
     assert info["build_only"] is False
 
-    assert info["db_options"] == {"sslmode": "require"}
+    assert info["db_options"] == {"sslmode": "require", "connect_timeout": 10}
     assert info["db_conn_max_age"] == 0
     assert info["db_disable_ssc"] is True
 
@@ -201,7 +201,7 @@ def test_plain_redis_url_has_no_tls_options():
     assert info["channel_connection_class"] == "Connection"
     assert info["broker_transport"] == "redis"
     assert info["broker_cert_reqs"] == -1
-    assert info["db_options"] == {}
+    assert info["db_options"] == {"connect_timeout": 10}
 
 
 _REQUIRED = (
