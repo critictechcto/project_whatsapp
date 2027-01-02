@@ -6,7 +6,7 @@ import { useWorkspace } from '../../../lib/workspace'
 import { Notice } from '../settings/ui/Notice'
 import { useSubscription } from './queries'
 import { TrialCheckoutContext, trialHeadline, useSendGate, useTrialCheckoutDialog } from './sendGate'
-import { isAwaitingPayment, trialUnavailableText } from './trial'
+import { trialUnavailableText } from './trial'
 import { TrialCheckoutDialog } from './TrialCheckoutDialog'
 
 /**
@@ -117,25 +117,27 @@ export function SendBlockedNotice({
   )
 }
 
-/** Shown on every dashboard page while the workspace awaits its first payment. */
-export function TrialBanner() {
+/**
+ * The words and "Start trial" of the `trial_not_started` workspace alert, shown in the shell's alert
+ * banner (`alerts/AlertBanner`) while the workspace awaits its first payment. The price comes from
+ * the API (`trialHeadline`).
+ */
+export function TrialReminder() {
   const { can } = useWorkspace()
   const { data: subscription } = useSubscription()
-  if (!subscription || !isAwaitingPayment(subscription)) return null
+  if (!subscription) return null
   const isOwner = can('owner')
   const canBuy = Boolean(subscription.trial_offer?.can_buy_trial)
   return (
-    <div role="region" aria-label="Trial" className="border-b border-accent/20 bg-accent-soft/60">
-      <div className="flex flex-col gap-2 px-4 py-2.5 sm:flex-row sm:items-center sm:gap-4 sm:px-8">
-        <p className="min-w-0 flex-1 text-[13px] text-ink">
-          <strong className="font-medium">{canBuy ? trialHeadline(subscription) : 'Choose a plan to start'}</strong>
-          {' — '}
-          {isOwner
-            ? 'until then you can look around and connect your WhatsApp number, but nothing can be sent.'
-            : 'nothing can be sent until then. Ask the workspace owner to start the trial.'}
-        </p>
-        {isOwner && <StartTrialButton size="sm" className="self-start sm:self-auto" />}
-      </div>
+    <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+      <p className="min-w-0 flex-1 text-[13px] text-ink">
+        <strong className="font-medium">{canBuy ? trialHeadline(subscription) : 'Choose a plan to start'}</strong>
+        {' — '}
+        {isOwner
+          ? 'until then you can look around and connect your WhatsApp number, but nothing can be sent.'
+          : 'nothing can be sent until then. Ask the workspace owner to start the trial.'}
+      </p>
+      {isOwner && <StartTrialButton size="sm" className="self-start sm:self-auto" />}
     </div>
   )
 }

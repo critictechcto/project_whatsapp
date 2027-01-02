@@ -12,7 +12,8 @@ import { renderDashboard, signIn } from '../../../test/render'
 import { VERIFY_BANNER_DISMISSED_KEY } from '../shell/EmailVerificationBanner'
 
 const demoUser = () => db.users.find((user) => user.id === ids.demoUser)!
-const workspacePath = `/app/w/${ids.sharmaSweets}`
+// Kaveri has nothing more urgent than the email reminder, so the alert banner shows the reminder.
+const workspacePath = `/app/w/${ids.kaveriClinic}`
 
 beforeEach(() => {
   window.sessionStorage.clear()

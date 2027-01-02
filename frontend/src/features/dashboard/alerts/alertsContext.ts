@@ -1,6 +1,10 @@
 import { createContext, useContext, useMemo, useSyncExternalStore } from 'react'
 import { useWorkspace } from '../../../lib/workspace'
+import { useMe } from '../auth/session'
+import { useSubscription } from '../billing/queries'
+import { sendBlockReason } from '../billing/trial'
 import { visibleNavItems } from '../registry'
+import { isEmailReminderDismissed } from '../shell/emailReminder'
 import { useWorkspaceAlerts, type WorkspaceAlert } from './api'
 import { isBannerAlert } from './copy'
 import { combineMarks, navMarks, type NavMark } from './marks'
@@ -14,9 +18,26 @@ export function useAlertsPanel() {
 
 const EMPTY: readonly WorkspaceAlert[] = []
 
-/** The workspace's alerts, most important first (empty while loading or on an error). */
+/**
+ * The workspace's alerts, most important first (empty while loading or on an error). Alerts the
+ * shell already knows to be over are dropped at once, before the next refetch: the trial or plan
+ * gate once the subscription can send, and the email step once the email is confirmed.
+ */
 export function useAlertList(): readonly WorkspaceAlert[] {
-  return useWorkspaceAlerts().data?.alerts ?? EMPTY
+  const alerts = useWorkspaceAlerts().data?.alerts ?? EMPTY
+  const subscription = useSubscription().data
+  const verified = Boolean(useMe().data?.email_verified_at)
+  const block = sendBlockReason(subscription)
+  return useMemo(
+    () =>
+      alerts.filter((alert) => {
+        if (alert.kind === 'email_not_verified') return !verified
+        if (subscription && alert.kind === 'trial_not_started') return block === 'trial_required'
+        if (subscription && alert.kind === 'plan_ended') return block === 'plan_ended'
+        return true
+      }),
+    [alerts, verified, subscription, block],
+  )
 }
 
 /** Marks per nav item id, for the items this member can see. */
@@ -106,6 +127,17 @@ export function useBannerAlerts(): { shown: readonly WorkspaceAlert[]; all: read
   const { workspaceId } = useWorkspace()
   const alerts = useAlertList()
   const hidden = useHiddenKeys(workspaceId)
-  const shown = useMemo(() => alerts.filter((alert) => isBannerAlert(alert) && !hidden.has(alert.key)), [alerts, hidden])
+  const userId = useMe().data?.id
+  const shown = useMemo(
+    () =>
+      alerts.filter(
+        (alert) =>
+          isBannerAlert(alert) &&
+          !hidden.has(alert.key) &&
+          // The email reminder keeps its own "dismiss for this session" (shell/EmailVerificationBanner).
+          !(alert.kind === 'email_not_verified' && userId && isEmailReminderDismissed(userId)),
+      ),
+    [alerts, hidden, userId],
+  )
   return { shown, all: alerts }
 }

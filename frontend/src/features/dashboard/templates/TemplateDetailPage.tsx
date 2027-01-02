@@ -17,6 +17,7 @@ import {
 } from '../../../components/app'
 import { formatDateTime } from '../../../lib/datetime'
 import { useWorkspace } from '../../../lib/workspace'
+import { useSeenOnOpen } from '../alerts/api'
 import { FormAlert } from './components/FormAlert'
 import { useDeleteTemplate, useSubmitTemplate, useTemplate } from './api'
 import { CategoryBadge, QualityBadge, RejectionNotice } from './components/TemplateBadges'
@@ -27,6 +28,8 @@ export function TemplateDetailPage() {
   const { id = '' } = useParams()
   const { workspaceId } = useWorkspace()
   const template = useTemplate(id, { pollWhilePending: true })
+  // Opening a rejected template clears its alert for this member.
+  useSeenOnOpen(id)
   const templatesPath = `/app/w/${workspaceId}/templates`
 
   if (template.isPending) return <PageSpinner label="Loading template" />

@@ -27,6 +27,10 @@ export type AlertCopyContext = {
   /** Connected WhatsApp Business Accounts: the account is named only when there are several. */
   accountCount: number
   can: (role: Role) => boolean
+  /** The member's email, for the "confirm your email" step. */
+  email?: string
+  /** The workspace time zone, for dates such as a trial's end. */
+  timeZone?: string
 }
 
 export const levelLabels: Record<AlertLevel, string> = {
@@ -42,7 +46,11 @@ export const areaNavItem: Partial<Record<AlertArea, string>> = {
   templates: 'templates',
   billing: 'billing',
   store: 'store',
+  catalog: 'catalog',
 }
+
+/** Alerts that stop everything until they are fixed: the banner offers no "hide" for them. */
+export const unhideableKinds: ReadonlySet<WorkspaceAlert['kind']> = new Set(['trial_not_started', 'plan_ended'])
 
 const ASK_ADMIN = 'Ask an owner or admin of this workspace to fix it.'
 
@@ -52,6 +60,11 @@ function failureHelp(code: string, label = 'See what to do'): AlertAction {
 
 function quoted(name: string) {
   return `“${name}”`
+}
+
+function day(iso: string | null, timeZone?: string) {
+  if (!iso) return 'soon'
+  return `on ${new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone })}`
 }
 
 function count(value: number, one: string, many: string) {
@@ -152,6 +165,75 @@ export function describeAlert(alert: WorkspaceAlert, context: AlertCopyContext):
           body: `${count(alert.count, 'message', 'messages')} of ${campaign} failed. See why on the campaign page.`,
           action: { label: 'See why', to: `campaigns/${alert.subject?.id ?? ''}#failure-reasons` },
         }
+      case 'plan_ended':
+        return {
+          title: 'Sending is stopped',
+          body: 'The plan ended, so nothing can be sent until a plan is active again. Your chats, contacts and history stay here.',
+          action: { label: 'See plans', to: 'billing/plans' },
+        }
+      case 'trial_not_started':
+        return {
+          title: 'Start your trial',
+          body: 'A step to finish: nothing can be sent until the trial or a plan is paid.',
+          action: { label: 'See plans', to: 'billing/plans' },
+        }
+      case 'email_not_verified':
+        return {
+          title: 'Confirm your email',
+          body: context.email ? `A step to finish: we sent a link to ${context.email}.` : 'A step to finish: open the link we emailed you.',
+          action: null,
+        }
+      case 'autopay_failed':
+        return {
+          title: 'Auto-pay didn’t go through',
+          body: `Your plan's payment failed and will be tried again. The plan stays active until ${day(alert.since, context.timeZone).replace(/^on /, '')}; check your card or UPI mandate.`,
+          action: { label: 'Open billing', to: 'billing' },
+        }
+      case 'trial_ending':
+        return {
+          title: 'Your trial ends soon',
+          body: `The trial ends ${day(alert.since, context.timeZone)}. Choose a plan to keep sending.`,
+          action: { label: 'See plans', to: 'billing/plans' },
+        }
+      case 'plan_ending':
+        return {
+          title: 'Your plan ends soon',
+          body: `The plan ends ${day(alert.since, context.timeZone)} and doesn't renew by itself. Renew it to keep sending.`,
+          action: { label: 'Open billing', to: 'billing' },
+        }
+      case 'template_paused':
+        return {
+          title: 'Template paused by Meta',
+          body: `Meta paused the template ${quoted(name)} for low quality, and ${count(alert.count, 'campaign or automation still sends', 'campaigns or automations still send')} it. They can't send it until Meta allows it again.`,
+          action: { label: 'Open template', to: `templates/${alert.subject?.id ?? ''}` },
+        }
+      case 'template_disabled':
+        return {
+          title: 'Template turned off by Meta',
+          body: `Meta turned off the template ${quoted(name)}, and ${count(alert.count, 'campaign or automation still sends', 'campaigns or automations still send')} it. Switch them to another template.`,
+          action: { label: 'Open template', to: `templates/${alert.subject?.id ?? ''}` },
+        }
+      case 'template_rejected':
+        return {
+          title: 'Template rejected',
+          body: `Meta rejected the template ${quoted(name)}. Open it to see why and edit it.`,
+          action: { label: 'Open template', to: `templates/${alert.subject?.id ?? ''}` },
+        }
+      case 'store_payment_invalid':
+        return {
+          title: 'Store payments need new keys',
+          body: 'Your payment gateway rejected the store's API keys, so buyers can't pay online. Check the keys in store payments.',
+          action: { label: 'Open payments', to: 'store/payments' },
+        }
+      case 'catalog_problem':
+        return {
+          title: 'Catalog connection problem',
+          body:
+            alert.code === 'permissions_missing'
+              ? `UpChatz no longer has Meta's permission to manage the catalog ${quoted(name)}. Connect it again.`
+              : `Meta reported a problem with the catalog ${quoted(name)}, so products may not sync.`,
+          action: { label: 'Open catalog', to: 'catalog/whatsapp' },
+        }
       case 'whatsapp_not_connected':
         return {
           title: 'Connect your WhatsApp number',
@@ -162,8 +244,14 @@ export function describeAlert(alert: WorkspaceAlert, context: AlertCopyContext):
   })()
 
   if (canAct) return copy
-  // Agents and viewers: the same facts, and who can fix it. A help guide still explains it.
-  return { ...copy, action: 'href' in (copy.action ?? {}) ? copy.action : null, askAdmin: ASK_ADMIN }
+  // Members who can't act: the same facts, and who can fix it. A help guide still explains it.
+  const askAdmin =
+    alert.kind === 'trial_not_started'
+      ? 'Ask the workspace owner to start the trial.'
+      : alert.action_role === 'owner'
+        ? 'Ask the workspace owner to fix it.'
+        : ASK_ADMIN
+  return { ...copy, action: 'href' in (copy.action ?? {}) ? copy.action : null, askAdmin }
 }
 
 /** Whether the shell banner may show the alert: urgent ones, and setup steps that need attention. */

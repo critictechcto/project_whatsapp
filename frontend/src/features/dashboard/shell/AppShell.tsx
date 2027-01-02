@@ -11,10 +11,9 @@ import { useMenuMark } from '../alerts/alertsContext'
 import { AlertsProvider } from '../alerts/AlertsProvider'
 import { markDescription } from '../alerts/marks'
 import { AlertsButton } from '../alerts/ShellAlertControls'
-import { TrialBanner, TrialCheckoutProvider } from '../billing/TrialGate'
+import { TrialCheckoutProvider } from '../billing/TrialGate'
 import { OnboardingGate } from '../onboarding/OnboardingGate'
 import { TourProvider } from '../onboarding/tour/TourProvider'
-import { EmailVerificationBanner } from './EmailVerificationBanner'
 import { RouteProgress } from './RouteProgress'
 import { SidebarNav } from './SidebarNav'
 import { useSlowNavigation } from './useSlowNavigation'
@@ -111,9 +110,8 @@ function ShellFrame({ children }: { children: ReactNode }) {
           <span className="min-w-0 truncate text-sm font-medium text-ink">{workspace.name}</span>
         </header>
 
+        {/* The one banner: the email reminder and the trial gate are workspace alerts too. */}
         <AlertBanner />
-        <EmailVerificationBanner />
-        <TrialBanner />
 
         <main
           id="main"

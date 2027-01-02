@@ -2,6 +2,7 @@ import type { Schemas } from '../../../api/types'
 import { db } from '../../../mocks/db'
 import { authorize, http, validationError } from '../../../mocks/utils'
 import { mockMetaPaymentIssue } from '../analytics/mockMetaSpend'
+import { mockHasFeature, mockSendBlockReason } from '../billing/mocks'
 import { campaignRecords } from '../campaigns/mockState'
 import type { AreaMockHandlers } from '../registry/types'
 import { whatsappState } from '../whatsapp/mockState'
@@ -11,29 +12,43 @@ type Alerts = Schemas['Alerts']
 
 /**
  * `GET /api/v1/analytics/alerts/`, worked out from the other mocks like the API does from stored
- * state: WhatsApp accounts and numbers, campaigns, and the payment issue hook of the Meta charges
- * mock (`setMockMetaPaymentIssue`). Sharma Sweets starts with its two paused campaigns and a
- * finished one with many failures; Kaveri Dental Clinic has no number connected yet.
+ * state: WhatsApp accounts and numbers, campaigns (with the plan's campaigns feature), the billing
+ * mock's subscription, the member's email, and the payment issue hook of the Meta charges mock
+ * (`setMockMetaPaymentIssue`). Sharma Sweets starts with its two paused campaigns and a finished one
+ * with many failures; Kaveri Dental Clinic has no number connected yet. Template, store and catalog
+ * alerts aren't mocked (their seeds have no dates or usage to work them out from).
  */
 
 const MANY_FAILURES_MIN = 10
 const MANY_FAILURES_PERCENT = 20
 const FINISHED_WINDOW_MS = 14 * 86_400_000
 const levelOrder = { urgent: 0, attention: 1, info: 2 } as const
+// The API's order (apps/analytics/schema_enums.py ALERT_KINDS).
 const kindOrder: Alert['kind'][] = [
   'meta_payment',
   'access_lost',
+  'plan_ended',
   'account_restricted',
   'whatsapp_setup_failed',
   'number_not_registered',
   'display_name_not_approved',
   'campaign_paused',
+  'email_not_verified',
+  'trial_not_started',
+  'autopay_failed',
   'number_limited',
   'template_category_limit',
+  'template_disabled',
+  'template_paused',
+  'store_payment_invalid',
+  'catalog_problem',
   'quality_low',
   'display_name_declined',
+  'trial_ending',
+  'plan_ending',
   'campaign_speed_limit',
   'campaign_failures',
+  'template_rejected',
   'quality_medium',
   'whatsapp_not_connected',
 ]
@@ -88,9 +103,18 @@ export function mockAlerts(workspaceId: string, userId: string): Alerts {
   }
   if (phones.length === 0) alerts.push(mockAlert({ kind: 'whatsapp_not_connected', level: 'info', area: 'whatsapp', setup: true }))
 
+  // Billing (the billing mock's subscription) and the member's own email.
+  const block = mockSendBlockReason(workspaceId)
+  if (block === 'trial_required') alerts.push(mockAlert({ kind: 'trial_not_started', level: 'attention', area: 'billing', setup: true, action_role: 'owner' }))
+  if (block === 'plan_ended') alerts.push(mockAlert({ kind: 'plan_ended', level: 'urgent', area: 'billing' }))
+  if (!db.users.find((user) => user.id === userId)?.email_verified_at) {
+    alerts.push(mockAlert({ kind: 'email_not_verified', level: 'attention', area: 'account', setup: true, action_role: 'viewer' }))
+  }
+
   const now = Date.now()
+  const campaigns = mockHasFeature(workspaceId, 'campaigns')
   for (const { workspaceId: owner, campaign, recipients } of campaignRecords()) {
-    if (owner !== workspaceId) continue
+    if (owner !== workspaceId || !campaigns) continue
     const subject = { type: 'campaign' as const, id: campaign.id, name: campaign.name }
     // Paused by a problem: a reason in last_error that isn't the per-user marketing limit note (131049).
     if (campaign.status === 'paused' && campaign.last_error && campaign.last_error_code !== '131049') {
@@ -135,7 +159,7 @@ export const handlers: AreaMockHandlers = [
     if (ctx instanceof Response) return response.untyped(ctx)
     const body = (await request.json().catch(() => null)) as { key?: unknown } | null
     const key = typeof body?.key === 'string' ? body.key : ''
-    if (!/^campaign_failures:[0-9a-f-]{1,64}$/.test(key)) return response.untyped(validationError({ key: ['Use the seen_key of an alert.'] }))
+    if (!/^(campaign_failures|template_rejected):[0-9a-f-]{1,64}$/.test(key)) return response.untyped(validationError({ key: ['Use the seen_key of an alert.'] }))
     seenKeys().add(`${ctx.workspace.id}:${ctx.user.id}:${key}`)
     return response(204).empty()
   }),

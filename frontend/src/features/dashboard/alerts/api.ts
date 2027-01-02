@@ -5,6 +5,8 @@ import { workspaceKeys } from '../../../api/queryKeys'
 import type { Schemas } from '../../../api/types'
 import { useRealtimeEvent } from '../../../lib/realtime/hooks'
 import { useWorkspace } from '../../../lib/workspace'
+import { useMe } from '../auth/session'
+import { useSubscription } from '../billing/queries'
 
 export type WorkspaceAlert = Schemas['Alert']
 export type AlertLevel = Schemas['AlertLevelEnum']
@@ -57,6 +59,18 @@ export function useAlertsRefresh() {
       void queryClient.invalidateQueries({ queryKey: alertKeys.all(workspaceId) })
     }, REFRESH_DEBOUNCE_MS)
   }
+
+  // A plan bought or ended, or the email confirmed: the billing and email alerts follow.
+  const subscriptionStatus = useSubscription().data?.status
+  const verified = Boolean(useMe().data?.email_verified_at)
+  const seen = useRef<string | null>(null)
+  useEffect(() => {
+    const state = `${subscriptionStatus ?? ''}:${verified}`
+    if (seen.current !== null && seen.current !== state) {
+      void queryClient.invalidateQueries({ queryKey: alertKeys.all(workspaceId) })
+    }
+    seen.current = state
+  }, [subscriptionStatus, verified, queryClient, workspaceId])
 
   useRealtimeEvent('campaign.progress', ({ status }) => {
     if (status !== 'running') refresh()

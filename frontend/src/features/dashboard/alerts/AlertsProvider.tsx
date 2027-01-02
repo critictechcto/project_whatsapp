@@ -1,9 +1,12 @@
 import { ExternalLink } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { buttonClasses, Drawer } from '../../../components/app'
+import { Button, buttonClasses, Drawer } from '../../../components/app'
 import { cn } from '../../../lib/cn'
 import { useWorkspace } from '../../../lib/workspace'
+import { useMe } from '../auth/session'
+import { useResendVerification } from '../auth/useResendVerification'
+import { StartTrialButton } from '../billing/TrialGate'
 import { AlertIcon } from './AlertIcon'
 import { AlertsPanelContext, useAlertList } from './alertsContext'
 import { useAlertsRefresh, useWorkspaceAlerts, type WorkspaceAlert } from './api'
@@ -48,9 +51,16 @@ function AlertsPanel({ open, onOpenChange }: { open: boolean; onOpenChange: (ope
 }
 
 function AlertItem({ alert, onNavigate }: { alert: WorkspaceAlert; onNavigate: () => void }) {
-  const { can } = useWorkspace()
+  const { can, timeZone } = useWorkspace()
   const accountCount = useWorkspaceAlerts().data?.whatsapp_account_count ?? 0
-  const copy = describeAlert(alert, { accountCount, can })
+  const email = useMe().data?.email
+  const copy = describeAlert(alert, { accountCount, can, email, timeZone })
+  const special =
+    alert.kind === 'trial_not_started' && can('owner') ? (
+      <StartTrialButton size="sm" variant="secondary" />
+    ) : alert.kind === 'email_not_verified' ? (
+      <ResendEmailButton />
+    ) : null
   return (
     <li
       className={cn(
@@ -65,10 +75,8 @@ function AlertItem({ alert, onNavigate }: { alert: WorkspaceAlert; onNavigate: (
           <p className="mt-0.5 text-sm font-medium text-ink">{copy.title}</p>
           <p className="mt-1 text-[13px] leading-5 text-ink-2">{copy.body}</p>
           {copy.askAdmin && <p className="mt-1 text-[13px] leading-5 text-muted">{copy.askAdmin}</p>}
-          {copy.action && (
-            <div className="mt-2.5">
-              <AlertActionLink action={copy.action} onNavigate={onNavigate} />
-            </div>
+          {(special || copy.action) && (
+            <div className="mt-2.5">{special ?? (copy.action && <AlertActionLink action={copy.action} onNavigate={onNavigate} />)}</div>
           )}
         </div>
       </div>
@@ -92,5 +100,14 @@ export function AlertActionLink({ action, onNavigate, className }: { action: Ale
       <ExternalLink className="size-3.5" aria-hidden="true" />
       <span className="sr-only"> (opens in a new tab)</span>
     </a>
+  )
+}
+
+function ResendEmailButton() {
+  const resend = useResendVerification()
+  return (
+    <Button variant="secondary" size="sm" loading={resend.sending} disabled={resend.disabled} onClick={resend.resend}>
+      Resend email
+    </Button>
   )
 }

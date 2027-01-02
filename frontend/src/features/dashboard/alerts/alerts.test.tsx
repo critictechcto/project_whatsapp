@@ -7,10 +7,11 @@ import { ids } from '../../../mocks/seed'
 import { http } from '../../../mocks/utils'
 import { findDialog, renderDashboard, signIn } from '../../../test/render'
 import { setMockMetaPaymentIssue } from '../analytics/mockMetaSpend'
+import { setMockAwaitingPayment, setMockSubscriptionStatus } from '../billing/mocks'
 import { campaignIds } from '../campaigns/mockState'
 import { resetNavSections } from '../shell/navSections'
 import { ALERTS_HIDDEN_KEY, resetHiddenBanners } from './alertsContext'
-import { describeAlert, isBannerAlert } from './copy'
+import { describeAlert, isBannerAlert, unhideableKinds } from './copy'
 import { combineMarks, markDescription, navMarks } from './marks'
 import { mockAlert, mockAlerts } from './mocks'
 
@@ -177,6 +178,49 @@ describe('shell alerts', () => {
     expect(banner).toHaveTextContent("Meta can't take payment for your WhatsApp account.")
     expect(banner).toHaveTextContent('and 3 more')
     expect(banner).toHaveAttribute('data-alert-level', 'urgent')
+  })
+})
+
+describe('banners that moved into the alerts', () => {
+  it('shows an ended plan as the urgent banner, without a hide button', async () => {
+    setMockSubscriptionStatus(ids.sharmaSweets, 'expired')
+    signIn()
+    renderDashboard(sharma)
+    const banner = await screen.findByRole('region', { name: 'Workspace alert' }, slow)
+    expect(banner).toHaveTextContent('Sending is stopped — The plan ended, so nothing can be sent until a plan is active again.')
+    expect(within(banner).getByRole('link', { name: 'See plans' })).toHaveAttribute('href', `${sharma}/billing/plans`)
+    expect(within(banner).queryByRole('button', { name: 'Hide for this session' })).not.toBeInTheDocument()
+    // Campaign alerts need the campaigns feature, which an ended plan doesn't have.
+    expect(banner).not.toHaveTextContent(/more/)
+  })
+
+  it('shows the trial gate as the one banner, not stacked with another', async () => {
+    setMockAwaitingPayment(ids.sharmaSweets)
+    signIn()
+    renderDashboard(sharma)
+    const banner = await screen.findByRole('region', { name: 'Trial' }, slow)
+    expect(within(banner).getByRole('button', { name: 'Start trial' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Workspace alert' })).not.toBeInTheDocument()
+  })
+
+  it('puts the email reminder first for a new account, with the trial under "and 1 more"', async () => {
+    setMockAwaitingPayment(ids.sharmaSweets)
+    db.users.find((user) => user.id === ids.demoUser)!.email_verified_at = null
+    signIn()
+    const { user } = renderDashboard(sharma)
+    const banner = await screen.findByRole('region', { name: 'Workspace alert' }, slow)
+    expect(banner).toHaveTextContent('Confirm your email')
+    expect(within(banner).getByRole('button', { name: 'Dismiss email reminder' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Trial' })).not.toBeInTheDocument()
+
+    await user.click(within(banner).getByRole('button', { name: /and 1 more/ }))
+    const dialog = await findDialog({ name: 'Workspace alerts' })
+    expect(within(dialog).getByRole('button', { name: 'Start trial' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Resend email' })).toBeInTheDocument()
+  })
+
+  it('never offers to hide the trial or plan gate', () => {
+    expect([...unhideableKinds].sort()).toEqual(['plan_ended', 'trial_not_started'])
   })
 })
 

@@ -2797,8 +2797,8 @@ export interface components {
          *     * `number_not_registered` - number_not_registered
          *     * `display_name_not_approved` - display_name_not_approved
          *     * `campaign_paused` - campaign_paused
-         *     * `trial_not_started` - trial_not_started
          *     * `email_not_verified` - email_not_verified
+         *     * `trial_not_started` - trial_not_started
          *     * `autopay_failed` - autopay_failed
          *     * `number_limited` - number_limited
          *     * `template_category_limit` - template_category_limit
@@ -2817,7 +2817,7 @@ export interface components {
          *     * `whatsapp_not_connected` - whatsapp_not_connected
          * @enum {string}
          */
-        AlertKindEnum: "meta_payment" | "access_lost" | "plan_ended" | "account_restricted" | "whatsapp_setup_failed" | "number_not_registered" | "display_name_not_approved" | "campaign_paused" | "trial_not_started" | "email_not_verified" | "autopay_failed" | "number_limited" | "template_category_limit" | "template_disabled" | "template_paused" | "store_payment_invalid" | "catalog_problem" | "quality_low" | "display_name_declined" | "trial_ending" | "plan_ending" | "campaign_speed_limit" | "campaign_failures" | "template_rejected" | "quality_medium" | "whatsapp_not_connected";
+        AlertKindEnum: "meta_payment" | "access_lost" | "plan_ended" | "account_restricted" | "whatsapp_setup_failed" | "number_not_registered" | "display_name_not_approved" | "campaign_paused" | "email_not_verified" | "trial_not_started" | "autopay_failed" | "number_limited" | "template_category_limit" | "template_disabled" | "template_paused" | "store_payment_invalid" | "catalog_problem" | "quality_low" | "display_name_declined" | "trial_ending" | "plan_ending" | "campaign_speed_limit" | "campaign_failures" | "template_rejected" | "quality_medium" | "whatsapp_not_connected";
         /**
          * @description * `urgent` - urgent
          *     * `attention` - attention

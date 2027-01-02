@@ -7345,8 +7345,8 @@ components:
       - number_not_registered
       - display_name_not_approved
       - campaign_paused
-      - trial_not_started
       - email_not_verified
+      - trial_not_started
       - autopay_failed
       - number_limited
       - template_category_limit
@@ -7373,8 +7373,8 @@ components:
         * `number_not_registered` - number_not_registered
         * `display_name_not_approved` - display_name_not_approved
         * `campaign_paused` - campaign_paused
-        * `trial_not_started` - trial_not_started
         * `email_not_verified` - email_not_verified
+        * `trial_not_started` - trial_not_started
         * `autopay_failed` - autopay_failed
         * `number_limited` - number_limited
         * `template_category_limit` - template_category_limit

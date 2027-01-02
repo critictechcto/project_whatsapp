@@ -2,7 +2,7 @@
 // Written from the dashboard code, with every button and field named as the product names it:
 // auth/RegisterPage.tsx, workspaces/CreateWorkspacePage.tsx, onboarding/WelcomeFlow.tsx,
 // shell/EmailVerificationBanner.tsx, auth/EmailVerificationNotice.tsx, auth/VerifyEmailPage.tsx,
-// auth/LoginPage.tsx and ForgotPasswordPage.tsx, billing/TrialGate.tsx (TrialBanner), and the paid
+// auth/LoginPage.tsx and ForgotPasswordPage.tsx, billing/TrialGate.tsx (TrialReminder), alerts/AlertBanner.tsx, and the paid
 // trial's rules (docs/contracts/billing-paid-trial.md, "Before paying"). The trial's price and length
 // come only from the public plans API; until it answers the sentences read without numbers.
 import { site } from '../../../config/site'
@@ -191,7 +191,7 @@ export default function CreateUpchatzAccount() {
         </Callout>
         <Figure
           source="upchatz"
-          caption="The top of the dashboard before you confirm your email: the yellow strip with Resend email, and the green trial strip below it."
+          caption="The top of the dashboard before you confirm your email: the yellow strip with Resend email. The trial is under and 1 more until you confirm."
         >
           <DashboardBanners mark="resend-email" />
         </Figure>
@@ -215,7 +215,8 @@ export default function CreateUpchatzAccount() {
         <p>Nothing can be sent until then: no messages, replies or campaigns, and your WhatsApp store stays off.</p>
         <p>
           When you are ready to send, start {trialOffer}: one payment, with no automatic charge after it. Press{' '}
-          <Ui>Start trial</Ui> in the green strip at the top of the dashboard.
+          <Ui>Start trial</Ui> in the green strip at the top of the dashboard. Until your email is confirmed, the yellow
+          email strip shows there instead: press <Ui>and 1 more</Ui> to find the trial.
         </p>
         <Figure source="upchatz" caption="The green strip shows on every dashboard page until the trial or a plan is paid.">
           <DashboardBanners mark="start-trial" />

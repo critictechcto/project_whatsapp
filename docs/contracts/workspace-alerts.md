@@ -7,7 +7,9 @@ Dashboard: `features/dashboard/alerts/`.
 ## `GET /api/v1/analytics/alerts/`
 
 Every member, any plan. Computed on each request from stored state, so each alert clears itself once
-the state changes. A fixed number of queries (about ten), whatever the workspace's size.
+the state changes. A fixed number of queries (under twenty), whatever the workspace's size. The
+workspace's part is cached for 30 s (`analytics:v1:<workspace>:alerts`); the member's seen state and
+email are read on every request.
 
 ```json
 {
@@ -35,28 +37,49 @@ the state changes. A fixed number of queries (about ten), whatever the workspace
 - `area`: the dashboard area holding the fix; the nav item with the same id gets the mark.
 - `action_role`: the lowest role that can fix it. Members below it are told to ask an owner or admin.
 - `seen_key`: set on alerts that last until their page is opened; the page posts it to
-  `POST /api/v1/analytics/alerts/seen/` `{"key": "..."}` (204, idempotent, per member).
+  `POST /api/v1/analytics/alerts/seen/` `{"key": "..."}` (204, idempotent, per member; 400
+  unless the campaign or template exists in the workspace).
 - `whatsapp_account_count`: connected accounts; the dashboard names the account only when above 1.
 
 ### Stage 1 kinds
 
 | kind | level | source |
 |---|---|---|
-| `meta_payment` | urgent | newest 131042 on the account has no outbound message accepted by Meta after it (wamid, status sent, delivered or read), in the last 30 days |
-| `access_lost` | urgent | account `disconnected` with "Reconnect required" (token refused, or Meta's disconnect webhook), or the same rule for 190/0/102 |
+| `meta_payment` | urgent | newest 131042 on the account (last 30 days) has no template Meta confirmed after it: delivered, read, or sent with Meta's sent webhook (pricing category) or five minutes without a failure |
+| `access_lost` | urgent | account `disconnected` with "Reconnect required" (token refused, or Meta's disconnect webhook), or the rule for 190/0/102 after the latest reconnect (`subscribed_at`) |
 | `account_restricted` | urgent | account `restricted`/`disabled`, or the rule for 131031/368 |
 | `whatsapp_setup_failed` | urgent | account `onboarding_status = failed` |
 | `number_not_registered` | urgent | number `registration_status = failed` (not coexistence), or the rule for 133010/131045 on that number |
 | `display_name_not_approved` | urgent | the rule for 131037 on that number |
-| `campaign_paused` | urgent | campaign `paused` with a `last_error` (UpChatz paused it; a manual pause has none) |
+| `campaign_paused` | urgent | campaign `paused` by UpChatz: `Campaign.is_paused_by_problem` (a reason in `last_error` that isn't a note such as the 131049 limit or a restriction note) |
 | `number_limited` | attention | the rule for 131048 on that number |
-| `template_category_limit` | attention | the rule for 131064 on the account |
+| `template_category_limit` | attention | the rule for 131064 on the account (cleared like `meta_payment`) |
 | `quality_low` | attention | number quality `RED` or Meta status `FLAGGED` |
 | `display_name_declined` | attention | number `name_status` `DECLINED`/`EXPIRED` |
-| `campaign_speed_limit` | attention | a running or paused campaign with recipients failed with 130429 |
+| `campaign_speed_limit` | attention | a running or paused campaign with recipients failed with 130429 in the last hour |
 | `campaign_failures` | attention | a campaign finished in the last 14 days with at least 10 failed recipients and at least 20 % of those it tried (total minus skipped), until the member opens it |
 | `quality_medium` | info | number quality `YELLOW` |
 | `whatsapp_not_connected` | info, setup | no number on a connected account (and no reconnect alert) |
+
+### Stage 2 kinds
+
+| kind | level | source |
+|---|---|---|
+| `plan_ended` | urgent | subscription halted, cancelled or expired |
+| `email_not_verified` | attention, setup | the member's own `email_verified_at` is empty (per member) |
+| `trial_not_started` | attention, setup | subscription `awaiting_payment`; only the owner can act |
+| `autopay_failed` | attention | subscription `pending` with `payment_grace_ends_at` (a failed charge being retried); `since` = the deadline |
+| `template_disabled` / `template_paused` | attention | a template Meta disabled or paused that a draft/scheduled/running/paused campaign, an active automation rule or an active flow's published graph still sends; `count` = how many |
+| `store_payment_invalid` | attention | the store's `PaymentAccount.status = invalid` (the gateway rejected the keys); `code` = provider; needs `commerce` |
+| `catalog_problem` | attention | `MetaCatalog.status` `permissions_missing` or `error`; `code` = that status; area `catalog`; needs `commerce` |
+| `trial_ending` | attention | trialing and `trial_ends_at` within 3 days |
+| `plan_ending` | attention | active, prepaid or cancelling at period end, and `current_period_end` within 3 days |
+| `template_rejected` | attention | a template Meta rejected in the last 14 days, until the member opens it (`seen_key template_rejected:<id>`) |
+
+Left out, because UpChatz doesn't store the state: template quality drops short of a pause, Meta
+business verification, store order-update templates that Meta paused (not campaigns, rules or
+flows), buyer payment links failing one by one, and a Meta catalog product rejected by review (one
+product, not the connection).
 
 Campaign kinds need the plan's `campaigns` feature. Single failed messages (131026, 131049 and the
 like) are never alerts. The "rule" clears after one message Meta accepts on the same number
@@ -69,12 +92,17 @@ like) are never alerts. The "rule" clears after one message Meta accepts on the 
 - The banner (`AlertBanner`) shows the first alert that is urgent or an attention-level setup step,
   plus "and N more" (all other alerts), which opens the list (`AlertsProvider`). "Hide for this
   session" hides it in sessionStorage (`upchatz.alertsHidden`) for those keys only; a new alert
-  brings it back, and the nav marks stay.
+  brings it back, and the nav marks stay. The trial and plan gates can't be hidden.
+- It replaced the shell's separate banners: the email reminder (`email_not_verified`, keeps
+  "Dismiss email reminder" and `upchatz.verifyBannerDismissed`), the trial strip
+  (`trial_not_started`, region "Trial", `TrialReminder` with prices from the API), and the Home and
+  Analytics payment banners (`meta_payment`). The dashboard drops billing and email alerts at once
+  when the subscription or `me` says they are over.
 - Nav marks: an icon per level (triangle, circle with "!", "i") on the item, on its section while
   collapsed, and on the phone menu button; the words are the control's `aria-describedby`, so its
   name stays the page's name. Areas the member can't see get no mark.
-- Refreshed every 60 s, on window focus, and 4 s after a `campaign.progress` (not running) or a
-  `message.status` sent/failed frame.
+- Refreshed every 60 s, on window focus, 4 s after a `campaign.progress` (not running) or a
+  `message.status` failed frame, and when the subscription status or email confirmation changes.
 
 ## `GET /api/v1/campaigns/{id}/failure-reasons/`
 
