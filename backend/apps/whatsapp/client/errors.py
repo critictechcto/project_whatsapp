@@ -2,6 +2,17 @@
 
 ``retryable`` tells Celery tasks whether to retry with backoff. Codes follow Meta's Cloud API
 error reference; unknown codes fall back to TransientError for HTTP 5xx and GraphAPIError otherwise.
+
+Two classes say how sure we are that a request reached Meta, which matters only for sends (a
+send repeated after Meta accepted it reaches the customer twice):
+
+- ``NeverSentError`` (a ``NetworkError``): the request never left UpChatz. Safe to send again.
+- ``UnknownOutcomeError`` (a ``TransientError``): Meta gave no clear answer. Calls that aren't
+  sends retry it like any ``TransientError``; a send must treat it as possibly accepted
+  (``apps.inbox.tasks``: failed as "Not confirmed", never resent by itself).
+
+A plain ``NetworkError`` (timeout or dropped connection after the request started) is as unclear
+as ``UnknownOutcomeError`` for a send.
 """
 
 from collections.abc import Mapping
@@ -43,8 +54,21 @@ class NetworkError(GraphAPIError):
     retryable = True
 
 
+class NeverSentError(NetworkError):
+    """The request never left UpChatz: the host name didn't resolve, the connection was refused
+    or timed out, the TLS handshake failed, or no pooled connection was free in time. No byte of
+    the request was written (``HttpGraphClient._send``), so sending it again can't send twice."""
+
+
 class TransientError(GraphAPIError):
     retryable = True
+
+
+class UnknownOutcomeError(TransientError):
+    """No clear answer from Meta: an HTTP 5xx without a Graph error code (a 502/504 or an HTML
+    edge page), or, on a send, a success that can't be read or has no message id. Meta may have
+    accepted the request. Non-send callers retry it (``retryable``, as a ``TransientError``); a
+    send must not be repeated by itself."""
 
 
 class RateLimitedError(GraphAPIError):
@@ -170,6 +194,8 @@ def error_from_response(
     error = body.get("error") if isinstance(body, Mapping) else None
     if not isinstance(error, Mapping):
         error_class = _class_for_code(None, http_status)
+        if error_class is TransientError:  # a 5xx with no Graph error: no clear answer
+            error_class = UnknownOutcomeError
         return error_class(
             f"Graph API returned HTTP {http_status}",
             http_status=http_status,
@@ -182,7 +208,10 @@ def error_from_response(
     details = error_data.get("details") if isinstance(error_data, Mapping) else None
     subcode = error.get("error_subcode")
     subcode = int(subcode) if isinstance(subcode, int | str) and str(subcode).isdigit() else None
-    return _class_for_code(code, http_status, subcode)(
+    error_class = _class_for_code(code, http_status, subcode)
+    if code is None and error_class is TransientError:  # a Graph error body without a code
+        error_class = UnknownOutcomeError
+    return error_class(
         error.get("message", ""),
         http_status=http_status,
         code=code,

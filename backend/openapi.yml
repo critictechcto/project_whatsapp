@@ -8813,6 +8813,12 @@ components:
         total_failed:
           type: integer
           readOnly: true
+        total_unconfirmed:
+          type: integer
+          readOnly: true
+          description: 'Of ``total_failed``, the recipients whose message is not confirmed:
+            Meta gave no clear answer, so it may have arrived (error codes network_unknown,
+            invalid_response, graph_error and 1). Never sent again by itself.'
         reasons:
           type: array
           items:
@@ -8821,6 +8827,7 @@ components:
       required:
       - reasons
       - total_failed
+      - total_unconfirmed
     CampaignRecipient:
       type: object
       properties:

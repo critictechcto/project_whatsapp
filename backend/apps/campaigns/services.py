@@ -27,7 +27,7 @@ from rest_framework.exceptions import ValidationError
 from apps.billing import entitlements
 from apps.contacts.models import Contact, Tag
 from apps.inbox import sending
-from apps.inbox.models import MediaAsset
+from apps.inbox.models import MediaAsset, Message
 from apps.message_templates import services as template_services
 from apps.message_templates.models import MessageTemplate
 from apps.whatsapp.models import PhoneNumber
@@ -305,8 +305,10 @@ def apply_stats(campaign_id, delta: Mapping[str, int]) -> None:
 
 
 def failure_reasons(campaign: Campaign) -> dict[str, Any]:
-    """How many of ``campaign``'s recipients failed with each error code, largest first. One
-    aggregate query over every failed recipient, on the ``(campaign, status)`` index."""
+    """How many of ``campaign``'s recipients failed with each error code, largest first, and how
+    many of them are "Not confirmed" (``Message.NOT_CONFIRMED_ERROR_CODES``: Meta may have
+    delivered them). One aggregate query over every failed recipient, on the ``(campaign,
+    status)`` index."""
     rows = list(
         CampaignRecipient.objects.filter(
             workspace_id=campaign.workspace_id,
@@ -317,7 +319,13 @@ def failure_reasons(campaign: Campaign) -> dict[str, Any]:
         .annotate(count=Count("pk"))
         .order_by("-count", "error_code")
     )
-    return {"total_failed": sum(row["count"] for row in rows), "reasons": rows}
+    return {
+        "total_failed": sum(row["count"] for row in rows),
+        "total_unconfirmed": sum(
+            row["count"] for row in rows if row["error_code"] in Message.NOT_CONFIRMED_ERROR_CODES
+        ),
+        "reasons": rows,
+    }
 
 
 def recompute_stats(campaign_id) -> None:

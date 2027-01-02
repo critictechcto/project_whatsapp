@@ -12,7 +12,12 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.message_templates import services as template_services
-from apps.whatsapp.client.errors import GraphAPIError, NetworkError
+from apps.whatsapp.client.errors import (
+    GraphAPIError,
+    NetworkError,
+    NeverSentError,
+    UnknownOutcomeError,
+)
 
 from . import limiter, sending, services
 from .models import MediaAsset, Message
@@ -24,9 +29,18 @@ Status = Message.Status
 MAX_SEND_RETRIES = 3
 SEND_RETRY_COUNTDOWNS = (5, 30, 120)
 MAX_MEDIA_RETRIES = 5
+# "Not confirmed" (docs/contracts/wave-2.md, "Not confirmed"): Meta may have accepted the send,
+# so it is never sent again by itself. ``network_unknown``: no answer, or a 5xx without a Graph
+# error code; ``invalid_response``: a success without a message id; Meta's code 1.
 NETWORK_UNKNOWN = "network_unknown"
 MEDIA_UNAVAILABLE = "media_unavailable"
 INVALID_RESPONSE = "invalid_response"
+# Meta error codes after which a send is "Not confirmed" instead of retried. Code 1 reads
+# "Invalid request or possible server error." in Meta's error code reference (checked 2 January
+# 2027), which doesn't say the message wasn't accepted. 131000, 2, 131016 and 133004 stay retried.
+UNCLEAR_META_CODES = frozenset({1})
+# The request never left UpChatz (``NeverSentError``): retried, then failed with this code.
+NOT_SENT_CONNECTION = "not_sent_connection"
 # Meta keeps uploaded media for 30 days; re-upload a little earlier.
 MEDIA_REUSE_MAX_AGE = timedelta(days=25)
 STUCK_SENDING_AFTER = timedelta(minutes=15)
@@ -65,7 +79,28 @@ def _fail(message: Message, code: str, detail: str) -> bool:
 
 
 def _graph_error_code(exc: GraphAPIError) -> str:
+    if isinstance(exc, NeverSentError):
+        return NOT_SENT_CONNECTION
     return str(exc.code) if exc.code is not None else "graph_error"
+
+
+def _outcome_unknown(error: GraphAPIError) -> bool:
+    """Whether Meta may have accepted a send that raised ``error``: no answer or an unclear one.
+    A request that never left UpChatz (``NeverSentError``) is not unknown: it is retried."""
+    if isinstance(error, NeverSentError):
+        return False
+    return isinstance(error, NetworkError | UnknownOutcomeError) or error.code in UNCLEAR_META_CODES
+
+
+def _unknown_code(error: GraphAPIError) -> str:
+    """The "Not confirmed" code of ``error``: Meta's own code when it gave one, else whether Meta
+    answered with a success (``invalid_response``) or not at all (``network_unknown``)."""
+    if error.code is not None:
+        return str(error.code)
+    status = error.http_status
+    if isinstance(error, UnknownOutcomeError) and status is not None and 200 <= status < 300:
+        return INVALID_RESPONSE
+    return NETWORK_UNKNOWN
 
 
 def _retry_or_fail(task, message: Message, exc: GraphAPIError) -> str:
@@ -133,10 +168,12 @@ def dispatch_message(self, message_id: str) -> str | None:
     if blocked is not None:
         _fail(message, blocked.default_code, str(blocked.detail))
         return Status.FAILED
-    if isinstance(error, NetworkError):
+    if error is not None and _outcome_unknown(error):
         # The request may have reached Meta: retrying could send the message twice.
         _fail(
-            message, NETWORK_UNKNOWN, f"Network error while sending; delivery is unknown. {error}"
+            message,
+            _unknown_code(error),
+            f"No clear answer from Meta; delivery is unknown. {error}",
         )
         return Status.FAILED
     if error is not None:
@@ -151,7 +188,11 @@ def dispatch_message(self, message_id: str) -> str | None:
     wamid = _wamid(response)
     now = timezone.now()
     if not wamid:
-        _fail(message, INVALID_RESPONSE, "Meta accepted the request but returned no message id.")
+        _fail(
+            message,
+            INVALID_RESPONSE,
+            "Meta accepted the request but returned no message id; delivery is unknown.",
+        )
         return Status.FAILED
     updated = Message.objects.filter(pk=message.pk, status=Status.SENDING).update(
         wamid=wamid,

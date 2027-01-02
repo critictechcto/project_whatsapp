@@ -186,6 +186,21 @@ window_open(contact, phone_number) -> bool
 - Key formats: `inbox:<client key>`, `campaign:<campaign_id>:recipient:<recipient_id>`, `automation:<rule_id>:<inbound_wamid>:<action_index>`.
 - `inbox.dispatch_message` claims `queued → sending` atomically; a `NetworkError` after the Graph call marks the message `failed` with `error_code="network_unknown"` and is not retried automatically.
 
+#### Not confirmed (unclear send outcomes)
+When Meta gives no clear answer to a send, the message may have arrived, so UpChatz never sends it again by itself: it is `failed` with one of `Message.NOT_CONFIRMED_ERROR_CODES` and the dashboard shows it as **Not confirmed** ("Not confirmed: Meta didn't confirm this message. It may or may not have arrived. Check before sending again."), not as delivered and not under another reason. When the request provably never left UpChatz, it is sent again with the usual backoff. This holds for every message on the shared path (`apps.inbox.sending` → `inbox.dispatch_message`: inbox replies, campaigns, automations and flows, shop and order messages, payment links, offers, developer API messages including authentication templates).
+
+| What happened on the send | Client error (`apps.whatsapp.client.errors`) | Outcome |
+|---|---|---|
+| Timeout or dropped connection after the request started (read/write errors, `RemoteProtocolError`, a reused keep-alive connection Meta had closed) | `NetworkError` | `network_unknown`, not resent |
+| HTTP 5xx without a Graph error code (502/504, an HTML edge page) | `UnknownOutcomeError` | `network_unknown`, not resent |
+| HTTP 2xx that isn't JSON or has no message id | `UnknownOutcomeError` (2xx) | `invalid_response`, not resent |
+| Meta code 1 ("Invalid request or possible server error") | `TransientError`, code 1 | `1`, not resent |
+| Worker died mid-send (`inbox.fail_stuck_messages`) | — | `network_unknown`, not resent |
+| DNS failure, connection refused, connect or TLS timeout, no free pooled connection | `NeverSentError` | retried after 5, 30 and 120 s, then `not_sent_connection` (safe to resend) |
+| Meta codes 131000, 2, 131016, 133004 (a structured refusal) | `TransientError` | retried as before, then Meta's code |
+
+`graph_error` (a Meta error without a code) also counts as Not confirmed. Calls that aren't sends (template sync, media upload and download, phone number refresh, catalog, signup, flows) keep retrying `UnknownOutcomeError` like any `TransientError`. A Not confirmed message has no `wamid`, and status webhooks are matched by `wamid` only, so a later delivery status for it can't be matched and the status stays Not confirmed: the copy must not promise an update. The inbox still offers "Retry as a new message" for it, after a warning that it may already have arrived. Seller alerts (`apps.seller_alerts`) retry `NeverSentError` too, but keep retrying Meta's code 1 on purpose: a missed order alert is worse than a duplicate.
+
 ### Inbox services — `apps/inbox/services.py`
 `assign(conversation, user_or_none, *, actor)`, `close(conversation, *, actor)`, `reopen(conversation, *, actor)`, `add_note(conversation, body, *, author)`, `mark_read(conversation, *, actor)`.
 

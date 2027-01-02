@@ -202,4 +202,12 @@ class CampaignFailureReasonSerializer(serializers.Serializer):
 
 class CampaignFailureReasonsSerializer(serializers.Serializer):
     total_failed = serializers.IntegerField(read_only=True)
+    total_unconfirmed = serializers.IntegerField(
+        read_only=True,
+        help_text=(
+            "Of ``total_failed``, the recipients whose message is not confirmed: Meta gave no "
+            "clear answer, so it may have arrived (error codes network_unknown, invalid_response, "
+            "graph_error and 1). Never sent again by itself."
+        ),
+    )
     reasons = CampaignFailureReasonSerializer(many=True, read_only=True)

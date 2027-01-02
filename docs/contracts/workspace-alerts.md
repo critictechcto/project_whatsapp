@@ -114,6 +114,8 @@ like) are never alerts. The "rule" clears after one message Meta accepts on the 
 
 ## `GET /api/v1/campaigns/{id}/failure-reasons/`
 
-`{"total_failed": 37, "reasons": [{"error_code": "130429", "count": 30}, ...]}`: one aggregate over
-every failed recipient of the campaign (the `(campaign, status)` index), largest first. The
-recipients list takes `?error_code=` to show one code's recipients.
+`{"total_failed": 37, "total_unconfirmed": 2, "reasons": [{"error_code": "130429", "count": 30}, ...]}`:
+one aggregate over every failed recipient of the campaign (the `(campaign, status)` index), largest
+first. `total_unconfirmed` counts the failed recipients whose message is Not confirmed
+(`Message.NOT_CONFIRMED_ERROR_CODES`, wave-2.md "Not confirmed"). The recipients list takes
+`?error_code=` to show one code's recipients.

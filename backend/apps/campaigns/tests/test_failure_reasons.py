@@ -41,6 +41,7 @@ def test_counts_every_failed_recipient_by_code_largest_first(auth_client, campai
     assert response.status_code == 200, response.content
     assert response.json() == {
         "total_failed": 37,
+        "total_unconfirmed": 0,
         "reasons": [
             {"error_code": "130429", "count": 30},
             {"error_code": "131026", "count": 3},  # ties: by code
@@ -51,7 +52,11 @@ def test_counts_every_failed_recipient_by_code_largest_first(auth_client, campai
 
 
 def test_no_failures(auth_client, campaign):
-    assert auth_client().get(url(campaign)).json() == {"total_failed": 0, "reasons": []}
+    assert auth_client().get(url(campaign)).json() == {
+        "total_failed": 0,
+        "total_unconfirmed": 0,
+        "reasons": [],
+    }
 
 
 def test_tenant_isolation(auth_client, campaign, other_workspace):
@@ -64,7 +69,11 @@ def test_tenant_isolation(auth_client, campaign, other_workspace):
     fail(theirs, "131042", 5)
 
     mine = auth_client().get(url(campaign)).json()
-    assert mine == {"total_failed": 2, "reasons": [{"error_code": "130429", "count": 2}]}
+    assert mine == {
+        "total_failed": 2,
+        "total_unconfirmed": 0,
+        "reasons": [{"error_code": "130429", "count": 2}],
+    }
     # Their campaign is unknown here, and ours is unknown to them.
     assert auth_client().get(url(theirs)).status_code == 404
     assert auth_client(workspace=other_workspace).get(url(campaign)).status_code == 404
@@ -95,3 +104,20 @@ def test_recipients_filter_by_error_code(auth_client, campaign):
     assert len(client.get(url(campaign, "recipients/?error_code=999999")).json()["results"]) == 0
     too_long = client.get(url(campaign, f"recipients/?error_code={'9' * 65}"))
     assert too_long.status_code == 400
+
+
+def test_not_confirmed_recipients_are_counted_on_their_own(auth_client, campaign):
+    fail(campaign, "network_unknown", 3)
+    fail(campaign, "invalid_response", 1)
+    fail(campaign, "1", 2)
+    fail(campaign, "graph_error", 1)
+    fail(campaign, "131026", 4)
+    fail(campaign, "not_sent_connection", 2)  # never left UpChatz: not "Not confirmed"
+    fail(campaign, "network_unknown", 5, status=CampaignRecipient.Status.DELIVERED)  # not failed
+
+    body = auth_client(Role.VIEWER).get(url(campaign)).json()
+
+    assert body["total_failed"] == 13
+    assert body["total_unconfirmed"] == 7
+    assert {"error_code": "network_unknown", "count": 3} in body["reasons"]
+    assert {"error_code": "not_sent_connection", "count": 2} in body["reasons"]

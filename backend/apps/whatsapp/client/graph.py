@@ -19,7 +19,9 @@ from .errors import (
     GraphAPIError,
     InvalidParameterError,
     NetworkError,
+    NeverSentError,
     TokenInvalidError,
+    UnknownOutcomeError,
     error_from_response,
 )
 
@@ -43,6 +45,18 @@ CATALOG_PRODUCT_FIELDS = "id,retailer_id,name,availability,review_status,review_
 MEDIA_HOST_SUFFIXES = (".fbsbx.com", ".facebook.com", ".fbcdn.net", ".whatsapp.net")
 
 MAX_PAGES = 50
+
+# httpx errors raised before any byte of the request was written, so the request can't have
+# reached Meta. httpcore raises ConnectError and ConnectTimeout only while opening a connection
+# (DNS lookup, TCP connect, TLS handshake: ``httpcore/_backends/sync.py`` connect_tcp and
+# start_tls), and PoolTimeout only while waiting for a free connection, before one is assigned
+# (``httpcore/_synchronization.py`` Event.wait). Everything else stays unknown: WriteError,
+# WriteTimeout, ReadError, ReadTimeout and RemoteProtocolError can follow a partly or fully
+# written request, which is also what a pooled keep-alive connection closed by Meta raises
+# (``httpcore/_sync/http11.py``: a write error is swallowed and the read then fails, or "Server
+# disconnected without sending a response"). httpcore never resends such a request itself: the
+# pool retries only ConnectionNotAvailable, raised before anything is written.
+NEVER_SENT_EXCEPTIONS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 
 # An upload session id from ``POST /{app_id}/uploads``, e.g. ``upload:MTphdHRh...?sig=ARa...``.
 # It becomes the request path, so no slashes, spaces or fragments.
@@ -109,8 +123,12 @@ class HttpGraphClient:
     ) -> httpx.Response:
         try:
             response = self._http.request(method, url, params=params, headers=headers, **kwargs)
-        except httpx.TransportError as exc:
+        except NEVER_SENT_EXCEPTIONS as exc:
             # The httpx message may embed the URL (and its secrets): report the type only.
+            raise NeverSentError(
+                f"Could not connect to the Graph API ({type(exc).__name__}); nothing was sent."
+            ) from None
+        except httpx.TransportError as exc:
             raise NetworkError(f"Could not reach the Graph API ({type(exc).__name__}).") from None
         if not response.is_success:
             try:
@@ -239,11 +257,32 @@ class HttpGraphClient:
     # --- Messaging ------------------------------------------------------------------------------
 
     def send_message(self, phone_number_id: str, message: JSON) -> JSON:
-        return self._call(
+        headers, auth_params = self._customer_auth()
+        response = self._send(
             "POST",
-            f"{phone_number_id}/messages",
+            self._url(f"{phone_number_id}/messages"),
+            params=auth_params,
+            headers=headers,
             json={**message, "messaging_product": "whatsapp"},
         )
+        return self._accepted_message(response)
+
+    @staticmethod
+    def _accepted_message(response: httpx.Response) -> JSON:
+        """A send's success body, which must carry Meta's message id. A success that can't be read
+        or has no id is no clear answer (``UnknownOutcomeError``): Meta may have accepted it."""
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        messages = body.get("messages") if isinstance(body, dict) else None
+        first = messages[0] if isinstance(messages, list) and messages else None
+        if not (isinstance(first, dict) and first.get("id")):
+            raise UnknownOutcomeError(
+                "Meta answered the send without a message id; it may or may not have been sent.",
+                http_status=response.status_code,
+            )
+        return body
 
     def mark_read(
         self, phone_number_id: str, wamid: str, *, typing_indicator: bool = False
