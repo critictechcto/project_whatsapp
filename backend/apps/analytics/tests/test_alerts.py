@@ -11,6 +11,7 @@ from apps.analytics import alerts
 from apps.analytics.models import AlertSeen
 from apps.automations.factories import AutomationRuleFactory
 from apps.billing import entitlements
+from apps.campaigns import services as campaign_services
 from apps.campaigns.factories import CampaignFactory, CampaignRecipientFactory
 from apps.campaigns.models import Campaign, CampaignRecipient
 from apps.catalog.factories import MetaCatalogFactory
@@ -340,6 +341,36 @@ def test_campaign_paused_by_a_problem(client, phone):
 
     Campaign.objects.filter(pk=paused.pk).update(status=Campaign.Status.RUNNING, last_error="")
     assert "campaign_paused" not in kinds(get_alerts(client))
+
+
+@pytest.mark.parametrize("note_code", ["131049", "131048"])
+def test_a_members_pause_after_a_note_is_not_a_problem(client, phone, note_code):
+    # A note on a campaign that kept sending: Meta's per-user marketing limit, or a restriction's
+    # note on a campaign with nothing left to send.
+    note = (
+        campaign_services.MARKETING_LIMIT_MESSAGE
+        if note_code == "131049"
+        else campaign_services.RESTRICTION_PAUSES[note_code].note
+    )
+    running = campaign(
+        phone, status=Campaign.Status.RUNNING, last_error=note, last_error_code=note_code
+    )
+
+    campaign_services.pause(running)
+
+    running.refresh_from_db()
+    assert running.status == Campaign.Status.PAUSED
+    assert running.last_error == note  # kept by the manual pause
+    assert "campaign_paused" not in kinds(get_alerts(client))
+
+
+def test_an_automatic_pause_is_a_problem(client, phone):
+    running = campaign(phone, status=Campaign.Status.RUNNING)
+    rule = campaign_services.RESTRICTION_PAUSES["131048"]
+
+    campaign_services.set_paused(running, rule.pause_reason, code="131048")
+
+    assert only(get_alerts(client), "campaign_paused")["code"] == "131048"
 
 
 def test_speed_limit_only_while_a_campaign_is_running_or_paused(client, phone):

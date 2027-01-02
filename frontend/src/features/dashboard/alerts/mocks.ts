@@ -92,7 +92,8 @@ export function mockAlerts(workspaceId: string, userId: string): Alerts {
   for (const { workspaceId: owner, campaign, recipients } of campaignRecords()) {
     if (owner !== workspaceId) continue
     const subject = { type: 'campaign' as const, id: campaign.id, name: campaign.name }
-    if (campaign.status === 'paused' && campaign.last_error) {
+    // Paused by a problem: a reason in last_error that isn't the per-user marketing limit note (131049).
+    if (campaign.status === 'paused' && campaign.last_error && campaign.last_error_code !== '131049') {
       alerts.push(mockAlert({ kind: 'campaign_paused', level: 'urgent', area: 'campaigns', code: campaign.last_error_code, subject, since: campaign.updated_at }))
     }
     if (campaign.status === 'running' || campaign.status === 'paused') {

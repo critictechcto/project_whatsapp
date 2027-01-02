@@ -165,6 +165,18 @@ RESTRICTION_PAUSES = {
         "Wait a while before you send to these customers again.",
     ),
 }
+
+
+def is_note(last_error: str, last_error_code: str) -> bool:
+    """Whether ``last_error`` is a note on a campaign that kept sending rather than the reason of
+    an automatic pause: Meta's per-user marketing limit (``MARKETING_LIMIT_MESSAGE``) or a
+    restriction's note on a campaign with nothing left to send (``RestrictionPause.note``)."""
+    if last_error_code == MARKETING_LIMIT_ERROR or last_error == MARKETING_LIMIT_MESSAGE:
+        return True
+    rule = RESTRICTION_PAUSES.get(last_error_code)
+    return rule is not None and last_error == rule.note
+
+
 # Dispatch-time policy failures that mean the contact should be skipped, not counted as failed.
 POLICY_SKIP_CODES = {
     "contact_opted_out": SkipReason.OPTED_OUT,

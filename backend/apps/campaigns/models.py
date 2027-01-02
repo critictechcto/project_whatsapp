@@ -134,6 +134,18 @@ class Campaign(TenantScopedModel):
             }
         return self.template_snapshot or None
 
+    @staticmethod
+    def is_paused_by_problem(status: str, last_error: str, last_error_code: str) -> bool:
+        """Whether a campaign in this state was paused by UpChatz because of a problem, not by a
+        member. Every automatic pause writes its reason to ``last_error`` (``services.set_paused``)
+        and a resume clears it, but ``last_error`` can also hold a note on a campaign that kept
+        sending (``services.is_note``), which a member's pause keeps."""
+        if status != Campaign.Status.PAUSED or not last_error:
+            return False
+        from .services import is_note
+
+        return not is_note(last_error, last_error_code)
+
     @property
     def estimated_cost_summary(self) -> dict | None:
         if self.estimated_cost is None:

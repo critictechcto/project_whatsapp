@@ -419,8 +419,8 @@ def campaign_alerts(workspace, *, now: datetime) -> list[Alert]:
     alerts = []
     for row in active:
         subject = _subject("campaign", row["id"], row["name"])
-        if row["status"] == Status.PAUSED and row["last_error"]:
-            # Paused by UpChatz because of a problem (a manual pause leaves no last_error).
+        if Campaign.is_paused_by_problem(row["status"], row["last_error"], row["last_error_code"]):
+            # Paused by UpChatz because of a problem, not by a member (notes don't count).
             alerts.append(
                 Alert(
                     "campaign_paused",
