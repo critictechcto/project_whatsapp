@@ -69,6 +69,15 @@ describe('alert copy and marks', () => {
     expect(describeAlert(payment, member).action).toMatchObject({ label: 'Fix payment' })
   })
 
+  it('names why a campaign was paused, and falls back to the generic wording without a code', () => {
+    const paused = (code: string) =>
+      describeAlert(mockAlert({ kind: 'campaign_paused', level: 'urgent', area: 'campaigns', code, subject: { type: 'campaign', id: 'c1', name: 'Pongal wishes' } }), owner).body
+    expect(paused('131042')).toBe('“Pongal wishes” is paused: there is a problem with your payment method at Meta (131042). Nothing more is sent until it is resumed.')
+    expect(paused('template_not_approved')).toBe("“Pongal wishes” is paused: the template isn't approved. Nothing more is sent until it is resumed.")
+    expect(paused('131999')).toMatch(/is paused: Meta returned error 131999\./)
+    expect(paused('')).toBe('“Pongal wishes” is paused because of a problem. Nothing more is sent until it is resumed.')
+  })
+
   it('puts urgent alerts and attention setup steps in the banner, not the rest', () => {
     expect(isBannerAlert({ level: 'urgent', setup: false })).toBe(true)
     expect(isBannerAlert({ level: 'attention', setup: true })).toBe(true)
@@ -98,8 +107,9 @@ describe('shell alerts', () => {
 
     const banner = await screen.findByRole('region', { name: 'Workspace alert' }, slow)
     // The seed: two campaigns paused by a problem, and a finished one with many failures.
-    expect(banner).toHaveTextContent('Campaign paused — “Monsoon offer” is paused because of a problem.')
-    expect(within(banner).getByRole('link', { name: 'Open campaign' })).toHaveAttribute('href', `${sharma}/campaigns/${campaignIds.monsoon}`)
+    // The newest pause first, with the reason Meta gave.
+    expect(banner).toHaveTextContent('Campaign paused — “Weekend combo offer” is paused: Meta limited sending from this number (131048).')
+    expect(within(banner).getByRole('link', { name: 'Open campaign' })).toHaveAttribute('href', `${sharma}/campaigns/${campaignIds.weekendCombo}`)
 
     await user.click(within(banner).getByRole('button', { name: /and 2 more/ }))
     const dialog = await findDialog({ name: 'Workspace alerts' })
@@ -168,6 +178,32 @@ describe('shell alerts', () => {
     const banner = await screen.findByRole('region', { name: 'Workspace alert' }, slow)
     expect(banner).toHaveTextContent('Ask an owner or admin of this workspace to fix it.')
     expect(within(banner).queryByRole('link', { name: 'Open campaign' })).not.toBeInTheDocument()
+  })
+
+  it('folds campaigns paused by the same account problem into its alert', async () => {
+    serveAlerts([
+      mockAlert({
+        kind: 'meta_payment',
+        level: 'urgent',
+        area: 'whatsapp',
+        code: '131042',
+        subject: { type: 'waba', id: 'w1', name: 'Sharma Sweets' },
+        campaigns: [
+          { type: 'campaign', id: campaignIds.monsoon, name: 'Monsoon offer' },
+          { type: 'campaign', id: campaignIds.weekendCombo, name: 'Weekend combo offer' },
+        ],
+      }),
+    ])
+    signIn()
+    const { user } = renderDashboard(sharma)
+    const banner = await screen.findByRole('region', { name: 'Workspace alert' }, slow)
+    expect(banner).toHaveTextContent("Meta can't take payment for your WhatsApp account. Messages may not send until you fix it. It also paused 2 campaigns.")
+
+    await user.click(screen.getByRole('button', { name: /Workspace alerts/ }))
+    const dialog = await findDialog({ name: 'Workspace alerts' })
+    const list = within(dialog).getByRole('list', { name: 'Campaigns it paused' })
+    expect(within(list).getByRole('link', { name: 'Weekend combo offer' })).toHaveAttribute('href', `${sharma}/campaigns/${campaignIds.weekendCombo}`)
+    expect(within(list).getAllByRole('link')).toHaveLength(2)
   })
 
   it('shows the payment alert first and clears it when the problem is gone', async () => {

@@ -75,6 +75,7 @@ export function mockAlert(fields: Pick<Alert, 'kind' | 'level' | 'area'> & Parti
     since: null,
     action_role: 'admin',
     seen_key: '',
+    campaigns: [],
     ...fields,
   }
 }
@@ -143,7 +144,18 @@ export function mockAlerts(workspaceId: string, userId: string): Alerts {
     }
   }
 
-  alerts.sort((a, b) => levelOrder[a.level] - levelOrder[b.level] || kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind))
+  // Like the API: a campaign paused by Meta's payment problem joins the payment alert.
+  const paymentAlert = alerts.find((alert) => alert.kind === 'meta_payment')
+  const folded = alerts.filter((alert) => {
+    if (!paymentAlert || alert.kind !== 'campaign_paused' || alert.code !== '131042' || !alert.subject) return true
+    paymentAlert.campaigns.push(alert.subject)
+    return false
+  })
+  const time = (alert: Alert) => (alert.since ? new Date(alert.since).getTime() : 0)
+  folded.sort(
+    (a, b) => levelOrder[a.level] - levelOrder[b.level] || kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind) || time(b) - time(a),
+  )
+  alerts.splice(0, alerts.length, ...folded)
   return { alerts, whatsapp_account_count: wabas.length }
 }
 

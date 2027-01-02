@@ -1,4 +1,4 @@
-import { FAILURE_GUIDE_SLUG, failureHelpAnchor } from '../../../components/app/whatsapp/failureCodes'
+import { FAILURE_GUIDE_SLUG, failureCodeInfo, failureHelpAnchor, isUpchatzCode } from '../../../components/app/whatsapp/failureCodes'
 import { helpUrl } from '../../../config/site'
 import { formatNumber } from '../../../lib/format'
 import type { Role } from '../../../lib/roles'
@@ -67,6 +67,17 @@ function day(iso: string | null, timeZone?: string) {
   return `on ${new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone })}`
 }
 
+/**
+ * Why a campaign was paused, in the shared failure list's words: "there is a problem with your
+ * payment method at Meta (131042)", UpChatz's own codes without a number. "" when no code is stored.
+ */
+export function pauseReason(code: string): string {
+  if (!code) return ''
+  const entry = failureCodeInfo(code)
+  if (!entry) return /^\d+$/.test(code) ? `Meta returned error ${code}` : ''
+  return isUpchatzCode(code) ? entry.reason : `${entry.reason} (${code})`
+}
+
 function count(value: number, one: string, many: string) {
   return value === 1 ? `1 ${one}` : `${formatNumber(value)} ${many}`
 }
@@ -117,12 +128,16 @@ export function describeAlert(alert: WorkspaceAlert, context: AlertCopyContext):
           body: `Meta hasn't approved the display name of ${number}, so it can't send yet.`,
           action: failureHelp('131037'),
         }
-      case 'campaign_paused':
+      case 'campaign_paused': {
+        const reason = pauseReason(alert.code)
         return {
           title: 'Campaign paused',
-          body: `${campaign} is paused because of a problem. Nothing more is sent until it is resumed.`,
+          body: reason
+            ? `${campaign} is paused: ${reason}. Nothing more is sent until it is resumed.`
+            : `${campaign} is paused because of a problem. Nothing more is sent until it is resumed.`,
           action: { label: 'Open campaign', to: `campaigns/${alert.subject?.id ?? ''}` },
         }
+      }
       case 'number_limited':
         return {
           title: 'Meta limited sending',
@@ -242,6 +257,9 @@ export function describeAlert(alert: WorkspaceAlert, context: AlertCopyContext):
         }
     }
   })()
+  // Campaigns this account or number problem paused, folded into its alert (names in the list).
+  const paused = alert.campaigns.length
+  if (paused) copy.body = `${copy.body} It also paused ${count(paused, 'campaign', 'campaigns')}.`
 
   if (canAct) return copy
   // Members who can't act: the same facts, and who can fix it. A help guide still explains it.

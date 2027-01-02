@@ -51,7 +51,7 @@ function AlertsPanel({ open, onOpenChange }: { open: boolean; onOpenChange: (ope
 }
 
 function AlertItem({ alert, onNavigate }: { alert: WorkspaceAlert; onNavigate: () => void }) {
-  const { can, timeZone } = useWorkspace()
+  const { can, timeZone, workspaceId } = useWorkspace()
   const accountCount = useWorkspaceAlerts().data?.whatsapp_account_count ?? 0
   const email = useMe().data?.email
   const copy = describeAlert(alert, { accountCount, can, email, timeZone })
@@ -75,6 +75,21 @@ function AlertItem({ alert, onNavigate }: { alert: WorkspaceAlert; onNavigate: (
           <p className="mt-0.5 text-sm font-medium text-ink">{copy.title}</p>
           <p className="mt-1 text-[13px] leading-5 text-ink-2">{copy.body}</p>
           {copy.askAdmin && <p className="mt-1 text-[13px] leading-5 text-muted">{copy.askAdmin}</p>}
+          {alert.campaigns.length > 0 && (
+            <ul className="mt-1.5 flex flex-col gap-1" aria-label="Campaigns it paused">
+              {alert.campaigns.map((campaign) => (
+                <li key={campaign.id}>
+                  <Link
+                    to={`/app/w/${workspaceId}/campaigns/${campaign.id}`}
+                    onClick={onNavigate}
+                    className="touch-target text-[13px] font-medium text-accent-2 underline underline-offset-2 hover:text-accent"
+                  >
+                    {campaign.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
           {(special || copy.action) && (
             <div className="mt-2.5">{special ?? (copy.action && <AlertActionLink action={copy.action} onNavigate={onNavigate} />)}</div>
           )}
