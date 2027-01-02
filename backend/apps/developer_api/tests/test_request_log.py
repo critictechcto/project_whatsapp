@@ -192,6 +192,16 @@ def test_a_failed_message_shows_its_reason(api, auth_client, template):
     assert item["error_code"] == "131026"
 
 
+def test_a_message_waiting_after_the_speed_limit_shows_no_error(api, auth_client, template):
+    api.post(URL, payload(), format="json")
+    Message.objects.update(
+        status="queued", error_code="130429", error_message="Waiting: Meta's speed limit."
+    )
+    item = auth_client().get(ACTIVITY).json()["results"][0]
+    assert item["status"] == "queued"
+    assert (item["error_code"], item["error_message"]) == ("", "")
+
+
 @pytest.mark.parametrize("role", [Role.AGENT, Role.VIEWER])
 def test_the_activity_list_is_for_owners_and_admins(auth_client, role):
     assert auth_client(role).get(ACTIVITY).status_code == 403

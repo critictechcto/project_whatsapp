@@ -1,6 +1,8 @@
 """Meta's 130429 (throughput reached): the message waits in the database and is sent again later,
 the number slows down, and nothing is ever sent twice."""
 
+import heapq
+import time
 import uuid
 from datetime import timedelta
 
@@ -94,9 +96,9 @@ def test_backoff_grows_with_jitter_and_is_capped():
     assert retry.backoff_seconds(40, rng=Edge("high")) == retry.BACKOFF_CAP_SECONDS
 
 
-def test_backoff_respects_retry_after_but_stays_capped():
+def test_backoff_respects_retry_after_even_above_the_cap():
     assert retry.backoff_seconds(1, retry_after=20, rng=Edge("low")) == 20
-    assert retry.backoff_seconds(1, retry_after=10_000, rng=Edge("low")) == 300
+    assert retry.backoff_seconds(1, retry_after=900, rng=Edge("low")) == 900
 
 
 def test_jitter_spreads_messages_that_hit_the_limit_together():
@@ -236,6 +238,37 @@ def test_retry_after_header_is_respected(conversation, fake_graph, frozen):
     assert wait_of(message).next_attempt_at - timezone.now() == timedelta(seconds=45)
 
 
+def test_a_long_retry_after_is_left_to_the_sweep(
+    conversation, fake_graph, frozen, django_capture_on_commit_callbacks
+):
+    message = queue_text(conversation)
+    fake_graph.fail("send_message", speed_limit(retry_after=900))
+
+    with django_capture_on_commit_callbacks(execute=False) as scheduled:
+        run(message)
+
+    # 15 minutes: no countdown task (above 300 s), the wait is in the row.
+    assert wait_of(message).next_attempt_at - timezone.now() == timedelta(seconds=900)
+    assert not any("apply_async" in repr(callback) for callback in scheduled)
+    frozen.shift(timedelta(seconds=899))
+    assert dispatch_waiting() == 0
+    frozen.shift(timedelta(seconds=1) + SWEEP_GRACE)
+    with django_capture_on_commit_callbacks(execute=True):
+        assert dispatch_waiting() == 1
+    message.refresh_from_db()
+    assert message.status == Message.Status.SENT
+
+
+def test_a_retry_after_beyond_the_deadline_stops_at_the_deadline(conversation, fake_graph, frozen):
+    message = queue_text(conversation, source=Message.Source.INBOX)
+    fake_graph.fail("send_message", speed_limit(retry_after=900))
+
+    run(message)
+
+    wait = wait_of(message)
+    assert wait.next_attempt_at == wait.deadline == timezone.now() + timedelta(minutes=5)
+
+
 def test_http_429_without_a_code_waits(conversation, fake_graph):
     message = queue_text(conversation)
     fake_graph.fail("send_message", error_from_response(429, {}))
@@ -370,14 +403,36 @@ def test_service_window_closing_during_the_wait_stops_free_form(conversation, fa
     assert len(fake_graph.calls_to("send_message")) == 1
 
 
-def test_a_held_message_is_checked_again_later(conversation, fake_graph, frozen, monkeypatch):
-    held = {"on": True}
+def hold_source(monkeypatch, source, held):
+    """A retry check for ``source`` that holds while ``held["on"]``."""
 
     def check(message):
         if held["on"]:
             raise sending.RetryHeld()
 
-    monkeypatch.setitem(sending._RETRY_CHECKS, Message.Source.CAMPAIGN, check)
+    monkeypatch.setitem(sending._RETRY_CHECKS, source, check)
+
+
+def queue_otp(conversation, template):
+    message = sending.send_message(
+        workspace=conversation.workspace,
+        contact=conversation.contact,
+        content=sending.TemplateContent(template, body_params=["Asha", "ORD-1"]),
+        conversation=conversation,
+        source=Message.Source.CAMPAIGN,
+        source_ref="campaign-7",
+        dispatch=False,
+    )
+    Message.objects.filter(pk=message.pk).update(
+        template_category=MessageTemplate.Category.AUTHENTICATION
+    )
+    message.refresh_from_db()
+    return message
+
+
+def test_a_held_message_is_checked_again_later(conversation, fake_graph, frozen, monkeypatch):
+    held = {"on": True}
+    hold_source(monkeypatch, Message.Source.CAMPAIGN, held)
     message = queue_text(conversation)
     fake_graph.fail("send_message", speed_limit())
     run(message)
@@ -387,28 +442,80 @@ def test_a_held_message_is_checked_again_later(conversation, fake_graph, frozen,
 
     wait = wait_of(message)
     assert wait.attempts == 1  # holding is not an attempt
-    assert wait.next_attempt_at == timezone.now() + timedelta(seconds=60)
+    assert wait.held_since == timezone.now()
+    recheck = wait.next_attempt_at - timezone.now()
+    assert timedelta(seconds=48) <= recheck <= timedelta(seconds=60)
     assert len(fake_graph.calls_to("send_message")) == 1
 
     held["on"] = False
-    frozen.shift(timedelta(seconds=60))
+    frozen.move_to(wait.next_attempt_at, tick=False)
     assert run(message) == Message.Status.SENT
 
 
-def test_a_message_held_past_its_limit_fails(conversation, fake_graph, frozen, monkeypatch):
-    def hold(message):
-        raise sending.RetryHeld()
-
-    monkeypatch.setitem(sending._RETRY_CHECKS, Message.Source.CAMPAIGN, hold)
+def test_the_clock_stops_while_a_campaign_message_is_held(
+    conversation, fake_graph, frozen, monkeypatch
+):
+    held = {"on": True}
+    hold_source(monkeypatch, Message.Source.CAMPAIGN, held)
     message = queue_text(conversation)
     fake_graph.fail("send_message", speed_limit())
+    run(message)
+    deadline = wait_of(message).deadline
+    frozen.shift(timedelta(seconds=5))
+    held_at = timezone.now()
+
+    # Held for three hours, far beyond its one-hour limit: it keeps waiting, never fails.
+    checks = 0
+    while timezone.now() < held_at + timedelta(hours=3):
+        assert run(message) == Message.Status.QUEUED
+        checks += 1
+        frozen.move_to(wait_of(message).next_attempt_at, tick=False)
+    # Every minute for 10 minutes, then every 4-5 minutes: about 50 checks, not a storm.
+    assert checks <= 60
+    held["on"] = False
+    resumed_at = timezone.now()
+
+    fake_graph.fail("send_message", speed_limit())
+    assert run(message) == Message.Status.QUEUED  # tried again; Meta still says 130429
+
+    wait = wait_of(message)
+    assert wait.held_since is None
+    assert wait.deadline == deadline + (resumed_at - held_at)
+    assert wait.attempts == 2
+    assert len(fake_graph.calls_to("send_message")) == 2
+
+
+def test_a_held_inbox_reply_fails_at_five_minutes_and_is_never_sent(
+    conversation, fake_graph, frozen, monkeypatch
+):
+    hold_source(monkeypatch, Message.Source.INBOX, {"on": True})
+    message = queue_text(conversation, source=Message.Source.INBOX)
+    fake_graph.fail("send_message", speed_limit())
+    started = timezone.now()
     run(message)
 
     while run(message) != Message.Status.FAILED:
         frozen.move_to(wait_of(message).next_attempt_at, tick=False)
 
+    assert timezone.now() - started == timedelta(minutes=5)
     message.refresh_from_db()
     assert message.error_code == "130429"
+    assert len(fake_graph.calls_to("send_message")) == 1
+
+
+def test_a_held_one_time_password_fails_at_five_minutes(
+    conversation, template, fake_graph, frozen, monkeypatch
+):
+    hold_source(monkeypatch, Message.Source.CAMPAIGN, {"on": True})
+    message = queue_otp(conversation, template)
+    fake_graph.fail("send_message", speed_limit())
+    started = timezone.now()
+    run(message)
+
+    while run(message) != Message.Status.FAILED:
+        frozen.move_to(wait_of(message).next_attempt_at, tick=False)
+
+    assert timezone.now() - started == timedelta(minutes=5)
     assert len(fake_graph.calls_to("send_message")) == 1
 
 
@@ -561,6 +668,8 @@ def test_a_message_too_late_after_an_outage_fails_without_sending(conversation, 
 
     message.refresh_from_db()
     assert message.error_code == "130429"
+    assert message.error_message == retry.TOO_LATE_TEXT
+    assert message.error_message.startswith("Not sent in time")
     assert len(fake_graph.calls_to("send_message")) == 1
 
 
@@ -700,30 +809,42 @@ def _redis_or_skip():
     return redis, url
 
 
+class FakeClock:
+    def __init__(self, now: float = 1_000_000.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
 def test_redis_slowdown_per_number_and_recovery():
     redis, url = _redis_or_skip()
-    bucket = limiter.RedisTokenBucketLimiter(url, rate_per_second=10, burst=10)
+    clock = FakeClock()
+    bucket = limiter.RedisTokenBucketLimiter(url, rate_per_second=10, burst=10, clock=clock)
     key, other = f"test-{uuid.uuid4().hex}", f"test-{uuid.uuid4().hex}"
     client = redis.Redis.from_url(url)
     try:
         assert bucket.slow_down(key) == pytest.approx(5.0)
-        assert bucket.slow_down(key) == pytest.approx(5.0, rel=0.05)  # same burst: once
+        clock.now += 1
+        assert bucket.slow_down(key) == pytest.approx(5.0 * 2 ** (1 / 30))  # same burst: once
         slow = client.hgetall(f"{limiter.SLOW_KEY_PREFIX}{key}")
         assert float(slow[b"rate"]) == pytest.approx(5.0)
         ttl = client.ttl(f"{limiter.SLOW_KEY_PREFIX}{key}")
         assert 60 < ttl <= limiter.slowdown_ttl(10.0, 5.0, limiter.RECOVERY_DOUBLING_SECONDS)
 
-        # The slowed number's burst is half: 5 sends now, then a wait of about 1/5 s.
+        # The slowed number's burst is about half: 5 sends now, then booked slots 1/rate apart.
+        clock.now -= 1
         assert [bucket.acquire(key) for _ in range(5)] == [0.0] * 5
-        assert 0.0 < bucket.acquire(key) <= 0.25
+        assert bucket.acquire(key) == pytest.approx(0.2)
+        assert bucket.acquire(key) == pytest.approx(0.4)
         # Another number is not slowed.
         assert [bucket.acquire(other) for _ in range(10)] == [0.0] * 10
         assert not client.exists(f"{limiter.SLOW_KEY_PREFIX}{other}")
 
-        # Recovered (as if the 130429 were long ago): the full burst again.
-        client.hset(f"{limiter.SLOW_KEY_PREFIX}{key}", "ts", "0")
-        client.delete(f"{limiter.KEY_PREFIX}{key}")
+        # Recovered (the 130429 was long ago) and the debt paid: the full burst again.
+        clock.now += 3600
         assert [bucket.acquire(key) for _ in range(10)] == [0.0] * 10
+        assert bucket.acquire(key) == pytest.approx(0.1)
     finally:
         client.delete(
             *(
@@ -734,7 +855,368 @@ def test_redis_slowdown_per_number_and_recovery():
         )
 
 
+def test_redis_and_memory_limiters_do_the_same_sums():
+    """The Lua scripts and ``MemoryTokenBucketLimiter`` (used by the load test) agree."""
+    redis, url = _redis_or_skip()
+    clock = FakeClock()
+    options = {"rate_per_second": 4, "burst": 4, "doubling_seconds": 20, "clock": clock}
+    real = limiter.RedisTokenBucketLimiter(url, **options)
+    memory = limiter.MemoryTokenBucketLimiter(**options)
+    key = f"test-{uuid.uuid4().hex}"
+    tokens = [f"msg-{uuid.uuid4().hex}" for _ in range(12)]
+    client = redis.Redis.from_url(url)
+    try:
+        steps = []
+        for index, token in enumerate(tokens):
+            if index == 6:
+                steps.append(("slow", real.slow_down(key), memory.slow_down(key)))
+            steps.append(("reserve", real.reserve(key, token), memory.reserve(key, token)))
+            steps.append(("capacity", real.capacity(key, 2), memory.capacity(key, 2)))
+            clock.now += 0.1
+        clock.now += 1.0
+        for token in tokens:  # each comes back: its slot, not a new one
+            steps.append(("again", real.reserve(key, token), memory.reserve(key, token)))
+        for name, got, expected in steps:
+            if isinstance(expected, limiter.Reservation):
+                assert got.reserved == expected.reserved, name
+                assert got.wait == pytest.approx(expected.wait, abs=1e-6), name
+            else:
+                assert got == pytest.approx(expected, abs=1e-6), name
+    finally:
+        keys = [f"{limiter.KEY_PREFIX}{key}", f"{limiter.SLOW_KEY_PREFIX}{key}"]
+        client.delete(*keys, *(f"{limiter.SLOT_KEY_PREFIX}{token}" for token in tokens))
+
+
 def test_redis_slowdown_fails_open():
     unreachable = limiter.RedisTokenBucketLimiter("redis://127.0.0.1:1/0", rate_per_second=80)
 
     assert unreachable.slow_down("106540352242922") == 80.0
+    assert unreachable.reserve("106540352242922", "msg-1") == limiter.NOW
+    assert unreachable.capacity("106540352242922", 2) is None
+
+
+# --- Booking slots instead of polling ---------------------------------------------------------
+
+
+def memory_limiter(rate=5.0, burst=5.0, clock=None):
+    return limiter.MemoryTokenBucketLimiter(
+        rate_per_second=rate, burst=burst, doubling_seconds=1e9, clock=clock or FakeClock()
+    )
+
+
+def test_each_message_books_its_own_slot():
+    clock = FakeClock()
+    bucket = memory_limiter(clock=clock)
+
+    assert [bucket.reserve("n", f"m{i}").wait for i in range(5)] == [0.0] * 5
+    assert bucket.reserve("n", "m5") == limiter.Reservation(pytest.approx(0.2), True)
+    assert bucket.reserve("n", "m6") == limiter.Reservation(pytest.approx(0.4), True)
+    # m5 asking again (an early or duplicate run) gets its own slot back, not a new one.
+    assert bucket.reserve("n", "m5").wait == pytest.approx(0.2)
+    assert bucket.reserve("n", "m7").wait == pytest.approx(0.6)
+
+    clock.now += 0.2
+    assert bucket.reserve("n", "m5") == limiter.NOW  # its slot: send now
+    assert "m5" not in bucket.slots
+
+
+def test_slots_are_booked_up_to_the_horizon_only():
+    clock = FakeClock()
+    bucket = memory_limiter(rate=1.0, burst=1.0, clock=clock)
+    horizon = int(limiter.MAX_RESERVATION_SECONDS)
+
+    waits = [bucket.reserve("n", f"m{i}") for i in range(horizon + 1)]
+    assert waits[-1] == limiter.Reservation(pytest.approx(horizon), True)
+
+    beyond = bucket.reserve("n", "late")
+    assert beyond == limiter.Reservation(limiter.MAX_RESERVATION_SECONDS, False)
+    assert "late" not in bucket.slots
+    assert bucket.capacity("n", 2) == 0.0
+
+
+def test_capacity_follows_the_slowed_rate_and_the_booked_slots():
+    clock = FakeClock()
+    bucket = limiter.MemoryTokenBucketLimiter(
+        rate_per_second=80, burst=80, doubling_seconds=1e9, clock=clock
+    )
+    assert bucket.capacity("n", 2) == 80 + 160
+
+    bucket.slow_down("n")  # 40/s, burst 40
+    assert bucket.capacity("n", 2) == 40 + 80
+    for i in range(100):
+        bucket.reserve("n", f"m{i}")
+    assert bucket.capacity("n", 2) == 20  # 60 booked ahead, 80 more in two seconds
+
+
+def test_a_limiter_wait_is_never_a_tight_loop():
+    from apps.inbox.tasks import MIN_LIMITER_WAIT_SECONDS, _limiter_wait
+
+    assert _limiter_wait(limiter.Reservation(0.001, True)) == MIN_LIMITER_WAIT_SECONDS
+    assert _limiter_wait(limiter.Reservation(3.0, True)) == 3.0
+    beyond = {_limiter_wait(limiter.Reservation(240.0, False)) for _ in range(20)}
+    assert all(240.0 <= wait <= 300.0 for wait in beyond) and len(beyond) > 1
+
+
+def test_the_limiter_books_one_slot_per_message_in_dispatch(conversation, fake_graph, monkeypatch):
+    from apps.inbox import tasks
+
+    clock = FakeClock(timezone.now().timestamp())
+    bucket = memory_limiter(rate=1.0, burst=1.0, clock=clock)
+    later: list = []
+
+    def apply_async(args=None, kwargs=None, countdown=None, **options):
+        later.append(countdown)  # the run at the slot, not run here
+
+    monkeypatch.setattr(tasks.dispatch_message, "apply_async", apply_async)
+    first, second = queue_text(conversation, body="one"), queue_text(conversation, body="two")
+
+    with limiter.override_limiter(bucket):
+        assert run(first) == Message.Status.SENT
+        assert run(second) == Message.Status.QUEUED
+        assert later == [pytest.approx(1.0)]
+        assert bucket.slots == {str(second.pk): pytest.approx(clock.now + 1.0)}
+        assert run(second) == Message.Status.QUEUED  # an early duplicate: same slot, no new one
+        assert len(bucket.slots) == 1 and len(later) == 2
+        clock.now += 1.0
+        assert run(second) == Message.Status.SENT
+
+    assert len(fake_graph.calls_to("send_message")) == 2
+
+
+# --- Releases move the wait (no second chain) -------------------------------------------------
+
+
+def test_a_retryable_error_after_a_wait_moves_the_wait_to_its_retry(
+    conversation, fake_graph, frozen
+):
+    from apps.inbox.tasks import DUE_TOLERANCE
+    from apps.whatsapp.client.errors import TransientError
+
+    message = queue_text(conversation)
+    fake_graph.fail("send_message", speed_limit())
+    run(message)
+    make_due(message)
+    fake_graph.fail("send_message", TransientError("Service unavailable", code=131000))
+
+    # Eager Celery runs its retry at once, before it is due, so that run does nothing.
+    dispatch_message.apply(args=[str(message.pk)], throw=False)
+
+    wait = wait_of(message)
+    assert wait.next_attempt_at == timezone.now() + timedelta(seconds=5) - DUE_TOLERANCE
+    assert wait.lease_until is None
+    message.refresh_from_db()
+    assert message.status == Message.Status.QUEUED
+    # The sweep leaves it to that retry: no second chain.
+    frozen.shift(timedelta(seconds=5) + SWEEP_GRACE - timedelta(seconds=2))
+    assert dispatch_waiting() == 0
+    assert run(message) == Message.Status.SENT  # the retry, when it comes
+    assert len(fake_graph.calls_to("send_message")) == 3
+
+
+class BookedOnce:
+    """A limiter that books the first message 10 seconds ahead, then allows every send."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def reserve(self, key, token=None):
+        self.calls += 1
+        return limiter.Reservation(10.0, True) if self.calls == 1 else limiter.NOW
+
+
+def test_a_limiter_wait_of_a_waiting_message_moves_the_wait(conversation, fake_graph, frozen):
+    from apps.inbox.tasks import DUE_TOLERANCE
+
+    message = queue_text(conversation)
+    fake_graph.fail("send_message", speed_limit())
+    run(message)
+    make_due(message)
+
+    with limiter.override_limiter(BookedOnce()):
+        assert run(message) == Message.Status.QUEUED
+
+        wait = wait_of(message)
+        assert wait.next_attempt_at == timezone.now() + timedelta(seconds=10) - DUE_TOLERANCE
+        frozen.shift(timedelta(seconds=10) + SWEEP_GRACE - timedelta(seconds=2))
+        assert dispatch_waiting() == 0  # its own countdown does it
+        assert run(message) == Message.Status.SENT
+    assert len(fake_graph.calls_to("send_message")) == 2
+
+
+def test_the_waiting_event_is_sent_each_time_a_message_starts_waiting(
+    conversation, fake_graph, frozen, commit, recorded
+):
+    def waiting_events():
+        return [e for e in recorded.of(MessageDeliveryUpdated) if e.status == "queued"]
+
+    message = queue_text(conversation)
+    fake_graph.fail("send_message", speed_limit(), times=3)
+    with commit():
+        run(message)
+    frozen.move_to(wait_of(message).next_attempt_at, tick=False)
+    with commit():
+        run(message)  # still waiting: no second event
+    assert len(waiting_events()) == 1
+    assert wait_of(message).attempts == 2
+
+    # Its waiting code was cleared (for example by older code) while the row stayed: it starts
+    # waiting again, and says so again.
+    Message.objects.filter(pk=message.pk).update(error_code="", error_message="")
+    frozen.move_to(wait_of(message).next_attempt_at, tick=False)
+    with commit():
+        run(message)
+    assert len(waiting_events()) == 2
+
+
+def test_the_database_cascades_a_message_deleted_by_code_that_doesnt_know_the_table(
+    conversation, fake_graph
+):
+    from django.db import connection
+
+    message = queue_text(conversation)
+    fake_graph.fail("send_message", speed_limit())
+    run(message)
+
+    with connection.cursor() as cursor:  # no Django collector, as in the previous release
+        cursor.execute("DELETE FROM inbox_message WHERE id = %s", [message.pk])
+
+    assert not SendWait.objects.exists()
+
+
+# --- Load: several hundred messages on one slowed number -----------------------------------------
+
+
+class LoadSim:
+    """A model of the production worker: one queue, two worker processes (``--concurrency 2``)
+    and a fake clock. Each task is taken in order of when it is due and costs ``COST`` seconds of
+    worker time; countdowns and ``delay`` put tasks on the queue instead of running them (as
+    Redis and the worker's ETA timer do). Dispatch tasks are the real ``dispatch_message`` with
+    its database work; the clock only moves by the modelled cost."""
+
+    COST = 0.015
+
+    def __init__(self, frozen, start: float) -> None:
+        self.frozen = frozen
+        self.queue: list = []
+        self.seq = iter(range(10**9))
+        self.workers = [start, start]
+        self.last = start  # the clock never goes back
+        self.runs: list[tuple[str, float, float]] = []  # (kind, due, started)
+
+    def push(self, due: float, kind: str, payload=None) -> None:
+        heapq.heappush(self.queue, (due, next(self.seq), kind, payload))
+
+    def run(self, execute, until: float) -> None:
+        while self.queue and self.queue[0][0] <= until:
+            due, _, kind, payload = heapq.heappop(self.queue)
+            worker = min(range(len(self.workers)), key=self.workers.__getitem__)
+            started = max(due, self.workers[worker], self.last)
+            self.last = started
+            self.frozen.move_to(started, tick=False)
+            execute(kind, payload)
+            self.workers[worker] = started + self.COST
+            self.runs.append((kind, due, started))
+
+    def per_second(self, kind: str, since: float) -> int:
+        """Most runs of ``kind`` started in any one-second window from ``since``."""
+        times = sorted(started for k, _, started in self.runs if k == kind and started >= since)
+        most, left = 0, 0
+        for right, at in enumerate(times):
+            while at - times[left] >= 1.0:
+                left += 1
+            most = max(most, right - left + 1)
+        return most
+
+
+def test_load_on_a_slowed_number_stays_bounded(
+    workspace, contact, number, fake_graph, frozen, monkeypatch, django_capture_on_commit_callbacks
+):
+    from apps.inbox import tasks
+
+    rate, queued_count, waiting_count = 5.0, 300, 30
+    start = timezone.now().timestamp()
+    bucket = limiter.MemoryTokenBucketLimiter(
+        rate_per_second=80, burst=80, doubling_seconds=1e9
+    )  # its clock is time.time, which the fake clock moves
+    bucket.slowed[number.phone_number_id] = (rate, start)  # after a 130429: 5/s, burst 5
+    sim = LoadSim(frozen, start)
+    sent_at: list[float] = []
+    original_send = fake_graph.send_message
+
+    def send(phone_number_id, message):
+        sent_at.append(time.time())
+        return original_send(phone_number_id, message)
+
+    def apply_async(args=None, kwargs=None, countdown=None, **options):
+        sim.push(time.time() + float(countdown or 0), "dispatch", (args or [None])[0])
+
+    monkeypatch.setattr(fake_graph, "send_message", send)
+    monkeypatch.setattr(tasks.dispatch_message, "apply_async", apply_async)
+
+    def execute(kind, payload):
+        with django_capture_on_commit_callbacks(execute=True):
+            if kind == "dispatch":
+                tasks.dispatch_message.apply(args=[payload], throw=False)
+            elif kind == "sweep":
+                sweeps.append(tasks.dispatch_waiting())
+            # "webhook": another task on the same queue; its work doesn't matter here.
+
+    conversation = ConversationFactory(
+        workspace=workspace, contact=contact, phone_number=number, window_open=True
+    )
+    queued = [queue_text(conversation, body=f"Offer {n}") for n in range(queued_count)]
+    waiting = [queue_text(conversation, body=f"Waiting {n}") for n in range(waiting_count)]
+    deadline = timezone.now() + timedelta(minutes=20)
+    for n, message in enumerate(waiting):  # after an earlier 130429, due one a second
+        due = timezone.now() + timedelta(seconds=10 + n)
+        SendWait.objects.create(
+            workspace=workspace,
+            message=message,
+            first_limited_at=timezone.now(),
+            deadline=deadline,
+            attempts=1,
+            next_attempt_at=due,
+        )
+        Message.objects.filter(pk=message.pk).update(error_code="130429")
+        sim.push(due.timestamp() + 0.5, "dispatch", str(message.pk))
+    for message in queued:  # a campaign batch, dispatched together
+        sim.push(start, "dispatch", str(message.pk))
+    for tick in range(0, 120 * 4):
+        sim.push(start + tick / 4, "webhook")
+    sweeps: list[int] = []
+    for tick in range(0, 120, 15):
+        sim.push(start + tick, "sweep")
+
+    with limiter.override_limiter(bucket):
+        sim.run(execute, until=start + 600)
+
+    total = queued_count + waiting_count
+    assert Message.objects.filter(status=Message.Status.SENT).count() == total
+    # Meta sees the slowed rate: the burst of 5, and the slots that fell due while the first 330
+    # runs (about 2.5 s of worker time) were queued, then never more than about 5 a second.
+    assert _most_in_a_second(sent_at) <= 5 + rate * 3 + 2
+    assert _most_in_a_second([t for t in sent_at if t >= start + 4]) <= rate + 1
+    # Each message runs about twice (queued, then at its slot), never polls.
+    dispatch_runs = sum(1 for kind, _, _ in sim.runs if kind == "dispatch")
+    assert dispatch_runs <= 2 * total + 10
+    assert sim.per_second("dispatch", start + 4) <= 2 * rate + 3
+    # Other tasks on the queue: delayed only by the first burst of 330 dispatches.
+    delays = [(due, started - due) for kind, due, started in sim.runs if kind == "webhook"]
+    assert max(delay for _, delay in delays) <= 3.0
+    assert max(delay for due, delay in delays if due >= start + 4) <= 0.05
+    # Waiting messages are sent before their deadline, and the sweep started no second chain.
+    for message in waiting:
+        message.refresh_from_db()
+        assert message.status == Message.Status.SENT and message.sent_at <= deadline
+    assert sweeps and sum(sweeps) == 0
+    assert max(sent_at) - start == pytest.approx(total / rate, abs=3)
+
+
+def _most_in_a_second(times: list[float]) -> int:
+    times = sorted(times)
+    most, left = 0, 0
+    for right, at in enumerate(times):
+        while at - times[left] >= 1.0:
+            left += 1
+        most = max(most, right - left + 1)
+    return most

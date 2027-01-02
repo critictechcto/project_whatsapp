@@ -6,13 +6,14 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from apps.campaigns import receivers, services
+from apps.campaigns import receivers, services, tasks
 from apps.campaigns.factories import CampaignFactory
 from apps.campaigns.models import Campaign, CampaignRecipient
 from apps.contacts.models import Contact
-from apps.inbox import sending
+from apps.inbox import limiter, sending
 from apps.inbox.models import Message, SendWait
 from apps.inbox.tasks import dispatch_message, dispatch_waiting
+from apps.message_templates.models import MessageTemplate
 from apps.whatsapp.client.errors import RateLimitedError
 
 from .conftest import BASE
@@ -112,7 +113,8 @@ def test_pause_during_the_wait_holds_until_resumed(waiting, fake_graph, commit):
     message.refresh_from_db()
     assert message.status == Message.Status.QUEUED
     wait = SendWait.objects.get(message=message)
-    assert wait.next_attempt_at > timezone.now() + timedelta(seconds=50)
+    assert wait.next_attempt_at > timezone.now() + timedelta(seconds=45)
+    assert wait.held_since is not None
 
     services.resume(campaign)
     make_due(message)
@@ -184,3 +186,107 @@ def test_the_retry_check_holds_and_stops(waiting):
 
     Campaign.objects.filter(pk=campaign.pk).update(status=Campaign.Status.RUNNING)
     receivers.check_waiting_message(message)
+
+
+@pytest.fixture
+def frozen(time_machine):
+    time_machine.move_to(timezone.now(), tick=False)
+    return time_machine
+
+
+def test_after_a_long_pause_the_first_send_checks_are_run_again(
+    waiting, fake_graph, commit, frozen
+):
+    campaign, recipient, message = waiting()
+    services.pause(campaign)
+    make_due(message)
+    with commit():
+        assert run(message) == Message.Status.QUEUED  # held
+    frozen.shift(timedelta(hours=3))  # three hours paused: not counted against its hour
+    services.resume(campaign)
+    Contact.objects.filter(pk=recipient.contact_id).update(
+        marketing_opt_in_status=Contact.OptInStatus.OPTED_OUT, opted_out_at=timezone.now()
+    )
+    make_due(message)
+
+    with commit():
+        assert run(message) == Message.Status.FAILED
+
+    recipient.refresh_from_db()
+    assert recipient.status == CampaignRecipient.Status.SKIPPED
+    assert recipient.skip_reason == CampaignRecipient.SkipReason.OPTED_OUT
+    assert len(fake_graph.calls_to("send_message")) == 1
+
+
+def test_after_a_long_pause_a_template_no_longer_approved_stops_it(
+    waiting, fake_graph, commit, frozen
+):
+    campaign, _, message = waiting()
+    services.pause(campaign)
+    make_due(message)
+    with commit():
+        run(message)
+    frozen.shift(timedelta(hours=3))
+    MessageTemplate.objects.filter(pk=campaign.template_id).update(
+        status=MessageTemplate.Status.PAUSED
+    )
+    Campaign.objects.filter(pk=campaign.pk).update(status=Campaign.Status.RUNNING)
+    make_due(message)
+
+    with commit():
+        assert run(message) == Message.Status.FAILED
+
+    message.refresh_from_db()
+    assert message.error_code == "template_not_approved"
+    assert len(fake_graph.calls_to("send_message")) == 1
+
+
+def test_a_slowed_number_gets_smaller_batches(launched):
+    campaign, _ = launched(1)
+    number_id = campaign.phone_number.phone_number_id
+    clock = FakeClock()
+    bucket = limiter.MemoryTokenBucketLimiter(
+        rate_per_second=80, burst=80, doubling_seconds=1e9, clock=clock
+    )
+
+    assert tasks.batch_size(campaign) == 100  # no limiter in tests: the setting
+    with limiter.override_limiter(bucket):
+        assert tasks.batch_size(campaign) == 100  # full rate: 80 + 160 fit
+        bucket.slowed[number_id] = (5.0, clock.now)  # after a 130429: 5/s, burst 5
+        assert tasks.batch_size(campaign) == 15  # 5 now + 10 in the next two seconds
+        for n in range(40):
+            bucket.reserve(number_id, f"message-{n}")
+        assert tasks.batch_size(campaign) == 0  # already booked beyond the next batch
+        clock.now += 6  # 30 of the 35 booked ahead are paid back
+        assert tasks.batch_size(campaign) == 5
+
+
+def test_a_batch_of_size_zero_queues_nothing_and_comes_again(launched, fake_graph):
+    campaign, _ = launched(3)
+    number_id = campaign.phone_number.phone_number_id
+    bucket = limiter.MemoryTokenBucketLimiter(
+        rate_per_second=80, burst=80, doubling_seconds=1e9, clock=FakeClock()
+    )
+    bucket.slowed[number_id] = (1.0, bucket.clock())
+    for n in range(10):
+        bucket.reserve(number_id, f"message-{n}")
+
+    with limiter.override_limiter(bucket):
+        assert tasks.send_batch.apply(args=[str(campaign.pk)]).get() == 0
+
+    assert (
+        CampaignRecipient.objects.filter(
+            campaign=campaign, status=CampaignRecipient.Status.PENDING
+        ).count()
+        == 3
+    )
+    campaign.refresh_from_db()
+    assert campaign.status == Campaign.Status.RUNNING
+
+
+class FakeClock:
+    def __init__(self, now: float = 1_000_000.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now

@@ -9,6 +9,7 @@ the idempotency key ``campaign:<campaign_id>:recipient:<recipient_id>``.
 """
 
 import logging
+import math
 from collections import Counter
 
 from celery import shared_task
@@ -132,6 +133,18 @@ def _blocking_reason(campaign: Campaign) -> str | None:
     return None
 
 
+def batch_size(campaign: Campaign) -> int:
+    """Recipients to queue in this batch: ``CAMPAIGN_BATCH_SIZE``, or fewer when the number was
+    slowed after Meta's 130429 (what it can send before the next batch, minus what is already
+    booked), so a slowed number never builds a backlog of queued messages. 0 skips this batch;
+    the next one comes ``BATCH_COUNTDOWN_SECONDS`` later."""
+    size = settings.CAMPAIGN_BATCH_SIZE
+    capacity = sending.dispatch_capacity(campaign.phone_number, services.BATCH_COUNTDOWN_SECONDS)
+    if capacity is None:
+        return size
+    return max(0, min(size, math.floor(capacity)))
+
+
 def _send_batch(campaign_id: str) -> tuple[int | None, bool]:
     with transaction.atomic():
         campaign = (
@@ -153,7 +166,7 @@ def _send_batch(campaign_id: str) -> tuple[int | None, bool]:
             CampaignRecipient.objects.select_for_update(skip_locked=True, of=("self",))
             .select_related("contact")
             .filter(campaign=campaign, status=RecipientStatus.PENDING)
-            .order_by("created_at", "pk")[: settings.CAMPAIGN_BATCH_SIZE]
+            .order_by("created_at", "pk")[: batch_size(campaign)]
         )
         delta: Counter = Counter()
         changed: list[CampaignRecipient] = []

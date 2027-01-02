@@ -243,14 +243,29 @@ class SendWait(TenantScopedModel):
     ``next_attempt_at``. The retry is a short countdown task, and ``inbox.dispatch_waiting`` (a beat
     sweep) dispatches any row whose countdown was lost, for example after a worker restart;
     ``lease_until`` stops the sweep from dispatching the same row again while a run is on its
-    way. After ``deadline`` the message fails with 130429."""
+    way. After ``deadline`` the message fails with 130429. While a retry check holds it (its
+    campaign is paused), ``held_since`` is set; for most kinds the hold is added to the deadline.
 
-    message = models.OneToOneField(Message, on_delete=models.CASCADE, related_name="send_wait")
+    Both foreign keys cascade in the database too (migration 0008 adds them with ON DELETE
+    CASCADE; ``db_constraint=False`` only stops Django adding its own): code that doesn't know
+    this table, such as the previous release during a deploy or a rollback, can still delete a
+    message or a workspace."""
+
+    workspace = models.ForeignKey(
+        "tenants.Workspace",
+        on_delete=models.CASCADE,
+        related_name="%(app_label)s_%(class)s_set",
+        db_constraint=False,
+    )
+    message = models.OneToOneField(
+        Message, on_delete=models.CASCADE, related_name="send_wait", db_constraint=False
+    )
     first_limited_at = models.DateTimeField()
     deadline = models.DateTimeField()
     attempts = models.PositiveSmallIntegerField(default=0)
     next_attempt_at = models.DateTimeField()
     lease_until = models.DateTimeField(null=True, blank=True)
+    held_since = models.DateTimeField(null=True, blank=True)
 
     class Meta(TenantScopedModel.Meta):
         indexes = [models.Index(fields=["next_attempt_at"], name="inbox_sendwait_next_idx")]

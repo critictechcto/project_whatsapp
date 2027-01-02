@@ -309,14 +309,19 @@ class DeveloperApiRequestSerializer(serializers.ModelSerializer):
             return "refused"
         return row.message.status if row.message is not None else Message.Status.QUEUED
 
+    # For an accepted request, only a failed message has a reason. A queued message may carry
+    # 130429 while it waits after Meta's speed limit (inbox.retry); the contract shows no
+    # error until the message has failed.
     def get_error_code(self, row) -> str:
         if row.outcome != ApiRequest.Outcome.REFUSED and row.message is not None:
-            return row.message.error_code or ""
+            failed = row.message.status == Message.Status.FAILED
+            return (row.message.error_code or "") if failed else ""
         return row.error_code
 
     def get_error_message(self, row) -> str:
         if row.outcome != ApiRequest.Outcome.REFUSED and row.message is not None:
-            return row.message.error_message or ""
+            failed = row.message.status == Message.Status.FAILED
+            return (row.message.error_message or "") if failed else ""
         return row.error_message
 
 

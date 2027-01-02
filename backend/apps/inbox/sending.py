@@ -40,7 +40,7 @@ from apps.message_templates.models import MessageTemplate
 from apps.whatsapp.models import PhoneNumber
 from common.exceptions import Conflict
 
-from . import services
+from . import limiter, services
 from .models import Conversation, MediaAsset, Message
 
 logger = logging.getLogger(__name__)
@@ -181,6 +181,14 @@ def window_open(contact: Contact, phone_number: PhoneNumber) -> bool:
         phone_number=phone_number,
         service_window_expires_at__gt=timezone.now(),
     ).exists()
+
+
+def dispatch_capacity(phone_number: PhoneNumber, seconds: float) -> float | None:
+    """How many messages ``phone_number`` can send in the next ``seconds`` at its current rate
+    (lower after Meta's 130429, see ``limiter``), minus what is already booked; None when there
+    is no limit to go by. Bulk senders size their batches by it so they don't queue faster than
+    the number sends."""
+    return limiter.capacity(phone_number.phone_number_id, seconds)
 
 
 def enqueue(message_ids: Iterable[UUID]) -> None:
