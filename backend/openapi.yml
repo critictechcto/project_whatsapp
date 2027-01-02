@@ -7337,9 +7337,9 @@ components:
         * `order_cancelled` - order_cancelled
     AlertKindEnum:
       enum:
+      - plan_ended
       - meta_payment
       - access_lost
-      - plan_ended
       - account_restricted
       - whatsapp_setup_failed
       - number_not_registered
@@ -7365,9 +7365,9 @@ components:
       - whatsapp_not_connected
       type: string
       description: |-
+        * `plan_ended` - plan_ended
         * `meta_payment` - meta_payment
         * `access_lost` - access_lost
-        * `plan_ended` - plan_ended
         * `account_restricted` - account_restricted
         * `whatsapp_setup_failed` - whatsapp_setup_failed
         * `number_not_registered` - number_not_registered

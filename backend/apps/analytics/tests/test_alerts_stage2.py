@@ -120,6 +120,37 @@ def test_disabled_template_in_an_active_flow(client, workspace, phone):
     assert kinds(get_alerts(client)) == []
 
 
+def test_rules_and_flows_count_only_with_their_plan_features(client, workspace, phone, monkeypatch):
+    paused = template(phone, TStatus.PAUSED)
+    AutomationRuleFactory(workspace=workspace, actions=[send_template_action(paused.pk)])  # keyword
+    graph = {
+        "nodes": [{"id": "t", "type": "send_template", "config": {"template_id": str(paused.pk)}}],
+        "edges": [],
+    }
+    flow = FlowFactory(workspace=workspace, status=Flow.Status.ACTIVE, draft_graph=graph)
+    Flow.objects.filter(pk=flow.pk).update(published_version=FlowVersionFactory(flow=flow))
+    assert only(get_alerts(client), "template_paused")["count"] == 2
+
+    real = entitlements.has_feature
+    off = {entitlements.KEYWORD_AUTOMATIONS, entitlements.CHATBOT_FLOWS}
+    monkeypatch.setattr(
+        entitlements, "has_feature", lambda ws, feature: feature not in off and real(ws, feature)
+    )
+    assert kinds(get_alerts(client)) == []  # neither can send it on this plan
+
+
+def test_recent_rejections_never_push_out_a_paused_template_in_use(client, phone):
+    paused = template(phone, TStatus.PAUSED)
+    MessageTemplate.objects.filter(pk=paused.pk).update(updated_at=now() - timedelta(days=5))
+    CampaignFactory(phone_number=phone, template=paused, status=Campaign.Status.SCHEDULED)
+    for _ in range(25):
+        template(phone, TStatus.REJECTED)
+
+    body = get_alerts(client)
+
+    assert only(body, "template_paused")["subject"]["id"] == str(paused.pk)
+
+
 def test_finished_campaigns_do_not_keep_a_paused_template_alert(client, phone):
     paused = template(phone, TStatus.PAUSED)
     CampaignFactory(phone_number=phone, template=paused, status=Campaign.Status.COMPLETED)
@@ -201,7 +232,34 @@ def test_billing_alerts_reach_every_member_with_who_can_act(auth_client, workspa
 
     alert = only(get_alerts(auth_client(Role.VIEWER)), "plan_ended")
 
-    assert alert["action_role"] == "admin"
+    # Only the owner may change the plan (BillingViewSet.write_role); admins are told to ask.
+    assert alert["action_role"] == "owner"
+
+
+@pytest.mark.parametrize(
+    ("fields", "kind"),
+    [
+        (
+            {"status": SubStatus.PENDING, "payment_grace_ends_at": timedelta(days=2)},
+            "autopay_failed",
+        ),
+        ({"status": SubStatus.TRIALING, "trial_ends_at": timedelta(days=2)}, "trial_ending"),
+        (
+            {"status": SubStatus.ACTIVE, "current_period_end": timedelta(days=2), "prepaid": True},
+            "plan_ending",
+        ),
+    ],
+)
+def test_billing_actions_belong_to_the_owner(client, workspace, fields, kind):
+    set_subscription(
+        workspace,
+        **{
+            name: now() + value if isinstance(value, timedelta) else value
+            for name, value in fields.items()
+        },
+    )
+
+    assert only(get_alerts(client), kind)["action_role"] == "owner"
 
 
 # --- Store ---------------------------------------------------------------------------------------

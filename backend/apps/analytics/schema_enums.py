@@ -26,9 +26,9 @@ ALERT_AREAS = ("whatsapp", "campaigns", "templates", "billing", "store", "catalo
 ALERT_SUBJECT_TYPES = ("waba", "phone_number", "campaign", "template", "catalog")
 # Every kind, in the order alerts of one level are listed (most important first).
 ALERT_KINDS = (
+    "plan_ended",
     "meta_payment",
     "access_lost",
-    "plan_ended",
     "account_restricted",
     "whatsapp_setup_failed",
     "number_not_registered",

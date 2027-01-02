@@ -24,7 +24,7 @@ from typing import Any
 
 from django.conf import settings
 from django.core.cache import cache
-from django.db.models import Count, F, Max, Q
+from django.db.models import Case, Count, F, Max, Q, Value, When
 from django.utils import timezone
 
 from apps.automations.models import AutomationRule, Flow
@@ -555,7 +555,7 @@ def billing_alerts(workspace, *, now: datetime) -> list[Alert]:
             Alert("trial_not_started", ATTENTION, "billing", setup=True, action_role=Role.OWNER)
         ]
     if status in entitlements.ACCESS_ENDED_STATUSES:
-        return [Alert("plan_ended", URGENT, "billing")]
+        return [Alert("plan_ended", URGENT, "billing", action_role=Role.OWNER)]
     subscription = (
         Subscription.objects.filter(workspace=workspace)
         .only(
@@ -574,17 +574,23 @@ def billing_alerts(workspace, *, now: datetime) -> list[Alert]:
     if subscription.status == Status.PENDING and subscription.payment_grace_ends_at:
         # Razorpay couldn't take the charge and retries it; access lasts until the deadline.
         return [
-            Alert("autopay_failed", ATTENTION, "billing", since=subscription.payment_grace_ends_at)
+            Alert(
+                "autopay_failed",
+                ATTENTION,
+                "billing",
+                since=subscription.payment_grace_ends_at,
+                action_role=Role.OWNER,
+            )
         ]
     if subscription.status == Status.TRIALING:
         ends = subscription.trial_ends_at
         if ends and now < ends <= soon:
-            return [Alert("trial_ending", ATTENTION, "billing", since=ends)]
+            return [Alert("trial_ending", ATTENTION, "billing", since=ends, action_role=Role.OWNER)]
         return []
     ends = subscription.current_period_end
     not_renewing = subscription.prepaid or subscription.cancel_at_period_end
     if subscription.status == Status.ACTIVE and not_renewing and ends and now < ends <= soon:
-        return [Alert("plan_ending", ATTENTION, "billing", since=ends)]
+        return [Alert("plan_ending", ATTENTION, "billing", since=ends, action_role=Role.OWNER)]
     return []
 
 
@@ -619,27 +625,35 @@ def template_alerts(workspace, *, now: datetime) -> list[Alert]:
             Q(status__in=(TStatus.PAUSED, TStatus.DISABLED))
             | Q(status=TStatus.REJECTED, updated_at__gte=now - REJECTED_WINDOW)
         )
-        .order_by("-updated_at")
+        # Paused and disabled first, so recent rejections can't push them out of the limit.
+        .order_by(
+            Case(When(status=TStatus.REJECTED, then=Value(1)), default=Value(0)), "-updated_at"
+        )
         .values("id", "name", "language", "status", "updated_at")[:MAX_TEMPLATES]
     )
     stopped = {str(row["id"]) for row in rows if row["status"] != TStatus.REJECTED}
     used: dict[str, int] = {}
     if stopped:
-        for template_id in Campaign.objects.filter(
-            workspace=workspace, template_id__in=stopped, status__in=CAMPAIGN_USING_STATUSES
-        ).values_list("template_id", flat=True):
-            used[str(template_id)] = used.get(str(template_id), 0) + 1
-        for actions in AutomationRule.objects.filter(
-            workspace=workspace, is_active=True
-        ).values_list("actions", flat=True):
+        # Only what the plan still lets send: campaigns, keyword rules and flows need their
+        # features (the engines check them); first-message and away rules run on every plan.
+        if entitlements.has_feature(workspace, entitlements.CAMPAIGNS):
+            for template_id in Campaign.objects.filter(
+                workspace=workspace, template_id__in=stopped, status__in=CAMPAIGN_USING_STATUSES
+            ).values_list("template_id", flat=True):
+                used[str(template_id)] = used.get(str(template_id), 0) + 1
+        rules = AutomationRule.objects.filter(workspace=workspace, is_active=True)
+        if not entitlements.has_feature(workspace, entitlements.KEYWORD_AUTOMATIONS):
+            rules = rules.exclude(trigger=AutomationRule.Trigger.KEYWORD)
+        for actions in rules.values_list("actions", flat=True):
             for template_id in _template_ids_in(actions, stopped):
                 used[template_id] = used.get(template_id, 0) + 1
-        for graph in Flow.objects.filter(
-            workspace=workspace, status=Flow.Status.ACTIVE, published_version__isnull=False
-        ).values_list("published_version__graph", flat=True):
-            nodes = graph.get("nodes") if isinstance(graph, dict) else None
-            for template_id in _template_ids_in(nodes, stopped):
-                used[template_id] = used.get(template_id, 0) + 1
+        if entitlements.has_feature(workspace, entitlements.CHATBOT_FLOWS):
+            for graph in Flow.objects.filter(
+                workspace=workspace, status=Flow.Status.ACTIVE, published_version__isnull=False
+            ).values_list("published_version__graph", flat=True):
+                nodes = graph.get("nodes") if isinstance(graph, dict) else None
+                for template_id in _template_ids_in(nodes, stopped):
+                    used[template_id] = used.get(template_id, 0) + 1
 
     alerts = []
     for row in rows:

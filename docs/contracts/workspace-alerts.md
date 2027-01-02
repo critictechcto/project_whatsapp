@@ -65,15 +65,15 @@ email are read on every request.
 
 | kind | level | source |
 |---|---|---|
-| `plan_ended` | urgent | subscription halted, cancelled or expired |
+| `plan_ended` | urgent, listed first | subscription halted, cancelled or expired; owner acts |
 | `email_not_verified` | attention, setup | the member's own `email_verified_at` is empty (per member) |
 | `trial_not_started` | attention, setup | subscription `awaiting_payment`; only the owner can act |
-| `autopay_failed` | attention | subscription `pending` with `payment_grace_ends_at` (a failed charge being retried); `since` = the deadline |
-| `template_disabled` / `template_paused` | attention | a template Meta disabled or paused that a draft/scheduled/running/paused campaign, an active automation rule or an active flow's published graph still sends; `count` = how many |
+| `autopay_failed` | attention | subscription `pending` with `payment_grace_ends_at`: a charge retried, or a plan change's first charge not captured yet (no stored marker tells them apart, so it reads "hasn't gone through yet"); `since` = the deadline; owner acts |
+| `template_disabled` / `template_paused` | attention | a template Meta disabled or paused that a draft/scheduled/running/paused campaign (with `campaigns`), an active automation rule (keyword rules only with `keyword_automations`) or an active flow's published graph (with `chatbot_flows`) still sends; `count` = how many; listed before rejected ones within the limit of 20 |
 | `store_payment_invalid` | attention | the store's `PaymentAccount.status = invalid` (the gateway rejected the keys); `code` = provider; needs `commerce` |
 | `catalog_problem` | attention | `MetaCatalog.status` `permissions_missing` or `error`; `code` = that status; area `catalog`; needs `commerce` |
-| `trial_ending` | attention | trialing and `trial_ends_at` within 3 days |
-| `plan_ending` | attention | active, prepaid or cancelling at period end, and `current_period_end` within 3 days |
+| `trial_ending` | attention | trialing and `trial_ends_at` within 3 days; owner acts |
+| `plan_ending` | attention | active, prepaid or cancelling at period end, and `current_period_end` within 3 days; owner acts |
 | `template_rejected` | attention | a template Meta rejected in the last 14 days, until the member opens it (`seen_key template_rejected:<id>`) |
 
 Left out, because UpChatz doesn't store the state: template quality drops short of a pause, Meta
@@ -92,7 +92,7 @@ like) are never alerts. The "rule" clears after one message Meta accepts on the 
 - The banner (`AlertBanner`) shows the first alert that is urgent or an attention-level setup step,
   plus "and N more" (all other alerts), which opens the list (`AlertsProvider`). "Hide for this
   session" hides it in sessionStorage (`upchatz.alertsHidden`) for those keys only; a new alert
-  brings it back, and the nav marks stay. The trial and plan gates can't be hidden.
+  brings it back, and the nav marks stay. The trial and plan gates can't be hidden, not even by hiding another alert shown with them.
 - It replaced the shell's separate banners: the email reminder (`email_not_verified`, keeps
   "Dismiss email reminder" and `upchatz.verifyBannerDismissed`), the trial strip
   (`trial_not_started`, region "Trial", `TrialReminder` with prices from the API), and the Home and
