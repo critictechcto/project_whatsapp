@@ -6,6 +6,7 @@ import { api, unwrap } from '../../../../api/client'
 import { errorMessage } from '../../../../api/errors'
 import { failureLabelOf, isUpchatzCode } from '../../../../components/app/whatsapp/failureCodes'
 import { cn } from '../../../../lib/cn'
+import { formatDateTime } from '../../../../lib/datetime'
 import { formatNumber } from '../../../../lib/format'
 import { useWorkspace } from '../../../../lib/workspace'
 import { FailureHelpLink } from '../../help/FailureHelpLink'
@@ -109,6 +110,7 @@ function FailureGroupRow({
   onSelectCode: (code: string | null) => void
   onResend?: (code: string) => void
 }) {
+  const { timeZone } = useWorkspace()
   const label = groupLabel(group)
   const showCodes = group.codes.some((reason) => reason.error_code && !isUpchatzCode(reason.error_code))
   return (
@@ -161,8 +163,13 @@ function FailureGroupRow({
             })}
           {onResend &&
             group.codes
-              .filter((reason) => reason.error_code)
-              .map((reason) => (
+              .filter((reason) => reason.error_code && reason.can_resend)
+              .map((reason) =>
+                reason.resend_available_at ? (
+                  <span key={`resend-${reason.error_code}`} className="text-[12px] text-muted">
+                    Can be resent from {formatDateTime(reason.resend_available_at, timeZone)}
+                  </span>
+                ) : (
                 <button
                   key={`resend-${reason.error_code}`}
                   type="button"
@@ -173,7 +180,8 @@ function FailureGroupRow({
                   {group.codes.length === 1 ? `Resend to these ${formatNumber(reason.count)}` : `Resend code ${reason.error_code} (${formatNumber(reason.count)})`}
                   <span className="sr-only">{`: ${label}`}</span>
                 </button>
-              ))}
+                ),
+              )}
         </div>
       </div>
     </li>

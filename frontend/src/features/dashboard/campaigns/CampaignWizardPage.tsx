@@ -16,6 +16,8 @@ import { campaignError, type FriendlyError } from './campaignErrors'
 import { Notice } from './components/Notice'
 import { Stepper } from './components/Stepper'
 import { isEditable } from './status'
+import { ResendAudience } from './resend/ResendLocked'
+import { resendDroppedText } from './resend/copy'
 import { normaliseMapping } from './variables'
 import { AudienceStep } from './wizard/AudienceStep'
 import { PersonaliseStep } from './wizard/PersonaliseStep'
@@ -225,7 +227,11 @@ function CampaignWizard({ campaign }: { campaign: Campaign | null }) {
       void queryClient.invalidateQueries({ queryKey: campaignKeys.lists(workspaceId) })
       toast({
         title: launched.status === 'scheduled' ? 'Campaign scheduled' : 'Campaign launched',
-        description: launched.status === 'scheduled' ? 'It starts sending at the time you chose.' : 'Delivery updates appear on this page as Meta reports them.',
+        description: launched.resend_dropped
+          ? resendDroppedText(launched.resend_dropped.total)
+          : launched.status === 'scheduled'
+            ? 'It starts sending at the time you chose.'
+            : 'Delivery updates appear on this page as Meta reports them.',
       })
     } catch (error) {
       if (!handleRejection(error)) showError(error)
@@ -284,8 +290,8 @@ function CampaignWizard({ campaign }: { campaign: Campaign | null }) {
           )}
 
           <div className="mt-5">
-            {step.id === 'template' && <TemplateStep />}
-            {step.id === 'audience' && <AudienceStep campaignId={campaignId} />}
+            {step.id === 'template' && <TemplateStep resentFrom={campaign?.resent_from ?? null} />}
+            {step.id === 'audience' && (campaign?.resent_from ? <ResendAudience campaign={campaign} /> : <AudienceStep campaignId={campaignId} />)}
             {step.id === 'personalise' && <PersonaliseStep />}
             {step.id === 'schedule' && <ScheduleStep />}
             {step.id === 'review' && (

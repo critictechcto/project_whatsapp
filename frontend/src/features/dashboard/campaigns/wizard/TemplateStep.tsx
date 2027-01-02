@@ -4,6 +4,8 @@ import { Field, Input, StatusBadge, TemplatePicker } from '../../../../component
 import { useWorkspace } from '../../../../lib/workspace'
 import { Notice } from '../components/Notice'
 import { normaliseMapping } from '../variables'
+import { ResendLockedNote } from '../resend/ResendLocked'
+import type { Campaign } from '../api'
 import type { WizardValues } from '../wizardSchema'
 import { useTemplate } from './queries'
 
@@ -17,7 +19,8 @@ const categoryInfo = {
   AUTHENTICATION: { label: 'Authentication', tone: 'blue', text: 'For one-time passcodes. Campaigns are rarely the right way to send these.' },
 } as const
 
-export function TemplateStep() {
+/** `resentFrom`: a resend draft, whose template is fixed. */
+export function TemplateStep({ resentFrom = null }: { resentFrom?: Campaign['resent_from'] }) {
   const {
     register,
     control,
@@ -35,6 +38,15 @@ export function TemplateStep() {
         <Input {...register('name')} placeholder="Diwali sale 2026" maxLength={120} autoComplete="off" />
       </Field>
 
+      {resentFrom ? (
+        <>
+          <div>
+            <p className="text-[13px] text-muted">Template</p>
+            <p className="mt-0.5 font-mono text-[13px] text-ink">{template.data?.name ?? '…'}</p>
+          </div>
+          <ResendLockedNote source={resentFrom} />
+        </>
+      ) : (
       <Field label="Template" error={errors.template_id?.message} required>
         <TemplatePicker
           value={templateId || null}
@@ -45,6 +57,7 @@ export function TemplateStep() {
           aria-invalid={Boolean(errors.template_id)}
         />
       </Field>
+      )}
 
       {info && (
         <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
@@ -53,6 +66,7 @@ export function TemplateStep() {
         </div>
       )}
 
+      {!resentFrom && (
       <Notice title="Only approved templates are listed">
         WhatsApp only lets businesses start conversations with templates Meta has approved. Templates that are still in review, were
         rejected, or were paused by Meta don't appear here.{' '}
@@ -60,6 +74,7 @@ export function TemplateStep() {
           Manage templates
         </Link>
       </Notice>
+      )}
     </div>
   )
 }

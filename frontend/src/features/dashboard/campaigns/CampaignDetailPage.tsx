@@ -21,7 +21,8 @@ import { ConfirmDialog } from './components/ConfirmDialog'
 import { FailureReasons } from './components/FailureReasons'
 import { Notice } from './components/Notice'
 import { RecipientsTable } from './components/RecipientsTable'
-import { canResend } from './resend/copy'
+import { formatNumber } from '../../../lib/format'
+import { canResend, leftOutCopy, resendDroppedText } from './resend/copy'
 import { ResendDialog } from './resend/ResendDialog'
 import { actionCopy, allowedActions, isEditable, type CampaignAction } from './status'
 
@@ -191,6 +192,11 @@ export function CampaignDetailPage() {
         </Notice>
       )}
 
+      {data.resend_dropped && data.resend_dropped.total > 0 && (
+        <Notice title={resendDroppedText(data.resend_dropped.total)}>
+          {data.resend_dropped.reasons.map((row) => `${leftOutCopy[row.reason].label} (${formatNumber(row.count)})`).join(' · ')}
+        </Notice>
+      )}
       {data.status === 'draft' && (
         <Notice title="Not launched yet">This draft hasn't sent anything. Finish the steps and confirm consent to launch it.</Notice>
       )}

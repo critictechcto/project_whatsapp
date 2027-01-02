@@ -30,7 +30,7 @@ export const leftOutCopy: Record<LeftOutReason, { label: string; detail: string 
   invalid: { label: 'No WhatsApp number', detail: 'The contact has no WhatsApp number saved.' },
   already_resent: {
     label: 'In another resend',
-    detail: 'They already got this campaign again, are getting it, or are in another resend draft of it.',
+    detail: 'A resend of this campaign already reached them or is sending to them, or they are in another resend draft of it.',
   },
   wait_24_hours: {
     label: 'Wait 24 hours',
@@ -39,6 +39,10 @@ export const leftOutCopy: Record<LeftOutReason, { label: string; detail: string 
   over_limit: {
     label: 'More than 5,000',
     detail: 'A draft takes up to 5,000 contacts. Once this one is sent, resend again for the rest.',
+  },
+  no_longer_failed: {
+    label: 'Got it in the meantime',
+    detail: 'Meta reported the earlier message delivered after the draft was made.',
   },
 }
 
@@ -51,6 +55,7 @@ export const fixCopy: Record<ResendFix, string> = {
   number: 'check the number on the WhatsApp page and in WhatsApp Manager.',
   connection: 'connect the number again on the WhatsApp page.',
   file: 'upload the header file again in the Personalise step.',
+  file_type: "WhatsApp didn't accept the header file, so the same file fails again. Choose a different file, for example another file type, in the Personalise step.",
   plan: 'choose a plan that includes campaigns.',
 }
 
@@ -75,4 +80,9 @@ export function codeLabel(code: string): string {
   const entry = failureCodeInfo(code)
   if (entry) return failureLabelOf(entry)
   return code ? `Meta returned error ${code}` : 'Meta gave no error code'
+}
+
+/** "3 contacts were left out because they no longer qualify …", for a launched resend. */
+export function resendDroppedText(total: number): string {
+  return `${total === 1 ? '1 contact was' : `${total.toLocaleString('en-IN')} contacts were`} left out because they no longer qualify, for example they got it in the meantime.`
 }

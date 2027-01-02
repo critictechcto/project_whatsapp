@@ -59,6 +59,16 @@ function validateWrite(workspaceId: string, body: WriteBody, partial: boolean): 
   return errors
 }
 
+/** A resend draft keeps its audience and template, like the API (`resend_draft_locked`). */
+function resendChangesLocked(campaign: Campaign, body: WriteBody) {
+  const templateChanged = body.template_id !== undefined && body.template_id !== campaign.template.id
+  const audienceChanged =
+    body.audience !== undefined &&
+    JSON.stringify(body.audience.contact_ids ?? []) + JSON.stringify(body.audience.tag_ids ?? []) !==
+      JSON.stringify(campaign.audience.contact_ids ?? []) + JSON.stringify(campaign.audience.tag_ids ?? [])
+  return templateChanged || audienceChanged
+}
+
 function applyWrite(record: CampaignRecord, body: WriteBody) {
   const campaign = record.campaign
   if (body.name !== undefined) campaign.name = body.name.trim()
@@ -158,6 +168,7 @@ export const handlers: AreaMockHandlers = [
         last_error_code: '',
         resent_from: null,
         resend_error_code: '',
+        resend_dropped: null,
         created_by: { id: ctx.user.id, full_name: ctx.user.full_name ?? "", email: ctx.user.email ?? "" },
         created_at: now,
         updated_at: now,
@@ -192,6 +203,9 @@ export const handlers: AreaMockHandlers = [
     const body = (await request.json()) as WriteBody
     const errors = validateWrite(ctx.workspace.id, body, true)
     if (Object.keys(errors).length) return response.untyped(validationError(errors))
+    if (record.campaign.resent_from && resendChangesLocked(record.campaign, body)) {
+      return response.untyped(errorResponse(409, 'resend_draft_locked', "This resend's audience and template can't change."))
+    }
     applyWrite(record, body)
     return response(200).json(toCampaign(record))
   }),

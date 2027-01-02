@@ -5,7 +5,7 @@ import { db } from '../../../../mocks/db'
 import { ids } from '../../../../mocks/seed'
 import { findDialog, renderDashboard, signIn } from '../../../../test/render'
 import { setMockMetaPaymentIssue } from '../../analytics/mockMetaSpend'
-import { campaignIds, campaignRecords } from '../mockState'
+import { campaignIds, campaignRecords, findCampaign } from '../mockState'
 
 const base = `/app/w/${ids.sharmaSweets}/campaigns`
 const slow = { timeout: 5000 }
@@ -36,7 +36,7 @@ describe('resend to failed contacts', () => {
     expect(within(dialog).getByText(/Meta said your number reached its message speed limit/)).toBeInTheDocument()
     // The payment failures are included, with what to fix first and the help link.
     const included = within(dialog).getByRole('region', { name: 'Included' })
-    const payment = within(included).getByText(/problem with your payment method/).closest('li')!
+    const payment = within(included).getByText(/problem with your payment method/, { selector: 'p' }).closest('li')!
     expect(payment).toHaveTextContent('Fix this first:')
     expect(within(payment).getByRole('link', { name: /See why and what to do/ })).toHaveAttribute(
       'href',
@@ -109,6 +109,66 @@ describe('resend to failed contacts', () => {
     await waitFor(() => expect(router.state.location.search).toBe('?step=review'), slow)
     const warning = (await screen.findByText('Fix the payment method at Meta before you send', {}, slow)).closest('[role="alert"]')!
     expect(warning).toHaveTextContent('these messages fail again if you launch now')
+  })
+
+  it('offers no resend for reasons where it cannot help, and says when 131049 can be resent', async () => {
+    const record = findCampaign(ids.sharmaSweets, campaignIds.newYear)!
+    record.campaign.completed_at = new Date(Date.now() - 3_600_000).toISOString()
+    for (const recipient of record.recipients) if (recipient.error_code === '131999') recipient.error_code = '131049'
+    signIn()
+    renderDashboard(`${base}/${campaignIds.newYear}`)
+
+    const section = (await screen.findByRole('heading', { name: 'Why messages failed' }, slow)).closest('section')!
+    const rows = await within(section).findAllByRole('listitem', undefined, slow)
+    const notOnWhatsApp = rows.find((row) => row.textContent?.includes('Meta code 131026'))!
+    expect(within(notOnWhatsApp).getByRole('button', { name: /Show these 2/ })).toBeInTheDocument()
+    expect(within(notOnWhatsApp).queryByRole('button', { name: /Resend/ })).not.toBeInTheDocument()
+    const heldBack = rows.find((row) => row.textContent?.includes('Meta code 131049'))!
+    expect(within(heldBack).queryByRole('button', { name: /Resend/ })).not.toBeInTheDocument()
+    expect(within(heldBack).getByText(/^Can be resent from /)).toBeInTheDocument()
+    expect(within(rows[0]).getByRole('button', { name: /Resend to these 12/ })).toBeInTheDocument()
+  })
+
+  it('shows the payment warning for a resend of one reason too', async () => {
+    setMockMetaPaymentIssue(ids.sharmaSweets, 3)
+    signIn()
+    const { user } = renderDashboard(`${base}/${campaignIds.newYear}`)
+
+    const section = (await screen.findByRole('heading', { name: 'Why messages failed' }, slow)).closest('section')!
+    const rows = await within(section).findAllByRole('listitem', undefined, slow)
+    await user.click(within(rows[0]).getByRole('button', { name: /Resend to these 12/ }))
+    const dialog = await findDialog()
+    expect(await within(dialog).findByText('Fix the payment method at Meta before you send', {}, slow)).toBeInTheDocument()
+  })
+
+  it("keeps a resend draft's template and audience fixed in the wizard", async () => {
+    signIn()
+    const { user, router } = renderDashboard(`${base}/${campaignIds.newYear}`)
+    await user.click(await screen.findByRole('button', { name: 'Resend to failed contacts' }, slow))
+    await user.click(await within(await findDialog()).findByRole('button', { name: 'Make a draft for 16 contacts' }, slow))
+    await waitFor(() => expect(router.state.location.search).toBe('?step=review'), slow)
+    const draftId = resends()[0].campaign.id
+
+    await router.navigate(`${base}/${draftId}/edit?step=template`)
+    expect(await screen.findByText('Fixed for this resend', {}, slow)).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: /^Template/ })).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/^Campaign name/)).toHaveValue('Resend: New year order updates')
+
+    await router.navigate(`${base}/${draftId}/edit?step=audience`)
+    expect(await screen.findByText(/16 chosen contacts who didn/, {}, slow)).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: /^Tags/ })).not.toBeInTheDocument()
+  })
+
+  it('says how many contacts a launched resend left out', async () => {
+    const record = findCampaign(ids.sharmaSweets, campaignIds.newYear)!
+    record.campaign.resent_from = { id: campaignIds.orderShipped, name: 'Order shipped update' }
+    record.campaign.resend_dropped = { total: 3, reasons: [{ reason: 'no_longer_failed', count: 2 }, { reason: 'opted_out', count: 1 }] }
+    signIn()
+    renderDashboard(`${base}/${campaignIds.newYear}`)
+
+    expect(await screen.findByText(/^3 contacts were left out because they no longer qualify/, {}, slow)).toBeInTheDocument()
+    expect(screen.getByText('Got it in the meantime (2) · Opted out (1)')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Order shipped update' })).toHaveAttribute('href', `${base}/${campaignIds.orderShipped}`)
   })
 
   it.each<RoleEnum>(['agent', 'viewer'])('is not offered to a %s', async (role) => {

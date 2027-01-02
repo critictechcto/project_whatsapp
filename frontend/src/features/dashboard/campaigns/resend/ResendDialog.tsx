@@ -55,7 +55,6 @@ export function ResendDialog({ campaign, errorCode, open, onOpenChange }: Resend
 
   const data = preview.data
   const existing = data?.existing_draft_id ?? null
-  const paymentIncluded = Boolean(data?.include.some((row) => row.fix === 'payment'))
   const groups = data ? groupLeftOut(data.leave_out) : []
   const createError = create.error ? (isApiError(create.error, 'nothing_to_resend') ? create.error.message : campaignError(create.error).message) : null
 
@@ -96,7 +95,7 @@ export function ResendDialog({ campaign, errorCode, open, onOpenChange }: Resend
       ) : (
         <div className="flex flex-col gap-4">
           {createError && <Notice tone="error">{createError}</Notice>}
-          {paymentIssue && (paymentIncluded || !errorCode) && <PaymentWarning />}
+          {paymentIssue && <PaymentWarning />}
 
           <div className="grid grid-cols-2 gap-3" role="group" aria-label="Who the draft includes">
             <Count value={data.included} label="in the new draft" />
