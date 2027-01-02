@@ -3426,6 +3426,8 @@ export interface components {
         };
         CampaignFailureReasons: {
             readonly total_failed: number;
+            /** @description Of ``total_failed``, the recipients whose message is not confirmed: Meta gave no clear answer, so it may have arrived (error codes network_unknown, invalid_response, graph_error and 1). Never sent again by itself. */
+            readonly total_unconfirmed: number;
             readonly reasons: components["schemas"]["CampaignFailureReason"][];
         };
         CampaignRecipient: {

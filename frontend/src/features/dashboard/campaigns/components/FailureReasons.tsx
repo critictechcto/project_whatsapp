@@ -1,16 +1,13 @@
-import { useQuery } from '@tanstack/react-query'
 import { Filter } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useLocation } from 'react-router'
-import { api, unwrap } from '../../../../api/client'
 import { errorMessage } from '../../../../api/errors'
-import { failureLabelOf, isUpchatzCode } from '../../../../components/app/whatsapp/failureCodes'
+import { failureCodeLabel, failureLabelOf, isUpchatzCode } from '../../../../components/app/whatsapp/failureCodes'
 import { cn } from '../../../../lib/cn'
 import { formatNumber } from '../../../../lib/format'
-import { useWorkspace } from '../../../../lib/workspace'
 import { FailureHelpLink } from '../../help/FailureHelpLink'
-import { campaignKeys } from '../api'
 import { FAILURE_REASONS_ID, groupFailureReasons, type FailureGroup } from '../failureReasons'
+import { useFailureReasons } from '../useFailureReasons'
 import { Notice } from './Notice'
 
 function groupLabel(group: FailureGroup): string {
@@ -36,15 +33,9 @@ export function FailureReasons({
   selectedCode: string | null
   onSelectCode: (code: string | null) => void
 }) {
-  const { workspaceId } = useWorkspace()
   const { hash } = useLocation()
   const sectionRef = useRef<HTMLElement>(null)
-  const reasons = useQuery({
-    // Under the recipients key, so campaign progress refreshes it with the table.
-    queryKey: campaignKeys.custom(workspaceId, 'recipients', campaignId, 'failure-reasons'),
-    queryFn: ({ signal }) => unwrap(api.GET('/api/v1/campaigns/{id}/failure-reasons/', { params: { path: { id: campaignId } }, signal })),
-    enabled: failed > 0,
-  })
+  const reasons = useFailureReasons(campaignId, failed)
 
   // Opened from an alert's "See why": bring the section into view once it has loaded.
   const loaded = Boolean(reasons.data)
@@ -143,7 +134,7 @@ function FailureGroupRow({
                     ? 'Showing these recipients'
                     : group.codes.length === 1
                       ? `Show these ${formatNumber(reason.count)}`
-                      : `Show code ${reason.error_code} (${formatNumber(reason.count)})`}
+                      : `Show ${failureCodeLabel(group.entry, reason.error_code)} (${formatNumber(reason.count)})`}
                   <span className="sr-only">{` in the recipients list: ${label}`}</span>
                 </button>
               )

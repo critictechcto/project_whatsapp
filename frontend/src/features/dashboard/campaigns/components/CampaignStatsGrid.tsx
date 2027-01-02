@@ -12,7 +12,12 @@ const items: { key: keyof CampaignStats; label: string; hint: string }[] = [
   { key: 'replied', label: 'Replied', hint: 'Customers who wrote back' },
 ]
 
-export function CampaignStatsGrid({ stats }: { stats: CampaignStats }) {
+/**
+ * The campaign's totals. `unconfirmed` (from the failure reasons) is how many of the failed are Not
+ * confirmed: Meta gave no clear answer, so they may have arrived. They stay under Failed, never
+ * Delivered, with a line of their own.
+ */
+export function CampaignStatsGrid({ stats, unconfirmed = 0 }: { stats: CampaignStats; unconfirmed?: number }) {
   return (
     <section aria-labelledby="campaign-stats-heading">
       <h2 id="campaign-stats-heading" className="sr-only">
@@ -26,6 +31,11 @@ export function CampaignStatsGrid({ stats }: { stats: CampaignStats }) {
               {formatNumber(stats[item.key])}
             </dd>
             <dd className="mt-0.5 text-[12px] text-muted">{item.hint}</dd>
+            {item.key === 'failed' && unconfirmed > 0 && (
+              <dd className="mt-0.5 text-[12px] font-medium text-ink-2" data-stat="unconfirmed">
+                {`${formatNumber(unconfirmed)} not confirmed: may have arrived`}
+              </dd>
+            )}
           </div>
         ))}
       </dl>

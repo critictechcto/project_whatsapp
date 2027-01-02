@@ -45,7 +45,11 @@ describe('Meta codes on recipients', () => {
     expect(recipientDetail({ status: 'failed', skip_reason: '', error_code: '130472' })).toMatch(
       /^Not delivered: the customer is part of a Meta experiment\. .*same error\.$/,
     )
-    expect(recipientDetail({ status: 'failed', skip_reason: '', error_code: 'network_unknown' })).toMatch(/^UpChatz couldn't confirm it was sent\. /)
+    for (const code of ['network_unknown', 'invalid_response', '1']) {
+      expect(recipientDetail({ status: 'failed', skip_reason: '', error_code: code }), code).toBe(
+        "Not confirmed: Meta didn't confirm this message. It may or may not have arrived. Check before sending again.",
+      )
+    }
   })
 })
 

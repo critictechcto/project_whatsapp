@@ -10,6 +10,11 @@
  * (developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes/), checked 31 December 2026;
  * 130429 and the request limits again on 2 January 2027, with Meta's throughput page
  * (developers.facebook.com/documentation/business-messaging/whatsapp/throughput).
+ *
+ * "Not confirmed" (docs/contracts/wave-2.md): Meta gave no clear answer, so the message may have
+ * arrived. It has its own entry and group, is never counted as delivered, and UpChatz never sends
+ * it again by itself. Code 1 reads "Invalid request or possible server error." on Meta's page
+ * (checked 2 January 2027), which doesn't say whether Meta accepted the message.
  */
 
 /** How the dashboard words the failure. */
@@ -18,7 +23,7 @@ export type FailureOutcome =
   | 'not_delivered'
   /** UpChatz stopped it before WhatsApp: "Not sent: …", no code. */
   | 'not_sent'
-  /** UpChatz can't tell whether it went out: the reason alone, no code. */
+  /** Meta gave no clear answer, so it may have arrived: "Not confirmed: …", no code. */
   | 'unconfirmed'
 
 export type FailureCode = {
@@ -32,6 +37,8 @@ export type FailureCode = {
   explanation: string
   /** Default `not_delivered`. Anything else is an UpChatz code, shown without the code. */
   outcome?: FailureOutcome
+  /** Short names of the codes, for lists that filter by one code ("Show no answer (3)"). */
+  codeLabels?: Readonly<Record<string, string>>
 }
 
 /** The help guide about failed messages, and its section for codes not listed. */
@@ -211,6 +218,8 @@ export const failureCodes: readonly FailureCode[] = [
   },
   // A temporary problem at Meta.
   {
+    // Code 1 keeps its anchor here for the help guide, but the dashboard shows it as Not confirmed
+    // (NOT_CONFIRMED_META_CODES).
     codes: ['131000', '131016', '133004', '1', '2'],
     anchor: 'code-131000',
     reason: 'a temporary problem at Meta',
@@ -345,20 +354,28 @@ export const failureCodes: readonly FailureCode[] = [
     explanation: "Fix the contact's code or the fallback.",
     outcome: 'not_sent',
   },
+  // No clear answer from Meta (apps.inbox.tasks): no answer or a 5xx page, a success without a
+  // message id, or a Meta error without a code. Meta's code 1 joins them (NOT_CONFIRMED_META_CODES).
   {
-    codes: ['network_unknown'],
+    codes: ['network_unknown', 'invalid_response', 'graph_error'],
     anchor: 'not-confirmed',
-    reason: "UpChatz couldn't confirm it was sent",
-    explanation:
-      "The connection to Meta broke while sending, so UpChatz didn't send it again by itself. Ask the customer before you send it again.",
+    reason: "Meta didn't confirm this message",
+    explanation: 'It may or may not have arrived. Check before sending again.',
     outcome: 'unconfirmed',
+    codeLabels: {
+      network_unknown: 'no answer',
+      invalid_response: 'incomplete answer',
+      graph_error: 'no error code',
+      '1': 'Meta code 1',
+    },
   },
+  // The request never left UpChatz (DNS, a refused or timed-out connection): retried, then this.
   {
-    codes: ['invalid_response'],
-    anchor: 'not-confirmed',
-    reason: "Meta's answer didn't confirm the message was sent",
-    explanation: "UpChatz didn't send it again by itself. Ask the customer before you send it again.",
-    outcome: 'unconfirmed',
+    codes: ['not_sent_connection'],
+    anchor: OTHER_CODE_ANCHOR,
+    reason: "UpChatz couldn't connect to Meta",
+    explanation: "Nothing reached WhatsApp, so it's safe to send it again. If it keeps happening, contact us.",
+    outcome: 'not_sent',
   },
   // UpChatz codes with no section of their own: the guide's "Another code" section (contact us).
   {
@@ -368,16 +385,21 @@ export const failureCodes: readonly FailureCode[] = [
     explanation: 'Contact us with the time it happened, and we will check it.',
     outcome: 'not_sent',
   },
-  {
-    codes: ['graph_error'],
-    anchor: OTHER_CODE_ANCHOR,
-    reason: 'Meta refused it without giving a code',
-    explanation: 'Try again later. If it keeps happening, contact us.',
-    outcome: 'not_sent',
-  },
 ]
 
+/** The anchor of the Not confirmed entry. */
+export const NOT_CONFIRMED_ANCHOR = 'not-confirmed'
+
+/**
+ * Meta codes the dashboard shows as Not confirmed, though they keep an anchor under another section
+ * of the help guide: 1 ("Invalid request or possible server error") doesn't say whether Meta
+ * accepted the message, so UpChatz doesn't send it again (apps.inbox.tasks.UNCLEAR_META_CODES).
+ */
+export const NOT_CONFIRMED_META_CODES: readonly string[] = ['1']
+
 const byCode = new Map(failureCodes.flatMap((entry) => entry.codes.map((code) => [code, entry] as const)))
+const notConfirmed = failureCodes.find((entry) => entry.anchor === NOT_CONFIRMED_ANCHOR)
+if (notConfirmed) for (const code of NOT_CONFIRMED_META_CODES) byCode.set(code, notConfirmed)
 
 /** The entry explaining `code`, or undefined for a code not listed. Meta's permission codes 200-299 share code 190's entry. */
 export function failureCodeInfo(code: string | null | undefined): FailureCode | undefined {
@@ -386,6 +408,19 @@ export function failureCodeInfo(code: string | null | undefined): FailureCode | 
   if (entry) return entry
   const number = /^\d+$/.test(code) ? Number(code) : NaN
   return number >= 200 && number <= 299 ? byCode.get('190') : undefined
+}
+
+/**
+ * True when Meta gave no clear answer: the message may have arrived. Shown as "Not confirmed", not
+ * delivered, and a manual resend warns that it could arrive twice.
+ */
+export function isNotConfirmedCode(code: string | null | undefined): boolean {
+  return failureCodeInfo(code)?.outcome === 'unconfirmed'
+}
+
+/** The short name of one code of an entry, for filter buttons: "no answer", or "code 131000". */
+export function failureCodeLabel(entry: FailureCode | undefined, code: string): string {
+  return entry?.codeLabels?.[code] ?? `code ${code}`
 }
 
 /** True when UpChatz stopped the message itself: no WhatsApp or Meta code to show. */
@@ -405,15 +440,17 @@ export function failureSummary(entry: FailureCode): string {
     case 'not_sent':
       return `Not sent: ${entry.reason}`
     case 'unconfirmed':
-      return `${capitalize(entry.reason)}.`
+      return `Not confirmed: ${entry.reason}.`
     default:
       return `Not delivered: ${entry.reason}.`
   }
 }
 
-/** The reason as a label of its own, for lists: "Meta held this message back …", "Not sent: …". */
+/** The reason as a label of its own, for lists: "Meta held this message back …", "Not sent: …", "Not confirmed: …". */
 export function failureLabelOf(entry: FailureCode): string {
-  return entry.outcome === 'not_sent' ? `Not sent: ${entry.reason}` : capitalize(entry.reason)
+  if (entry.outcome === 'not_sent') return `Not sent: ${entry.reason}`
+  if (entry.outcome === 'unconfirmed') return `Not confirmed: ${entry.reason}`
+  return capitalize(entry.reason)
 }
 
 function capitalize(text: string) {

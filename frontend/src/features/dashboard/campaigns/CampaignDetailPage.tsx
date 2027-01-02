@@ -21,6 +21,7 @@ import { FailureReasons } from './components/FailureReasons'
 import { Notice } from './components/Notice'
 import { RecipientsTable } from './components/RecipientsTable'
 import { actionCopy, allowedActions, isEditable, type CampaignAction } from './status'
+import { useFailureReasons } from './useFailureReasons'
 
 function runAction(id: string, action: CampaignAction): Promise<Campaign> {
   const options = { params: { path: { id } } }
@@ -191,7 +192,7 @@ export function CampaignDetailPage() {
       </dl>
       <p className="-mt-4 text-[12px] text-muted">Times are shown in {zone}.</p>
 
-      <CampaignStatsGrid stats={data.stats} />
+      <CampaignTotals campaignId={data.id} stats={data.stats} />
       <CampaignFunnel stats={data.stats} />
       <FailureReasons campaignId={data.id} failed={data.stats.failed} selectedCode={failureCode} onSelectCode={setFailureCode} />
       <RecipientsTable campaignId={data.id} campaignStatus={data.status} errorCode={failureCode} onErrorCodeChange={setFailureCode} />
@@ -236,4 +237,10 @@ function noticeTitle(status: Campaign['status'], code: string | null): string {
   if (status === 'paused') return code && isRestriction(code) ? 'Paused because of a problem Meta reported' : 'Sending paused'
   if (status === 'failed') return 'Campaign stopped'
   return code && isRestriction(code) ? 'Meta stopped some messages' : 'Meta held back some messages'
+}
+
+/** The totals, with the Not confirmed share of Failed from the failure reasons. */
+function CampaignTotals({ campaignId, stats }: { campaignId: string; stats: Campaign['stats'] }) {
+  const reasons = useFailureReasons(campaignId, stats.failed)
+  return <CampaignStatsGrid stats={stats} unconfirmed={reasons.data?.total_unconfirmed ?? 0} />
 }

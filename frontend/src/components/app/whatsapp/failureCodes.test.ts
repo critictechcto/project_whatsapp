@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { failureCodeInfo, failureCodes, failureHelpAnchor, failureLabelOf, failureSummary, isUpchatzCode, OTHER_CODE_ANCHOR } from './failureCodes'
+import {
+  failureCodeInfo,
+  failureCodeLabel,
+  failureCodes,
+  failureHelpAnchor,
+  failureLabelOf,
+  failureSummary,
+  isNotConfirmedCode,
+  isUpchatzCode,
+  NOT_CONFIRMED_ANCHOR,
+  OTHER_CODE_ANCHOR,
+} from './failureCodes'
 
 describe('failure code list', () => {
   it('lists each code once, with an anchor and plain short text', () => {
@@ -53,7 +64,8 @@ describe('failure code list', () => {
   it('words the outcome: not delivered, not sent, or not confirmed', () => {
     expect(failureSummary(failureCodeInfo('131026')!)).toBe("Not delivered: the number isn't on WhatsApp or can't get messages.")
     expect(failureSummary(failureCodeInfo('plan_ended')!)).toBe('Not sent: your plan had ended')
-    expect(failureSummary(failureCodeInfo('network_unknown')!)).toBe("UpChatz couldn't confirm it was sent.")
+    expect(failureSummary(failureCodeInfo('network_unknown')!)).toBe("Not confirmed: Meta didn't confirm this message.")
+    expect(failureLabelOf(failureCodeInfo('network_unknown')!)).toBe("Not confirmed: Meta didn't confirm this message")
     expect(failureLabelOf(failureCodeInfo('131049')!)).toBe('Meta held this message back for this customer')
     expect(failureLabelOf(failureCodeInfo('trial_required')!)).toBe("Not sent: the trial or a plan wasn't paid yet")
   })
@@ -74,5 +86,41 @@ describe('failure code list', () => {
     expect(isUpchatzCode('131026')).toBe(false)
     expect(isUpchatzCode('plan_ended')).toBe(true)
     expect(isUpchatzCode('999999')).toBe(false)
+  })
+})
+
+describe('Not confirmed', () => {
+  it('groups every code where Meta gave no clear answer, with the agreed words', () => {
+    for (const code of ['network_unknown', 'invalid_response', 'graph_error', '1']) {
+      const entry = failureCodeInfo(code)!
+      expect(isNotConfirmedCode(code), code).toBe(true)
+      expect(entry.anchor, code).toBe(NOT_CONFIRMED_ANCHOR)
+      expect(`${failureSummary(entry)} ${entry.explanation}`, code).toBe(
+        "Not confirmed: Meta didn't confirm this message. It may or may not have arrived. Check before sending again.",
+      )
+      expect(failureHelpAnchor(code), code).toBe('not-confirmed')
+    }
+    // One entry, so the campaign's failure reasons show one group of its own, never "delivered".
+    expect(new Set(['network_unknown', 'invalid_response', 'graph_error', '1'].map((code) => failureCodeInfo(code))).size).toBe(1)
+    expect(failureCodeInfo('network_unknown')?.explanation).not.toMatch(/update|will change|later/i)
+  })
+
+  it('keeps the temporary Meta codes that are retried, and never-sent messages, out of it', () => {
+    for (const code of ['131000', '2', '131016', '133004', 'not_sent_connection', '131026', 'plan_ended']) {
+      expect(isNotConfirmedCode(code), code).toBe(false)
+    }
+    expect(failureSummary(failureCodeInfo('not_sent_connection')!)).toBe("Not sent: UpChatz couldn't connect to Meta")
+    expect(failureCodeInfo('not_sent_connection')?.explanation).toMatch(/safe to send it again/)
+    expect(isNotConfirmedCode(null)).toBe(false)
+    expect(isNotConfirmedCode('999999')).toBe(false)
+  })
+
+  it('names each code for the filter buttons', () => {
+    const entry = failureCodeInfo('network_unknown')
+    expect(failureCodeLabel(entry, 'network_unknown')).toBe('no answer')
+    expect(failureCodeLabel(entry, 'invalid_response')).toBe('incomplete answer')
+    expect(failureCodeLabel(entry, '1')).toBe('Meta code 1')
+    expect(failureCodeLabel(failureCodeInfo('131000'), '131016')).toBe('code 131016')
+    expect(failureCodeLabel(undefined, '131999')).toBe('code 131999')
   })
 })

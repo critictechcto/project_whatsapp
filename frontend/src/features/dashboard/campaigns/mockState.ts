@@ -3,6 +3,7 @@
  * reset (tests reset it before each test), so every test starts from the same seed.
  */
 import type { Schemas } from '../../../api/types'
+import { isNotConfirmedCode } from '../../../components/app/whatsapp/failureCodes'
 import { db, type Mutable } from '../../../mocks/db'
 import { ids, indianMobile, indianName, seedPhoneNumber, seedTags, seedTemplates, seedUsers } from '../../../mocks/seed'
 
@@ -427,7 +428,11 @@ export function failureReasons(record: CampaignRecord): Schemas['CampaignFailure
   const reasons = [...counts]
     .map(([error_code, count]) => ({ error_code, count }))
     .sort((a, b) => b.count - a.count || a.error_code.localeCompare(b.error_code))
-  return { total_failed: reasons.reduce((sum, reason) => sum + reason.count, 0), reasons }
+  return {
+    total_failed: reasons.reduce((sum, reason) => sum + reason.count, 0),
+    total_unconfirmed: reasons.reduce((sum, reason) => sum + (isNotConfirmedCode(reason.error_code) ? reason.count : 0), 0),
+    reasons,
+  }
 }
 
 export function findCampaign(workspaceId: string, id: string): CampaignRecord | undefined {

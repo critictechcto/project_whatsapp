@@ -28,6 +28,17 @@ describe('describeDeliveryError', () => {
     expect(error.anchor).toBe('code-130472')
   })
 
+  it('says "Not confirmed" when Meta gave no clear answer, without an internal code', () => {
+    expect(describeDeliveryError('network_unknown', 'No clear answer from Meta; delivery is unknown.')).toEqual({
+      summary: "Not confirmed: Meta didn't confirm this message.",
+      action: 'It may or may not have arrived. Check before sending again.',
+      known: true,
+      notSent: true,
+      anchor: 'not-confirmed',
+    })
+    expect(describeDeliveryError('1', 'Invalid request or possible server error.').summary).toBe("Not confirmed: Meta didn't confirm this message.")
+  })
+
   it("falls back to Meta's message, then to a generic line, and links to the other-code section", () => {
     expect(describeDeliveryError('999999', 'Something odd happened')).toEqual({
       summary: 'Not delivered: Something odd happened',

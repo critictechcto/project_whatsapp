@@ -3,6 +3,7 @@ import { Contact, Download, FileText, Image as ImageIcon, MapPin, Mic, Play, Sho
 import { Link } from 'react-router'
 import { Spinner } from '../../../../components/app/Spinner'
 import { describeDeliveryError } from '../../../../components/app/whatsapp/deliveryError'
+import { isNotConfirmedCode } from '../../../../components/app/whatsapp/failureCodes'
 import { InteractiveMessagePreview } from '../../../../components/app/whatsapp/InteractiveMessagePreview'
 import { isInteractiveMessage, toOrderCart, type InteractiveMessage, type OrderCart, type ProductLookup } from '../../../../components/app/whatsapp/interactive'
 import { OrderCartPreview } from '../../../../components/app/whatsapp/OrderCartPreview'
@@ -369,6 +370,46 @@ function DeliveryFailure({ message }: { message: Message }) {
   )
 }
 
+/** Warning before a manual resend of a Not confirmed message: Meta may have delivered it already. */
+const NOT_CONFIRMED_RESEND_WARNING = 'This message may already have arrived. Sending again could send it twice.'
+
+/**
+ * "Retry as a new message" for a failed text. For a Not confirmed message (Meta gave no clear answer)
+ * it first shows a warning that it may arrive twice, and sends only after "Send again".
+ */
+function RetryAsNewMessage({ message, onRetry }: { message: Message; onRetry: (message: Message) => void }) {
+  const [confirming, setConfirming] = useState(false)
+  const link = 'font-medium underline-offset-2 hover:underline'
+  if (!confirming) {
+    const unconfirmed = isNotConfirmedCode(message.error_code)
+    return (
+      <button type="button" onClick={() => (unconfirmed ? setConfirming(true) : onRetry(message))} className={cn('mt-0.5', link)}>
+        Retry as a new message
+      </button>
+    )
+  }
+  return (
+    <div role="group" aria-label="Send this message again?" className="mt-1 rounded border border-signal/25 bg-card/70 px-2 py-1.5">
+      <p className="text-ink">{NOT_CONFIRMED_RESEND_WARNING}</p>
+      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+        <button
+          type="button"
+          onClick={() => {
+            setConfirming(false)
+            onRetry(message)
+          }}
+          className={cn('touch-target', link)}
+        >
+          Send again
+        </button>
+        <button type="button" onClick={() => setConfirming(false)} className={cn('touch-target text-ink-2', link)}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function OrderLink({ href }: { href: string }) {
   return (
     <Link
@@ -449,11 +490,7 @@ export const MessageBubble = memo(function MessageBubble({ message, replyTo, con
         message.status === 'failed' ? (
           <div className="border-t border-signal/15 bg-signal-soft/70 px-2.5 py-1.5 text-[12px] text-signal">
             <DeliveryFailure message={message} />
-            {onRetry && (
-              <button type="button" onClick={() => onRetry(message)} className="mt-0.5 font-medium underline-offset-2 hover:underline">
-                Retry as a new message
-              </button>
-            )}
+            {onRetry && <RetryAsNewMessage message={message} onRetry={onRetry} />}
           </div>
         ) : undefined
       }
