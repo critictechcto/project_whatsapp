@@ -35,8 +35,8 @@ export function useWorkspaceAlerts() {
 
 /**
  * Refetches alerts when something that changes them happens: a campaign pauses or finishes, or a
- * message fails (the API caches the workspace's alerts for 30 seconds) (Meta's payment or account problems show up as failed messages). Mounted once, in
- * the shell.
+ * message fails (Meta's payment or account problems show up as failed messages). The API caches
+ * the workspace's alerts for 30 seconds. Mounted once, in the shell.
  */
 export function useAlertsRefresh() {
   const { workspaceId } = useWorkspace()

@@ -8,7 +8,6 @@ import { useWorkspace } from '../../../../lib/workspace'
 import { useMetaSpend } from '../api'
 import { categoryLabel, formatNumber } from '../format'
 import { currentMonth, formatPlainDate, monthLabel, monthOptions, WHATSAPP_MANAGER_URL } from '../metaSpend'
-import { PaymentIssueBanner } from './PaymentIssueBanner'
 import { Panel, ReportError, ReportSkeleton } from './ReportStates'
 
 type MetaSpendNumber = Schemas['AnalyticsMetaSpendNumber']
@@ -102,8 +101,6 @@ export function MetaSpendReport({ month, onMonthChange }: { month: string; onMon
         <ReportError title="Couldn't load the Meta charges estimate" error={query.error} onRetry={() => void query.refetch()} />
       ) : (
         <>
-          {month === current && <PaymentIssueBanner active={report.payment_issue.active} failedLast7Days={report.payment_issue.failed_last_7_days} />}
-
           <div className="rounded-xl border border-line bg-card p-5">
             <p className="text-[13px] text-muted">Estimated total for {monthLabel(report.month)}</p>
             <p className="mt-1 font-display text-3xl font-semibold tracking-[-0.02em] text-ink tabular-nums">

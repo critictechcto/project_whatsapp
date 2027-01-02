@@ -55,7 +55,7 @@ describe('alert copy and marks', () => {
   it('words 130429 as Meta’s speed limit, never as payment', () => {
     const speed = mockAlert({ kind: 'campaign_speed_limit', level: 'attention', area: 'campaigns', code: '130429', count: 30, subject: { type: 'campaign', id: 'c1', name: 'Pongal wishes' } })
     const { body } = describeAlert(speed, owner)
-    expect(body).toMatch(/Meta said your number went over its sending speed \(30 messages\)/)
+    expect(body).toMatch(/Meta said your number reached its message speed limit \(30 messages\)/)
     expect(body).toMatch(/another app uses the number/)
     expect(body).not.toMatch(/pay/i)
   })
@@ -188,7 +188,7 @@ describe('campaign failure reasons', () => {
     const section = (await screen.findByRole('heading', { name: 'Why messages failed' }, slow)).closest('section')!
     const rows = await within(section).findAllByRole('listitem', undefined, slow)
     expect(rows.map((row) => row.querySelector('p')?.textContent)).toEqual(['12 failed:', '3 failed:', '2 failed:', '1 failed:'])
-    expect(rows[0]).toHaveTextContent('Meta said your number went over its sending speed')
+    expect(rows[0]).toHaveTextContent('Meta said your number reached its message speed limit (throughput)')
     expect(rows[0]).toHaveTextContent('Meta code 130429')
     expect(rows[1]).toHaveTextContent('Meta code 131042')
     expect(rows[3]).toHaveTextContent('Meta returned error 131999')

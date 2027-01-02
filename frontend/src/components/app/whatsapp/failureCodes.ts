@@ -221,7 +221,7 @@ export const failureCodes: readonly FailureCode[] = [
   {
     codes: ['130429'],
     anchor: 'code-130429',
-    reason: 'Meta said your number went over its sending speed',
+    reason: 'Meta said your number reached its message speed limit (throughput)',
     explanation: 'It can also happen when another app uses the number. Wait, test one message, then resend only to the failed contacts.',
   },
   // Request limits, not sending speed: 80007 the WhatsApp Business Account's, 4 the app's. 17, 32

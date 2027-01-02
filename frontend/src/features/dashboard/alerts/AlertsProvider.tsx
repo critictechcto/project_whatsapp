@@ -61,7 +61,7 @@ function AlertItem({ alert, onNavigate }: { alert: WorkspaceAlert; onNavigate: (
       <div className="flex items-start gap-2.5">
         <AlertIcon level={alert.level} className="mt-0.5" />
         <div className="min-w-0 flex-1">
-          <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-muted">{alert.setup ? 'Setup step' : levelLabels[alert.level]}</p>
+          <p className="font-mono text-[12px] uppercase tracking-[0.12em] text-muted">{alert.setup ? 'Setup step' : levelLabels[alert.level]}</p>
           <p className="mt-0.5 text-sm font-medium text-ink">{copy.title}</p>
           <p className="mt-1 text-[13px] leading-5 text-ink-2">{copy.body}</p>
           {copy.askAdmin && <p className="mt-1 text-[13px] leading-5 text-muted">{copy.askAdmin}</p>}

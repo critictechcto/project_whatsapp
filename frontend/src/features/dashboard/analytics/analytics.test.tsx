@@ -286,21 +286,15 @@ describe('Meta charges', () => {
     expect(await within(section).findByText(`Estimated total for ${previous.label}`, undefined, slow)).toBeInTheDocument()
   })
 
-  it('shows the payment banner in the Meta charges tab with a WhatsApp Manager link and no dismiss button', async () => {
+  it('shows a payment problem once, in the shell banner, also on the Meta charges tab', async () => {
     setMockMetaPaymentIssue(ids.sharmaSweets, 1)
     signIn()
-    // Other tabs rely on the shell's alert banner (alerts/AlertBanner) instead.
     renderDashboard(`${base}?tab=meta`)
-    const banner = await screen.findByRole('alert', {}, slow)
-    expect(banner).toHaveTextContent(
-      'Meta stopped delivering some messages because of a payment issue. Add or fix the payment method in WhatsApp Manager.',
-    )
-    expect(banner).toHaveTextContent('1 message failed for this reason in the last 7 days.')
-    const link = within(banner).getByRole('link', { name: /Open WhatsApp Manager/ })
-    expect(link).toHaveAttribute('href', 'https://business.facebook.com/wa/manage/')
-    expect(link).toHaveAttribute('target', '_blank')
-    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-    expect(within(banner).queryByRole('button')).not.toBeInTheDocument()
+    const banner = await screen.findByRole('region', { name: 'Workspace alert' }, slow)
+    expect(banner).toHaveTextContent("Meta can't take payment for your WhatsApp account.")
+    expect(within(banner).getByRole('link', { name: /Fix payment/ })).toHaveAttribute('href', 'https://upchatz.com/help/meta-payment-method/')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Meta charges' }, slow)).toBeInTheDocument()
+    expect(screen.queryByText(/Meta stopped delivering some messages/)).not.toBeInTheDocument()
   })
 
   it('shows Meta charges below the upgrade panel on a plan without analytics', async () => {

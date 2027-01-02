@@ -455,7 +455,7 @@ export const failureSections: FailureSection[] = [
   {
     anchor: 'code-130429',
     group: 'meta-problem',
-    means: 'Meta said your number went over its sending speed, the number of messages it can handle each second.',
+    means: 'Meta said your number reached its message speed limit (throughput): the number of messages it can handle each second.',
     why: 'Under Meta’s current rules, a number can handle up to 80 messages a second, or 20 if it is also used in the WhatsApp Business app, and messages customers send you count too. It can also happen when another app or tool sends from the same number at the same time. UpChatz tries each message again a few times, over about two and a half minutes, before it marks it as failed.',
     todo: 'Wait a while and check that no other app is sending from this number. Send one test message, for example from the inbox. If it goes through, send again only to the contacts who didn’t get it: on the campaign page, choose Failed in the recipients list to see who they are, then create a new campaign and add them under Individual contacts.',
     resend: { answer: 'wait', text: 'Yes, after a wait, and only to the contacts whose message failed.' },

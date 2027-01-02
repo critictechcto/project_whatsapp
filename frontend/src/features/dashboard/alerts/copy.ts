@@ -142,8 +142,8 @@ export function describeAlert(alert: WorkspaceAlert, context: AlertCopyContext):
         }
       case 'campaign_speed_limit':
         return {
-          title: 'Meta’s sending speed limit',
-          body: `While sending ${campaign}, Meta said your number went over its sending speed (${count(alert.count, 'message', 'messages')}). It can also happen when another app uses the number. Wait, test one message, then resend only to the failed contacts.`,
+          title: 'Meta’s message speed limit',
+          body: `While sending ${campaign}, Meta said your number reached its message speed limit (${count(alert.count, 'message', 'messages')}). It can also happen when another app uses the number. Wait, test one message, then resend only to the failed contacts.`,
           action: { label: 'Open campaign', to: `campaigns/${alert.subject?.id ?? ''}` },
         }
       case 'campaign_failures':

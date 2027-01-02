@@ -120,6 +120,9 @@ function FailureGroupRow({
         </p>
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
           <FailureHelpLink code={group.codes[0].error_code} reason={label} />
+          {group.codes.some((reason) => !reason.error_code) && (
+            <span className="text-[12px] text-muted">Without a code these can’t be listed on their own: choose Failed in the recipients list.</span>
+          )}
           {group.codes
             .filter((reason) => reason.error_code)
             .map((reason) => {
