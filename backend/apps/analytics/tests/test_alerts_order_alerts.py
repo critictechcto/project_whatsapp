@@ -149,15 +149,18 @@ def test_failures_older_than_48_hours_do_not_count(client, recipient):
     assert only(get_alerts(client))["count"] == 1
 
 
-def test_clears_once_the_window_passes_the_newest_failure(client, recipient, time_machine):
+def test_clears_once_the_window_passes_the_newest_failure(
+    client, auth_client, recipient, time_machine
+):
     alert_message(recipient, "network_unknown", hours_ago=1)
     assert KIND in kinds(get_alerts(client))
 
+    # A fresh sign-in after each jump: an access token from the frozen start has expired by then.
     time_machine.move_to(NOW + timedelta(hours=46), tick=False)
-    assert KIND in kinds(get_alerts(client))
+    assert KIND in kinds(get_alerts(auth_client()))
 
     time_machine.move_to(NOW + timedelta(hours=47, minutes=1), tick=False)
-    assert KIND not in kinds(get_alerts(client))
+    assert KIND not in kinds(get_alerts(auth_client()))
 
 
 def test_clears_when_seen_per_member_until_a_new_failure(client, auth_client, recipient):
