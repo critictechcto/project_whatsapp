@@ -51,6 +51,14 @@ describe('the failed-message guide, split by cause', () => {
     expect(main).toHaveTextContent(/Under Meta’s current pricing, Meta charges for messages that are delivered/)
   })
 
+  it('puts each card’s group heading on its own page only', () => {
+    const pageSlugs = Object.values(FAILURE_PAGES)
+    for (const section of failureSections) {
+      const withGroup = pageSlugs.filter((slug) => guideBySlug(slug)!.headings.some((heading) => heading.id === section.group))
+      expect(withGroup, section.anchor).toEqual([pageOf(section)])
+    }
+  })
+
   it('shows every card on the page of its cause, with an anchor for each of Meta’s codes', async () => {
     const pages = childGuides(FAILURE_GUIDE_SLUG)
     expect(pages.map((page) => page.slug)).toEqual(Object.values(FAILURE_PAGES).filter((slug) => slug !== FAILURE_GUIDE_SLUG))
@@ -62,7 +70,11 @@ describe('the failed-message guide, split by cause', () => {
         expect(document.getElementById(section.anchor), section.anchor).not.toBeNull()
         for (const code of metaCodesOf(section.anchor)) expect(document.getElementById(`code-${code}`), code).not.toBeNull()
       }
-      expect(within(screen.getByRole('main')).getByRole('link', { name: 'Find your code' })).toHaveAttribute(
+      // No card renders on the wrong page.
+      for (const other of failureSections.filter((section) => pageOf(section) !== page.slug)) {
+        expect(document.getElementById(other.anchor), `${other.anchor} on ${page.slug}`).toBeNull()
+      }
+      expect(within(screen.getByRole('main')).getByRole('link', { name: 'the list of all codes' })).toHaveAttribute(
         'href',
         helpHref(FAILURE_GUIDE_SLUG, 'find-your-code'),
       )

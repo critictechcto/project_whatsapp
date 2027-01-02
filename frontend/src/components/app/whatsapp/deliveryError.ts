@@ -1,7 +1,7 @@
 /**
  * Plain-language copy for a failed outbound message (`Message.error_code`): Meta's Cloud API error
  * codes and UpChatz's own codes, from the shared list in `failureCodes.ts`. Anything unknown falls
- * back to Meta's own message, and links to the help guide's "Another code" section.
+ * back to Meta's own message, and links to the help guide's "Another code" section on its overview.
  */
 import { failureCodeInfo, failureHelpAnchor, failureSummary } from './failureCodes'
 
@@ -13,7 +13,10 @@ export type DeliveryError = {
   known: boolean
   /** True when UpChatz stopped the message itself (no WhatsApp/Meta error code to show). */
   notSent?: boolean
-  /** Section of /help/message-not-delivered/ that explains the code. */
+  /**
+   * Section of the failed-message guide that explains the code, on the page `failureHelpSlug(code)` names
+   * (the page of its cause, such as /help/failed-customer-number/, or the overview for codes not listed).
+   */
   anchor: string
 }
 

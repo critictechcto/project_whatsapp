@@ -12,7 +12,7 @@ export default function FailedStoppedByUpchatz() {
         Find the reason shown under your message to see what it means, whether you can send it again and who can fix
         it. Another reason, or how to send a message again? See{' '}
         <GuideLink slug={FAILURE_GUIDE_SLUG} hash="find-your-code">
-          Find your code
+          the list of all codes
         </GuideLink>
         .
       </p>
