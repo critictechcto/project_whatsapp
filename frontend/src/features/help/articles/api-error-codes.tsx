@@ -257,7 +257,7 @@ const explanations: Record<DeveloperApiErrorCode, Explanation> = {
         <GuideLink slug="api-activity-and-limits" hash="limits">
           the limits
         </GuideLink>
-        .
+        . <Mono>ip</Mono>: too many wrong keys from one address.
       </>
     ),
   },
