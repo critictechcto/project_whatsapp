@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * Active workspace alerts
-         * @description Problems UpChatz already knows about, most important first: computed on each request from stored state, with no Meta calls, so each one clears itself once resolved. Readable by every member on any plan; campaign alerts need the `campaigns` feature. Alerts with a `seen_key` last until the member opens their page.
+         * @description Problems UpChatz already knows about, most important first: computed on each request from stored state, with no Meta calls, so each one clears itself once resolved. Readable by every member on any plan; campaign alerts need the `campaigns` feature, store, catalog and order-alert alerts the `commerce` feature. Alerts with a `seen_key` last until the member opens their page.
          */
         get: operations["analytics_alerts_retrieve"];
         put?: never;
@@ -2745,6 +2745,7 @@ export interface components {
              *     * `billing` - billing
              *     * `store` - store
              *     * `catalog` - catalog
+             *     * `orders` - orders
              *     * `account` - account
              */
             area: components["schemas"]["AlertAreaEnum"];
@@ -2778,10 +2779,11 @@ export interface components {
          *     * `billing` - billing
          *     * `store` - store
          *     * `catalog` - catalog
+         *     * `orders` - orders
          *     * `account` - account
          * @enum {string}
          */
-        AlertAreaEnum: "whatsapp" | "campaigns" | "templates" | "billing" | "store" | "catalog" | "account";
+        AlertAreaEnum: "whatsapp" | "campaigns" | "templates" | "billing" | "store" | "catalog" | "orders" | "account";
         /**
          * @description * `new_order` - new_order
          *     * `new_booking` - new_booking
@@ -2808,6 +2810,7 @@ export interface components {
          *     * `template_paused` - template_paused
          *     * `store_payment_invalid` - store_payment_invalid
          *     * `catalog_problem` - catalog_problem
+         *     * `order_alert_unsent` - order_alert_unsent
          *     * `quality_low` - quality_low
          *     * `display_name_declined` - display_name_declined
          *     * `trial_ending` - trial_ending
@@ -2819,7 +2822,7 @@ export interface components {
          *     * `whatsapp_not_connected` - whatsapp_not_connected
          * @enum {string}
          */
-        AlertKindEnum: "plan_ended" | "meta_payment" | "access_lost" | "account_restricted" | "whatsapp_setup_failed" | "number_not_registered" | "display_name_not_approved" | "campaign_paused" | "email_not_verified" | "trial_not_started" | "autopay_failed" | "number_limited" | "template_category_limit" | "template_disabled" | "template_paused" | "store_payment_invalid" | "catalog_problem" | "quality_low" | "display_name_declined" | "trial_ending" | "plan_ending" | "campaign_speed_limit" | "campaign_failures" | "template_rejected" | "quality_medium" | "whatsapp_not_connected";
+        AlertKindEnum: "plan_ended" | "meta_payment" | "access_lost" | "account_restricted" | "whatsapp_setup_failed" | "number_not_registered" | "display_name_not_approved" | "campaign_paused" | "email_not_verified" | "trial_not_started" | "autopay_failed" | "number_limited" | "template_category_limit" | "template_disabled" | "template_paused" | "store_payment_invalid" | "catalog_problem" | "order_alert_unsent" | "quality_low" | "display_name_declined" | "trial_ending" | "plan_ending" | "campaign_speed_limit" | "campaign_failures" | "template_rejected" | "quality_medium" | "whatsapp_not_connected";
         /**
          * @description * `urgent` - urgent
          *     * `attention` - attention

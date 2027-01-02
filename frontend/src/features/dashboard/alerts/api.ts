@@ -93,10 +93,22 @@ export function useMarkAlertSeen() {
 
 /** Posts the seen key of the alert about `subjectId` once, when this page opens with one. */
 export function useSeenOnOpen(subjectId: string) {
+  useSeenOnOpenWhere((alert) => alert.subject?.id === subjectId)
+}
+
+/**
+ * Posts the seen key of the alert of `kind` once, when this page opens with one: for alerts without
+ * a subject, such as order alerts that didn't reach the seller's WhatsApp (cleared by opening Orders).
+ */
+export function useSeenKindOnOpen(kind: AlertKind) {
+  useSeenOnOpenWhere((alert) => alert.kind === kind)
+}
+
+function useSeenOnOpenWhere(match: (alert: WorkspaceAlert) => boolean) {
   const alerts = useWorkspaceAlerts()
   const mark = useMarkAlertSeen()
   const sent = useRef(new Set<string>())
-  const key = alerts.data?.alerts.find((alert) => alert.seen_key && alert.subject?.id === subjectId)?.seen_key
+  const key = alerts.data?.alerts.find((alert) => alert.seen_key && match(alert))?.seen_key
   const { mutate } = mark
   useEffect(() => {
     if (!key || sent.current.has(key)) return

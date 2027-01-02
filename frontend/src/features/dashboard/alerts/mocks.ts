@@ -16,7 +16,9 @@ type Alerts = Schemas['Alerts']
  * mock's subscription, the member's email, and the payment issue hook of the Meta charges mock
  * (`setMockMetaPaymentIssue`). Sharma Sweets starts with its two paused campaigns and a finished one
  * with many failures; Kaveri Dental Clinic has no number connected yet. Template, store and catalog
- * alerts aren't mocked (their seeds have no dates or usage to work them out from).
+ * alerts aren't mocked (their seeds have no dates or usage to work them out from); order alerts that
+ * didn't reach the seller's WhatsApp show only when a test or the demo sets them
+ * (`setMockOrderAlertFailures`).
  */
 
 const MANY_FAILURES_MIN = 10
@@ -42,6 +44,7 @@ const kindOrder: Alert['kind'][] = [
   'template_paused',
   'store_payment_invalid',
   'catalog_problem',
+  'order_alert_unsent',
   'quality_low',
   'display_name_declined',
   'trial_ending',
@@ -55,13 +58,48 @@ const kindOrder: Alert['kind'][] = [
 
 let snapshot: unknown = null
 let seen = new Set<string>()
+let orderAlertFailures = new Map<string, MockOrderAlertFailures>()
+let failureSerial = 0
 
-function seenKeys(): Set<string> {
+/** Order alerts that didn't reach the seller's WhatsApp in the last 48 hours (`order_alert_unsent`). */
+export type MockOrderAlertFailures = {
+  count: number
+  /** `network_unknown` when Meta may have delivered one; otherwise Meta's code or `expired`. */
+  code: string
+  since: string
+  /** The newest failure, named by the alert's seen key. */
+  newestId: string
+}
+
+function reset() {
   if (snapshot !== db.users) {
     snapshot = db.users
     seen = new Set()
+    orderAlertFailures = new Map()
   }
+}
+
+function seenKeys(): Set<string> {
+  reset()
   return seen
+}
+
+/**
+ * Test and demo hook: order alerts to the seller's WhatsApp that failed recently. Each call is a new
+ * newest failure (a new seen key), so the alert shows again for members who had opened Orders.
+ */
+export function setMockOrderAlertFailures(workspaceId: string, failures: { count: number; code: string } | null) {
+  reset()
+  if (!failures || failures.count <= 0) {
+    orderAlertFailures.delete(workspaceId)
+    return
+  }
+  failureSerial += 1
+  orderAlertFailures.set(workspaceId, {
+    ...failures,
+    since: new Date().toISOString(),
+    newestId: `00000000-0000-4000-8000-${failureSerial.toString(16).padStart(12, '0')}`,
+  })
 }
 
 export function mockAlert(fields: Pick<Alert, 'kind' | 'level' | 'area'> & Partial<Alert>): Alert {
@@ -144,6 +182,25 @@ export function mockAlerts(workspaceId: string, userId: string): Alerts {
     }
   }
 
+  // Order alerts that didn't reach the seller's WhatsApp (`setMockOrderAlertFailures`), with commerce.
+  reset()
+  const orderFailures = orderAlertFailures.get(workspaceId)
+  const orderSeenKey = orderFailures ? `order_alert_unsent:${orderFailures.newestId}` : ''
+  if (orderFailures && mockHasFeature(workspaceId, 'commerce') && !seenKeys().has(`${workspaceId}:${userId}:${orderSeenKey}`)) {
+    alerts.push(
+      mockAlert({
+        kind: 'order_alert_unsent',
+        level: 'attention',
+        area: 'orders',
+        code: orderFailures.code,
+        count: orderFailures.count,
+        since: orderFailures.since,
+        action_role: 'viewer',
+        seen_key: orderSeenKey,
+      }),
+    )
+  }
+
   // Like the API: a campaign paused by Meta's payment problem joins the payment alert.
   const paymentAlert = alerts.find((alert) => alert.kind === 'meta_payment')
   const folded = alerts.filter((alert) => {
@@ -171,7 +228,7 @@ export const handlers: AreaMockHandlers = [
     if (ctx instanceof Response) return response.untyped(ctx)
     const body = (await request.json().catch(() => null)) as { key?: unknown } | null
     const key = typeof body?.key === 'string' ? body.key : ''
-    if (!/^(campaign_failures|template_rejected):[0-9a-f-]{1,64}$/.test(key)) return response.untyped(validationError({ key: ['Use the seen_key of an alert.'] }))
+    if (!/^(campaign_failures|template_rejected|order_alert_unsent):[0-9a-f-]{1,64}$/.test(key)) return response.untyped(validationError({ key: ['Use the seen_key of an alert.'] }))
     seenKeys().add(`${ctx.workspace.id}:${ctx.user.id}:${key}`)
     return response(204).empty()
   }),

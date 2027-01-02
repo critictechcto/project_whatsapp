@@ -47,6 +47,7 @@ export const areaNavItem: Partial<Record<AlertArea, string>> = {
   billing: 'billing',
   store: 'store',
   catalog: 'catalog',
+  orders: 'orders',
 }
 
 /** Alerts that stop everything until they are fixed: the banner offers no "hide" for them. */
@@ -251,6 +252,21 @@ export function describeAlert(alert: WorkspaceAlert, context: AlertCopyContext):
               : `Meta reported a problem with the catalog ${quoted(name)}, so products may not sync.`,
           action: { label: 'Open catalog', to: 'catalog/whatsapp' },
         }
+      case 'order_alert_unsent': {
+        const alertCount = count(alert.count, 'order alert', 'order alerts')
+        // `network_unknown`: Meta gave no clear answer, so the alert may have been delivered.
+        const unsure = alert.code === 'network_unknown'
+        const one = alert.count === 1
+        return {
+          title: unsure
+            ? `${one ? 'An order alert' : 'Order alerts'} may not have reached you`
+            : `${one ? 'Order alert' : 'Order alerts'} not sent`,
+          body: unsure
+            ? `${alertCount} may not have reached your WhatsApp. Check Orders.`
+            : `${alertCount} ${one ? "wasn't" : "weren't"} sent to your WhatsApp. Check Orders.`,
+          action: { label: 'Check orders', to: 'orders' },
+        }
+      }
       case 'whatsapp_not_connected':
         return {
           title: 'Connect your WhatsApp number',

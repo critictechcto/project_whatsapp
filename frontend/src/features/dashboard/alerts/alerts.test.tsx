@@ -13,7 +13,7 @@ import { resetNavSections } from '../shell/navSections'
 import { ALERTS_HIDDEN_KEY, hideBannerAlerts, resetHiddenBanners } from './alertsContext'
 import { describeAlert, isBannerAlert, unhideableKinds } from './copy'
 import { combineMarks, markDescription, navMarks } from './marks'
-import { mockAlert, mockAlerts } from './mocks'
+import { mockAlert, mockAlerts, setMockOrderAlertFailures } from './mocks'
 
 const sharma = `/app/w/${ids.sharmaSweets}`
 const kaveri = `/app/w/${ids.kaveriClinic}`
@@ -302,6 +302,73 @@ describe('banners that moved into the alerts', () => {
 
   it('never offers to hide the trial or plan gate', () => {
     expect([...unhideableKinds].sort()).toEqual(['plan_ended', 'trial_not_started'])
+  })
+})
+
+describe('order alerts that didn’t reach the seller', () => {
+  const owner = { accountCount: 1, can: () => true }
+  const unsent = (count: number, code: string) =>
+    mockAlert({ kind: 'order_alert_unsent', level: 'attention', area: 'orders', code, count, action_role: 'viewer', seen_key: 'order_alert_unsent:00000000-0000-4000-8000-000000000001' })
+  const kindsFor = (userId: string) => mockAlerts(ids.sharmaSweets, userId).alerts.map((alert) => alert.kind)
+
+  it('says alerts with no clear answer from Meta may not have reached WhatsApp', () => {
+    expect(describeAlert(unsent(3, 'network_unknown'), owner)).toMatchObject({
+      body: '3 order alerts may not have reached your WhatsApp. Check Orders.',
+      action: { label: 'Check orders', to: 'orders' },
+    })
+    expect(describeAlert(unsent(1, 'network_unknown'), owner).body).toBe('1 order alert may not have reached your WhatsApp. Check Orders.')
+  })
+
+  it('says other failures weren’t sent, in the singular and the plural', () => {
+    expect(describeAlert(unsent(2, '131026'), owner).body).toBe("2 order alerts weren't sent to your WhatsApp. Check Orders.")
+    expect(describeAlert(unsent(1, 'expired'), owner).body).toBe("1 order alert wasn't sent to your WhatsApp. Check Orders.")
+  })
+
+  it('keeps the Orders link for every member', () => {
+    const viewer = { accountCount: 1, can: (role: string) => role === 'viewer' }
+    const copy = describeAlert(unsent(2, '131026'), viewer)
+    expect(copy.action).toEqual({ label: 'Check orders', to: 'orders' })
+    expect(copy.askAdmin).toBeUndefined()
+  })
+
+  it('marks Orders, not Store', () => {
+    const marks = navMarks([unsent(2, '131026')], new Set(['orders', 'store']))
+    expect(marks.get('orders')).toEqual({ level: 'attention', count: 1 })
+    expect(marks.has('store')).toBe(false)
+  })
+
+  it('marks E-commerce and Orders in the nav, and links the alert to Orders', async () => {
+    setMockOrderAlertFailures(ids.sharmaSweets, { count: 2, code: 'network_unknown' })
+    signIn()
+    const { user } = renderDashboard(sharma)
+    const nav = await findNav()
+
+    const commerce = within(nav).getByRole('button', { name: 'E-commerce' })
+    if (commerce.getAttribute('aria-expanded') === 'true') await user.click(commerce)
+    await waitFor(() => expect(commerce).toHaveAccessibleDescription('1 alert that needs attention'), slow)
+    await user.click(commerce)
+    expect(within(nav).getByRole('link', { name: 'Orders' })).toHaveAccessibleDescription('1 alert that needs attention')
+    expect(within(nav).getByRole('link', { name: 'Store' })).not.toHaveAttribute('aria-describedby')
+    // Attention without a setup step: listed, not a banner.
+    expect(screen.queryByRole('region', { name: 'Workspace alert' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Workspace alerts/ }))
+    const dialog = await findDialog({ name: 'Workspace alerts' })
+    expect(dialog).toHaveTextContent('2 order alerts may not have reached your WhatsApp. Check Orders.')
+    expect(within(dialog).getByRole('link', { name: 'Check orders' })).toHaveAttribute('href', `${sharma}/orders`)
+  })
+
+  it('opening Orders clears it for this member until a newer failure', async () => {
+    setMockOrderAlertFailures(ids.sharmaSweets, { count: 1, code: '131026' })
+    expect(kindsFor(ids.demoUser)).toContain('order_alert_unsent')
+    signIn()
+    renderDashboard(`${sharma}/orders`)
+
+    await waitFor(() => expect(kindsFor(ids.demoUser)).not.toContain('order_alert_unsent'), slow)
+    expect(kindsFor(ids.priya)).toContain('order_alert_unsent')
+    // A newer failure has a new seen key, so it shows again.
+    setMockOrderAlertFailures(ids.sharmaSweets, { count: 2, code: '131026' })
+    expect(kindsFor(ids.demoUser)).toContain('order_alert_unsent')
   })
 })
 

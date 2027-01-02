@@ -6,6 +6,7 @@ import { Button, EmptyState, PageHeader, Table, Tabs, type Column } from '../../
 import { formatDateTime } from '../../../lib/datetime'
 import { formatPaise } from '../../../lib/money'
 import { useWorkspace } from '../../../lib/workspace'
+import { useSeenKindOnOpen } from '../alerts/api'
 import { useNewOrderAlerts, useOrders, useOrderSummary, useOrderUpdates, wantsNewTime, type OrderListItem } from './api'
 import { OrderFiltersBar } from './components/OrderFiltersBar'
 import { KindBadge, OrderStatusBadge, PaymentBadge } from './components/OrderBadges'
@@ -25,6 +26,8 @@ export function OrdersPage() {
   const base = `/app/w/${workspaceId}/orders`
 
   useNewOrderAlerts(workspaceId)
+  // Opening Orders is what the "order alerts not sent" alert asks for.
+  useSeenKindOnOpen('order_alert_unsent')
   useOrderUpdates(workspaceId)
 
   const tabs = orderTabs.map((tab) =>

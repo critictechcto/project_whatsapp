@@ -10,6 +10,7 @@ import { Button, Checkbox, Dialog, EmptyState, Field, Input, StatusBadge, Table,
 import { formatDateTime, formatRelative } from '../../../lib/datetime'
 import { useRealtimeEvent } from '../../../lib/realtime/hooks'
 import { useWorkspace } from '../../../lib/workspace'
+import { useSeenKindOnOpen } from '../alerts/api'
 import { ConfirmDialog } from '../settings/ui/ConfirmDialog'
 import { Notice } from '../settings/ui/Notice'
 import { SectionCard } from '../settings/ui/SectionCard'
@@ -53,6 +54,8 @@ export function AlertsPage() {
   const recipients = useAlertRecipients(workspaceId)
   const [dialog, setDialog] = useState<{ mode: 'add' } | { mode: 'edit'; recipient: AlertRecipient } | null>(null)
   const [removing, setRemoving] = useState<AlertRecipient | null>(null)
+  // The numbers that get order alerts are set here: opening it also clears "order alerts not sent".
+  useSeenKindOnOpen('order_alert_unsent')
 
   const refresh = () =>
     Promise.all([
