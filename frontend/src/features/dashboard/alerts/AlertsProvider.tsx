@@ -90,8 +90,11 @@ function AlertItem({ alert, onNavigate }: { alert: WorkspaceAlert; onNavigate: (
               ))}
             </ul>
           )}
-          {(special || copy.action) && (
-            <div className="mt-2.5">{special ?? (copy.action && <AlertActionLink action={copy.action} onNavigate={onNavigate} />)}</div>
+          {(special || copy.action || copy.adminAction) && (
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              {special ?? (copy.action && <AlertActionLink action={copy.action} onNavigate={onNavigate} />)}
+              {copy.adminAction && <AlertActionLink action={copy.adminAction} onNavigate={onNavigate} />}
+            </div>
           )}
         </div>
       </div>

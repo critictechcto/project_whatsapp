@@ -256,7 +256,7 @@ def test_no_failures_cost_one_query(client, recipient):
         get_alerts(client)
 
     # The aggregate always runs; the newest row and the seen keys only when there is a failure.
-    assert len(some.captured_queries) - len(none.captured_queries) <= 2
+    assert len(some.captured_queries) - len(none.captured_queries) == 2
 
 
 def test_the_cache_key_carries_the_new_version(client, workspace, recipient, settings):

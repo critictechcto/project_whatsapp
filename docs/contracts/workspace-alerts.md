@@ -73,7 +73,7 @@ email are read on every request.
 | `template_disabled` / `template_paused` | attention | a template Meta disabled or paused that a draft/scheduled/running/paused campaign (with `campaigns`), an active automation rule (keyword rules only with `keyword_automations`) or an active flow's published graph (with `chatbot_flows`) still sends; `count` = how many; listed before rejected ones within the limit of 20 |
 | `store_payment_invalid` | attention | the store's `PaymentAccount.status = invalid` (the gateway rejected the keys); `code` = provider; needs `commerce` |
 | `catalog_problem` | attention | `MetaCatalog.status` `permissions_missing` or `error`; `code` = that status; area `catalog`; needs `commerce` |
-| `order_alert_unsent` | attention | order alerts to the seller's WhatsApp (see "Order alerts not sent" below); area `orders`; every member acts (`viewer`); needs `commerce` |
+| `order_alert_unsent` | attention | order alerts to the seller's WhatsApp (see "Order alerts not sent" below); area `orders`; every member acts (`viewer`), owners and admins also get "Check alert numbers"; needs `commerce` |
 | `trial_ending` | attention | trialing and `trial_ends_at` within 3 days; owner acts |
 | `plan_ending` | attention | active, prepaid or cancelling at period end, and `current_period_end` within 3 days; owner acts |
 | `template_rejected` | attention | a template Meta rejected in the last 14 days, until the member opens it (`seen_key template_rejected:<id>`) |
@@ -107,7 +107,11 @@ verification and command-reply messages, and rows still `queued`/`sending` or se
   dashboard says "N order alerts may not have reached your WhatsApp. Check Orders." for
   `network_unknown` and "N order alerts weren't sent to your WhatsApp. Check Orders." otherwise
   (singular for 1), with "Check orders" linking to Orders. The mark is on Orders (readable by every
-  member), so `action_role` is `viewer`.
+  member), so `action_role` is `viewer`. Owners and admins also get "Check alert numbers" linking to
+  Store > Alerts (`store/alerts`), where alerts that keep failing are fixed: a second action the
+  dashboard adds for this kind only (`adminAction` in `alerts/copy.ts`, shown when the member
+  `can('admin')`); the API has one `action_role` per alert and is unchanged. Agents and viewers see
+  only "Check orders". It shows only while the alert does; visibility and clearing are unchanged.
 - `seen_key` = `order_alert_unsent:<newest failure's id>`. Opening Orders or Store > Alerts posts it,
   so it stops showing for that member; a newer failure has a new key and brings it back (with every
   failure of the window in `count`). It also clears for everyone once the newest failure is older

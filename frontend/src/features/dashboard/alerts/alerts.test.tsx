@@ -331,6 +331,35 @@ describe('order alerts that didn’t reach the seller', () => {
     expect(copy.askAdmin).toBeUndefined()
   })
 
+  it('adds "Check alert numbers" for owners and admins only', () => {
+    const ranks = ['viewer', 'agent', 'admin', 'owner']
+    const as = (role: string) => ({ accountCount: 1, can: (needed: string) => ranks.indexOf(role) >= ranks.indexOf(needed) })
+    for (const role of ['admin', 'owner']) {
+      const copy = describeAlert(unsent(2, 'network_unknown'), as(role))
+      expect(copy.action).toEqual({ label: 'Check orders', to: 'orders' })
+      expect(copy.adminAction).toEqual({ label: 'Check alert numbers', to: 'store/alerts' })
+    }
+    for (const role of ['viewer', 'agent']) {
+      const copy = describeAlert(unsent(2, 'network_unknown'), as(role))
+      expect(copy.action).toEqual({ label: 'Check orders', to: 'orders' })
+      expect(copy.adminAction).toBeUndefined()
+    }
+  })
+
+  it('shows an agent only "Check orders" in the alerts list', async () => {
+    setMockOrderAlertFailures(ids.sharmaSweets, { count: 1, code: '131026' })
+    setRole('agent')
+    signIn()
+    const { user } = renderDashboard(sharma)
+    await findNav()
+
+    await user.click(await screen.findByRole('button', { name: /Workspace alerts/ }, slow))
+    const dialog = await findDialog({ name: 'Workspace alerts' })
+    await within(dialog).findByText("1 order alert wasn't sent to your WhatsApp. Check Orders.", undefined, slow)
+    expect(within(dialog).getByRole('link', { name: 'Check orders' })).toHaveAttribute('href', `${sharma}/orders`)
+    expect(within(dialog).queryByRole('link', { name: 'Check alert numbers' })).not.toBeInTheDocument()
+  })
+
   it('marks Orders, not Store', () => {
     const marks = navMarks([unsent(2, '131026')], new Set(['orders', 'store']))
     expect(marks.get('orders')).toEqual({ level: 'attention', count: 1 })
@@ -356,6 +385,8 @@ describe('order alerts that didn’t reach the seller', () => {
     const dialog = await findDialog({ name: 'Workspace alerts' })
     expect(dialog).toHaveTextContent('2 order alerts may not have reached your WhatsApp. Check Orders.')
     expect(within(dialog).getByRole('link', { name: 'Check orders' })).toHaveAttribute('href', `${sharma}/orders`)
+    // The demo member owns the workspace: the alert numbers are theirs to check.
+    expect(within(dialog).getByRole('link', { name: 'Check alert numbers' })).toHaveAttribute('href', `${sharma}/store/alerts`)
   })
 
   it('opening Orders clears it for this member until a newer failure', async () => {

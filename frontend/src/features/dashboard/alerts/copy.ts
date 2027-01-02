@@ -21,6 +21,8 @@ export type AlertCopy = {
   /** Null when the member can't act on it: `askAdmin` says who can. */
   action: AlertAction | null
   askAdmin?: string
+  /** A second page for owners and admins only (the alerts list shows it next to `action`). */
+  adminAction?: AlertAction
 }
 
 export type AlertCopyContext = {
@@ -265,6 +267,8 @@ export function describeAlert(alert: WorkspaceAlert, context: AlertCopyContext):
             ? `${alertCount} may not have reached your WhatsApp. Check Orders.`
             : `${alertCount} ${one ? "wasn't" : "weren't"} sent to your WhatsApp. Check Orders.`,
           action: { label: 'Check orders', to: 'orders' },
+          // Alerts that keep failing are fixed on the numbers that get them (Store > Alerts, admins).
+          ...(context.can('admin') ? { adminAction: { label: 'Check alert numbers', to: 'store/alerts' } } : {}),
         }
       }
       case 'whatsapp_not_connected':
