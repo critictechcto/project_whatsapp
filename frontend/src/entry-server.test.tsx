@@ -2,7 +2,10 @@ import { act, StrictMode } from 'react'
 import { hydrateRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+import { helpHref } from './config/site'
 import { extraPages, render } from './entry-server'
+import { HELP_MENU_STORAGE_KEY, resetTopicMenuState } from './features/help/components/topicMenuState'
+import { helpGuides, helpTopics } from './features/help/registry'
 
 function mockReducedMotion(reduce: boolean) {
   vi.spyOn(window, 'matchMedia').mockImplementation(
@@ -172,5 +175,68 @@ describe('help centre prerender', () => {
     expect(errors).toEqual([])
     expect(container.querySelector('h1')).toBe(heading)
     expect(container.textContent).toContain(text)
+  })
+
+  /** The titles of the open sections of a page's first topic menu (the wide sidebar). */
+  function openSections(root: ParentNode) {
+    const menu = root.querySelector('nav[aria-label="Help topics"]')!
+    return [...menu.querySelectorAll('details')].filter((details) => details.open).map((details) => details.querySelector('summary')!.textContent)
+  }
+
+  it('prerenders every guide link in the folded menu, with only the current page’s section open', async () => {
+    mockReducedMotion(false)
+    const markup = await render(`${base}help/api-error-codes/`)
+    const page = new DOMParser().parseFromString(markup, 'text/html')
+    const menu = page.querySelector('nav[aria-label="Help topics"]')!
+    // Folded sections keep their links in the markup, for search engines and readers without JavaScript.
+    const hrefs = [...menu.querySelectorAll('a[href]')].map((link) => link.getAttribute('href'))
+    for (const guide of helpGuides) expect(hrefs, guide.slug).toContain(helpHref(guide.slug))
+    expect(menu.querySelectorAll('details')).toHaveLength(helpTopics.length)
+    expect(openSections(page)).toEqual(['Developer API'])
+    expect(menu.querySelector('[aria-current="page"]')).toHaveAttribute('href', helpHref('api-error-codes'))
+  })
+
+  it('hydrates a help page without mismatches when the reader opened sections earlier, then applies them', async () => {
+    mockReducedMotion(false)
+    const path = `${base}help/api-send-message/`
+    const markup = await render(path)
+    resetTopicMenuState()
+    window.sessionStorage.setItem(HELP_MENU_STORAGE_KEY, JSON.stringify({ 'get-started': true, payments: true, 'developer-api': false }))
+
+    container = document.createElement('div')
+    container.innerHTML = markup
+    document.body.append(container)
+    const heading = container.querySelector('h1')
+    expect(openSections(container)).toEqual(['Developer API'])
+
+    const errors: unknown[] = []
+    const consoleError = vi.spyOn(console, 'error').mockImplementation((...args) => {
+      if (!String(args[0]).startsWith('Detected multiple renderers concurrently rendering the same context provider')) errors.push(args)
+    })
+    try {
+      await act(async () => {
+        root = hydrateRoot(
+          container!,
+          <StrictMode>
+            <App path={path} />
+          </StrictMode>,
+          { onRecoverableError: (error) => errors.push(error) },
+        )
+      })
+      await vi.waitFor(() => {
+        const box = container!.querySelector<HTMLInputElement>('input[role="combobox"]')
+        expect(box && Object.keys(box).some((key) => key.startsWith('__reactProps'))).toBe(true)
+      })
+      await act(async () => {})
+    } finally {
+      consoleError.mockRestore()
+      window.sessionStorage.removeItem(HELP_MENU_STORAGE_KEY)
+      resetTopicMenuState()
+    }
+
+    expect(errors).toEqual([])
+    expect(container.querySelector('h1')).toBe(heading)
+    // After hydration the saved choices apply; the current page's section opens on arrival, whatever was saved.
+    expect(openSections(container)).toEqual(['Get started', 'Payments', 'Developer API'])
   })
 })

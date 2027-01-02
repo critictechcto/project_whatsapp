@@ -151,7 +151,7 @@ function HelpHeader({ currentSlug, home }: { currentSlug?: string; home: boolean
       {panel === 'menu' && (
         <div id="help-menu-panel" className="max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-line lg:hidden">
           <div className={cn(helpContainer, 'pb-8 pt-5')}>
-            <TopicMenu currentSlug={currentSlug} home={home} />
+            <TopicMenu currentSlug={currentSlug} home={home} variant="panel" />
             <div className="mt-7 grid grid-cols-2 gap-2 border-t border-line pt-5">
               <Button href={site.links.login} variant="secondary">
                 Log in

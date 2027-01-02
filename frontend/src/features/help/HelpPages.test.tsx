@@ -5,7 +5,7 @@ import App from '../../App'
 import { helpHref, site } from '../../config/site'
 import { helpNavigation } from './components/context'
 import HelpApp from './HelpApp'
-import { childGuides, guideBySlug, guideLabel, helpGuides, helpRouteFor, movedTarget, neighbours, type HelpGuide } from './registry'
+import { childGuides, guideBySlug, guideLabel, helpGuides, helpRouteFor, movedTarget, neighbours, topicById, type HelpGuide } from './registry'
 import { guideMeta } from './seo'
 import { setupProblems } from './setupProblems'
 import { FAILURE_GUIDE_SLUG, FAILURE_PAGES, failureCodes, failureHelpAnchor, failureHelpSlug, OTHER_CODE_ANCHOR } from '../../components/app/whatsapp/failureCodes'
@@ -50,20 +50,21 @@ describe('help pages', () => {
     await renderGuide(guide)
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(guide.title)
     expect(document.title).toBe(guideMeta(guide).title)
-    // The menu lists every main guide, and the pages of a split guide only while one of them is open.
+    // The menu lists every guide, the pages of a split guide under its main page, in sections that fold:
+    // only the current page's section is open.
     const menu = screen.getAllByRole('navigation', { name: 'Help topics' })[0]
-    const openGroup = guide.parent ?? guide.slug
+    // By address rather than by role: role queries on every guide page for every guide are slow.
+    const links = new Map([...menu.querySelectorAll<HTMLAnchorElement>('a[href]')].map((link) => [link.getAttribute('href'), link] as const))
     for (const item of helpGuides) {
-      const shown = !item.parent || item.parent === openGroup
-      const link = within(menu).queryByRole('link', { name: guideLabel(item) })
-      if (!shown) {
-        expect(link, item.slug).toBeNull()
-        continue
-      }
-      expect(link, item.slug).toHaveAttribute('href', helpHref(item.slug))
+      const link = links.get(helpHref(item.slug))
+      expect(link, item.slug).toHaveTextContent(guideLabel(item))
       if (item === guide) expect(link).toHaveAttribute('aria-current', 'page')
       else expect(link).not.toHaveAttribute('aria-current')
+      if (item.parent) expect(link!.closest('ul'), item.slug).toHaveAttribute('aria-label', `${guideLabel(guideBySlug(item.parent)!)}: pages`)
     }
+    const open = [...menu.querySelectorAll('details')].filter((details) => details.open)
+    expect(open.map((details) => details.querySelector('summary')!.textContent)).toEqual([topicById(guide.topic).title])
+    expect(open[0]).toContainElement(links.get(helpHref(guide.slug))!)
     // A page of a split guide names its main page in the breadcrumb, and says who it is for.
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' })
     if (guide.parent) expect(within(crumbs).getByRole('link', { name: guideLabel(guideBySlug(guide.parent)!) })).toHaveAttribute('href', helpHref(guide.parent))
