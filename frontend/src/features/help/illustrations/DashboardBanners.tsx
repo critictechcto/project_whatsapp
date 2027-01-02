@@ -4,7 +4,7 @@ import { DrawnButton, Highlight, Screen } from './Screen'
 /**
  * The top of the dashboard for a new account, over a faint Home page. The dashboard shows one strip
  * (`alerts/AlertBanner`): first the yellow "Confirm your email" one (`shell/EmailVerificationBanner`)
- * with "and 1 more" (the trial), then, once the email is confirmed, the green trial strip
+ * with "and … more" (the alerts list, where the trial is too), then, once the email is confirmed, the green trial strip
  * (`billing/TrialGate.tsx`, `TrialReminder`). `mark` chooses which strip and button are drawn. The
  * trial strip's headline is drawn without numbers: the real one shows its days and price from the API.
  */
@@ -22,7 +22,7 @@ export function DashboardBanners({ mark }: { mark: 'resend-email' | 'start-trial
             <Highlight on className="shrink-0">
               <DrawnButton variant="secondary">Resend email</DrawnButton>
             </Highlight>
-            <span className="shrink-0 text-[12.5px] font-medium text-ink underline underline-offset-2">and 1 more</span>
+            <span className="shrink-0 text-[12.5px] font-medium text-ink underline underline-offset-2">and 2 more</span>
           </div>
         </div>
       ) : (

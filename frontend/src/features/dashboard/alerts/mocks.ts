@@ -25,9 +25,9 @@ const FINISHED_WINDOW_MS = 14 * 86_400_000
 const levelOrder = { urgent: 0, attention: 1, info: 2 } as const
 // The API's order (apps/analytics/schema_enums.py ALERT_KINDS).
 const kindOrder: Alert['kind'][] = [
+  'plan_ended',
   'meta_payment',
   'access_lost',
-  'plan_ended',
   'account_restricted',
   'whatsapp_setup_failed',
   'number_not_registered',
@@ -106,7 +106,7 @@ export function mockAlerts(workspaceId: string, userId: string): Alerts {
   // Billing (the billing mock's subscription) and the member's own email.
   const block = mockSendBlockReason(workspaceId)
   if (block === 'trial_required') alerts.push(mockAlert({ kind: 'trial_not_started', level: 'attention', area: 'billing', setup: true, action_role: 'owner' }))
-  if (block === 'plan_ended') alerts.push(mockAlert({ kind: 'plan_ended', level: 'urgent', area: 'billing' }))
+  if (block === 'plan_ended') alerts.push(mockAlert({ kind: 'plan_ended', level: 'urgent', area: 'billing', action_role: 'owner' }))
   if (!db.users.find((user) => user.id === userId)?.email_verified_at) {
     alerts.push(mockAlert({ kind: 'email_not_verified', level: 'attention', area: 'account', setup: true, action_role: 'viewer' }))
   }

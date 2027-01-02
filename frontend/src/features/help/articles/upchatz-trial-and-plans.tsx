@@ -55,8 +55,8 @@ export default function UpchatzTrialAndPlans() {
             see={<>a window titled <Ui>Start your …-day trial</Ui>, with the price, the end date and what it includes.</>}
           >
             <p>
-              It is in the green strip at the top of every dashboard page (under <Ui>and 1 more</Ui> while your email isn’t
-              confirmed yet), and on the Billing page.
+              It is in the green strip at the top of every dashboard page (while your email isn’t confirmed yet, in the alerts
+              list behind <Ui>and … more</Ui>), and on the Billing page.
             </p>
             <Figure source="upchatz" caption="The green trial strip at the top of the dashboard, with Start trial marked.">
               <DashboardBanners mark="start-trial" />

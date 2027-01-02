@@ -191,7 +191,7 @@ export default function CreateUpchatzAccount() {
         </Callout>
         <Figure
           source="upchatz"
-          caption="The top of the dashboard before you confirm your email: the yellow strip with Resend email. The trial is under and 1 more until you confirm."
+          caption="The top of the dashboard before you confirm your email: the yellow strip with Resend email. Until you confirm, the trial is in the alerts list behind and … more."
         >
           <DashboardBanners mark="resend-email" />
         </Figure>
@@ -216,7 +216,8 @@ export default function CreateUpchatzAccount() {
         <p>
           When you are ready to send, start {trialOffer}: one payment, with no automatic charge after it. Press{' '}
           <Ui>Start trial</Ui> in the green strip at the top of the dashboard. Until your email is confirmed, the yellow
-          email strip shows there instead: press <Ui>and 1 more</Ui> to find the trial.
+          email strip shows there instead: press <Ui>and … more</Ui> at its end to open the alerts list, which has the
+          trial too.
         </p>
         <Figure source="upchatz" caption="The green strip shows on every dashboard page until the trial or a plan is paid.">
           <DashboardBanners mark="start-trial" />

@@ -167,8 +167,8 @@ export function describeAlert(alert: WorkspaceAlert, context: AlertCopyContext):
         }
       case 'plan_ended':
         return {
-          title: 'Sending is stopped',
-          body: 'The plan ended, so nothing can be sent until a plan is active again. Your chats, contacts and history stay here.',
+          title: 'Your plan has ended: nothing can be sent until you choose a plan.',
+          body: 'Your chats, contacts and history stay here.',
           action: { label: 'See plans', to: 'billing/plans' },
         }
       case 'trial_not_started':
@@ -185,8 +185,8 @@ export function describeAlert(alert: WorkspaceAlert, context: AlertCopyContext):
         }
       case 'autopay_failed':
         return {
-          title: 'Auto-pay didn’t go through',
-          body: `Your plan's payment failed and will be tried again. The plan stays active until ${day(alert.since, context.timeZone).replace(/^on /, '')}; check your card or UPI mandate.`,
+          title: 'Auto-pay hasn’t gone through yet',
+          body: `Razorpay will try again, and the plan stays active until ${day(alert.since, context.timeZone).replace(/^on /, '')}. Check your card or UPI mandate if it doesn't go through.`,
           action: { label: 'Open billing', to: 'billing' },
         }
       case 'trial_ending':
@@ -248,7 +248,9 @@ export function describeAlert(alert: WorkspaceAlert, context: AlertCopyContext):
   const askAdmin =
     alert.kind === 'trial_not_started'
       ? 'Ask the workspace owner to start the trial.'
-      : alert.action_role === 'owner'
+      : alert.kind === 'plan_ended'
+        ? 'Ask the workspace owner to choose a plan.'
+        : alert.action_role === 'owner'
         ? 'Ask the workspace owner to fix it.'
         : ASK_ADMIN
   return { ...copy, action: 'href' in (copy.action ?? {}) ? copy.action : null, askAdmin }

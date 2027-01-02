@@ -32,7 +32,11 @@ export function AlertBanner() {
 
   const hide = () => {
     if (top.kind === 'email_not_verified' && me) dismissEmailReminder(me.id)
-    hideBannerAlerts(workspaceId, shown.map((alert) => alert.key))
+    // The trial and plan gates stay: only the other shown alerts are hidden.
+    hideBannerAlerts(
+      workspaceId,
+      shown.filter((alert) => !unhideableKinds.has(alert.kind)).map((alert) => alert.key),
+    )
   }
 
   return (

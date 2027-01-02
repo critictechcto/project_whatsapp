@@ -6,7 +6,7 @@ import { sendBlockReason } from '../billing/trial'
 import { visibleNavItems } from '../registry'
 import { isEmailReminderDismissed } from '../shell/emailReminder'
 import { useWorkspaceAlerts, type WorkspaceAlert } from './api'
-import { isBannerAlert } from './copy'
+import { isBannerAlert, unhideableKinds } from './copy'
 import { combineMarks, navMarks, type NavMark } from './marks'
 
 /** Opens the alerts list from anywhere in the shell (the banner, the sidebar, the phone menu). */
@@ -133,7 +133,8 @@ export function useBannerAlerts(): { shown: readonly WorkspaceAlert[]; all: read
       alerts.filter(
         (alert) =>
           isBannerAlert(alert) &&
-          !hidden.has(alert.key) &&
+          // The trial and plan gates stop everything: hiding never applies to them.
+          (unhideableKinds.has(alert.kind) || !hidden.has(alert.key)) &&
           // The email reminder keeps its own "dismiss for this session" (shell/EmailVerificationBanner).
           !(alert.kind === 'email_not_verified' && userId && isEmailReminderDismissed(userId)),
       ),
