@@ -476,6 +476,13 @@ The platform client is `get_client(settings.PLATFORM_WA_ACCESS_TOKEN)` sending f
 
 Message cost: the alerts number belongs to UpChatz, so UpChatz pays for templates sent from it. `AlertRecipient` records when that phone last messaged the platform number. While that 24-hour window is open, alerts go out as free-form interactive messages (the same text, buttons and reply ids). The platform template is used only outside the window.
 
+Sending once: `seller_alerts.send_alert` commits the `AlertMessage` row (`queued`), then claims it (`queued` → `sending`, a conditional update committed before Meta is called), calls Meta outside any transaction and saves the result. A redelivered or concurrent task skips a row that is `sending`, `sent` or `failed`, and sends one still `queued` (its first worker died before the claim). When it can't be known whether Meta accepted the alert, it ends `failed` with error code `network_unknown` and is never sent again: a network error or timeout during the send, or a worker that died mid-send. An error where Meta answered and nothing was sent (rate limit, temporary failure) puts the row back in `queued` and is retried up to 3 times. The beat task `seller_alerts.sweep_alerts` (every 5 min) finishes rows no task came back for:
+- `sending` for over 15 minutes → `network_unknown`;
+- order alerts `queued` for over 10 minutes → sent again through the same claim;
+- order alerts `queued` for over 6 hours, or whose order has left the alerted status → `failed` with `expired`.
+
+A row closed because the number stopped getting the alert, or the order is gone, is `failed` with `not_sent`. Failed alerts are visible only in Django admin (filters on status and error code).
+
 ### Entitlements
 Feature `commerce` is added to `FEATURES` and enabled on every plan and the trial (data migration). There are no price or limit changes this wave.
 
@@ -503,6 +510,7 @@ Tasks and beat entries:
 | `payments.create_link` | on demand |
 | `payments.poll_open_links` | beat every 1 min; dropped when it waited over 50 s, and a run starts no new link after 60 s |
 | `seller_alerts.send_alert` | on demand |
+| `seller_alerts.sweep_alerts` | beat every 5 min (interrupted and queued alerts, see "Seller alerts") |
 
 ## WebSocket frames (added)
 | type | data |

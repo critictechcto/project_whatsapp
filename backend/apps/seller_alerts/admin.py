@@ -23,7 +23,7 @@ class AlertRecipientAdmin(admin.ModelAdmin):
 @admin.register(AlertMessage)
 class AlertMessageAdmin(admin.ModelAdmin):
     list_display = ("kind", "to_wa_id", "workspace", "status", "error_code", "created_at")
-    list_filter = ("kind", "status")
+    list_filter = ("kind", "status", "error_code")
     search_fields = ("wamid", "to_wa_id")
     raw_id_fields = ("recipient", "workspace", "order")
     readonly_fields = ("id", "created_at", "updated_at")

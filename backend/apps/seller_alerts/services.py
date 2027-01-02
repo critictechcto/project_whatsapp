@@ -15,6 +15,7 @@ from apps.orders.models import Order, OrderEvent
 from apps.tenants.models import Workspace
 from apps.whatsapp.client.errors import (
     GraphAPIError,
+    NetworkError,
     OutsideWindowError,
     RecipientUnavailableError,
 )
@@ -43,6 +44,9 @@ logger = logging.getLogger(__name__)
 
 VERIFICATION_COOLDOWN = timedelta(minutes=5)
 ERROR_MESSAGE_MAX_LENGTH = 1000
+# The request may have reached Meta (timeout, dropped connection, worker died mid-send), so the
+# alert is not sent again.
+NETWORK_UNKNOWN = "network_unknown"
 RECIPIENT_UPDATED_FRAME = "alert_recipient.updated"
 
 NEW_ORDER = "new_order"
@@ -91,7 +95,9 @@ def deliver(
 
     Free-form while the recipient's 24-hour window is open (or when there is no template);
     otherwise the platform template. A free-form send refused as outside the window falls back
-    to the template once. A retryable failure leaves ``message`` queued unless ``final``.
+    to the template once. A retryable failure other than a network error puts ``message`` back
+    in the queue unless ``final`` (see ``_record_failure``). Call it outside any transaction:
+    Meta is called before the result is saved.
     """
     now = timezone.now()
     if message is None:
@@ -155,13 +161,23 @@ def _send(client, wa_id: str, outbound: Outbound, *, use_template: bool):
 
 
 def _record_failure(message: AlertMessage, exc: GraphAPIError, *, final: bool) -> Delivery:
-    message.error_code = str(exc.code if exc.code is not None else type(exc).__name__)[:64]
-    message.error_message = str(exc.message or exc)[:ERROR_MESSAGE_MAX_LENGTH]
-    fields = ["error_code", "error_message", "updated_at"]
-    if final or not exc.retryable:
+    """Record a failed send. A network error is ``failed`` with ``network_unknown`` and never
+    retried: the request may have reached Meta. Another retryable error (Meta answered, so
+    nothing was sent) puts ``message`` back in the queue unless ``final``."""
+    if isinstance(exc, NetworkError):
+        message.error_code = NETWORK_UNKNOWN
+        message.error_message = f"Network error while sending; delivery is unknown. {exc}"[
+            :ERROR_MESSAGE_MAX_LENGTH
+        ]
         message.status = AlertMessage.Status.FAILED
-        fields.append("status")
-    message.save(update_fields=fields)
+    else:
+        message.error_code = str(exc.code if exc.code is not None else type(exc).__name__)[:64]
+        message.error_message = str(exc.message or exc)[:ERROR_MESSAGE_MAX_LENGTH]
+        if final or not exc.retryable:
+            message.status = AlertMessage.Status.FAILED
+        else:
+            message.status = AlertMessage.Status.QUEUED
+    message.save(update_fields=["error_code", "error_message", "status", "updated_at"])
     logger.warning(
         "Platform %s message %s failed: %s", message.kind, message.pk, exc, exc_info=False
     )

@@ -61,6 +61,9 @@ class AlertMessage(UUIDTimeStampedModel):
 
     class Status(models.TextChoices):
         QUEUED = "queued", "Queued"
+        # Claimed by a worker that is calling Meta (``updated_at`` is the claim time). Never sent
+        # again: an interrupted send ends as ``failed`` with ``network_unknown``.
+        SENDING = "sending", "Sending"
         SENT = "sent", "Sent"
         DELIVERED = "delivered", "Delivered"
         READ = "read", "Read"
