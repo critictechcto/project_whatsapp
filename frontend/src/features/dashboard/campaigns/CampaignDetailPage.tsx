@@ -221,7 +221,17 @@ export function CampaignDetailPage() {
       />
       <RecipientsTable campaignId={data.id} campaignStatus={data.status} errorCode={failureCode} onErrorCodeChange={setFailureCode} />
 
-      <ResendDialog campaign={data} errorCode={resend?.code ?? null} open={resend !== null} onOpenChange={(open) => !open && setResend(null)} />
+      {resend && (
+        <ResendDialog
+          key={resend.code ?? ''}
+          campaign={data}
+          errorCode={resend.code}
+          open
+          onOpenChange={(open) => {
+            if (!open) setResend(null)
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={pending !== null}
