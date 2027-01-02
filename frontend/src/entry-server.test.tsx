@@ -193,7 +193,8 @@ describe('help centre prerender', () => {
     for (const guide of helpGuides) expect(hrefs, guide.slug).toContain(helpHref(guide.slug))
     expect(menu.querySelectorAll('details')).toHaveLength(helpTopics.length)
     expect(openSections(page)).toEqual(['Developer API'])
-    expect(menu.querySelector('[aria-current="page"]')).toHaveAttribute('href', helpHref('api-error-codes'))
+    // Parsed in its own document: read the attribute directly rather than through jest-dom.
+    expect(menu.querySelector('[aria-current="page"]')?.getAttribute('href')).toBe(helpHref('api-error-codes'))
   })
 
   /**

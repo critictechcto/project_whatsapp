@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { helpHref } from '../../config/site'
@@ -30,9 +30,14 @@ async function loadPage(slug: string, previous: { unmount(): void }) {
   return renderGuide(slug)
 }
 
-/** The wide screen's menu beside the guide. */
+/**
+ * The wide screen's menu beside the guide. The phone menu panel sits earlier in the page (in the
+ * header), so while it is open it would be the first "Help topics" nav: skip it.
+ */
 function sidebar() {
-  return screen.getAllByRole('navigation', { name: 'Help topics' })[0]
+  const menu = screen.getAllByRole('navigation', { name: 'Help topics' }).find((nav) => !nav.closest('#help-menu-panel'))
+  if (!menu) throw new Error('help menu: no sidebar')
+  return menu
 }
 
 function section(menu: HTMLElement, title: string) {
@@ -181,7 +186,8 @@ describe('help menu sections', () => {
 
     // Both menus share the reader's choices.
     await user.click(section(menu, 'Get started').summary)
-    expect(openSections(sidebar())).toEqual(['Get started', 'Payments', 'Developer API'])
+    // The sidebar follows once the toggle event (a task after the click) has run.
+    await waitFor(() => expect(openSections(sidebar())).toEqual(['Get started', 'Payments', 'Developer API']))
 
     // With the current page's section closed, the menu opens scrolled to that section's heading.
     await user.click(section(menu, 'Developer API').summary)

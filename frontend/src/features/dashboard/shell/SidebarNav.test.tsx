@@ -10,7 +10,7 @@ import { NAV_SECTIONS_STORAGE_KEY, resetNavSections } from './navSections'
 
 const home = `/app/w/${ids.sharmaSweets}`
 
-/** Gives the demo user this role in Sharma Sweets (the mock db is reset after each test). */
+/** Gives the demo user this role in Sharma Sweets (the mock db is reset before each test). */
 function setRole(role: RoleEnum) {
   const membership = db.memberships.find((m) => m.workspace_id === ids.sharmaSweets && m.user_id === ids.demoUser)
   if (!membership) throw new Error('membership missing from seed')

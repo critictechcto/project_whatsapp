@@ -125,7 +125,9 @@ function HelpCentreLink({ onNavigate }: { onNavigate?: () => void }) {
         Help
       </span>
       <ExternalLink className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
-      <span className="sr-only"> (opens in a new tab)</span>
+      {/* The space stays outside the hidden span: accessible-name rules trim each element's own text. */}
+      {' '}
+      <span className="sr-only">(opens in a new tab)</span>
     </a>
   )
 }
