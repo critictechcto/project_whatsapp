@@ -36,7 +36,8 @@ export default function DeveloperApi() {
       <GuideSection id="how-it-works">
         <List ordered>
           <li>Someone signs up on your website and ticks the WhatsApp box.</li>
-          <li>Your server sends one request to {site.name} with their number, the template and a reference.</li>
+          <li>Your server sends one request to {site.name} with their number, the template and a reference (your own id for the
+            message).</li>
           <li>
             {site.name} checks the key, your plan, the number and the permission, saves the contact, records the permission and
             queues the template. It answers that the message is accepted, or with an error that says why.

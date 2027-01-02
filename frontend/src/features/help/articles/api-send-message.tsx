@@ -28,7 +28,8 @@ export default function ApiSendMessage() {
         <p>
           Send a <Mono>POST</Mono> to <Mono>{DEVELOPER_API_URL}</Mono> with the key in the <Mono>Authorization</Mono> header
           and a JSON body. The phone number must include the country code, like <Mono>+919876543210</Mono>: {site.name} never
-          guesses it. The name is used only for a new contact and never replaces a name you already have.
+          guesses it. The name is used only when the contact has no name yet, and never replaces a name you
+          already have.
         </p>
         <Code label="cURL">{curl}</Code>
         <Code label="Node.js">{node}</Code>
