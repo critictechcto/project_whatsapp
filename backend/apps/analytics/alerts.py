@@ -50,6 +50,9 @@ LEVEL_ORDER = {level: index for index, level in enumerate(LEVELS)}
 # than this with nothing sent since stops showing; the ``(workspace, created_at)`` index bounds it.
 FAILURE_WINDOW = timedelta(days=30)
 ACCEPTED = (Message.Status.SENT, Message.Status.DELIVERED, Message.Status.READ)
+# A ``sent`` template only proves Meta charged for it once Meta's own "sent" webhook arrived (it
+# carries the pricing category), or after this long without a failure webhook.
+SENT_CONFIRMED_AFTER = timedelta(minutes=5)
 
 # A finished campaign "with many failures": at least this many failed recipients, and at least
 # this share of the recipients it tried to send to (total minus skipped).
@@ -92,10 +95,15 @@ class FailureRule:
     codes: frozenset[str]
     scope: str  # "number" or "account"
     level: str
+    # Cleared only by a template message Meta confirmed (delivered, read, or a confirmed sent):
+    # a free reply or a template still in flight doesn't prove Meta can charge the account.
+    needs_confirmed_template: bool = False
 
 
 # Meanings from Meta's error code reference (apps.campaigns.services.RESTRICTION_PAUSES).
-PAYMENT_RULE = FailureRule("meta_payment", frozenset({"131042"}), "account", URGENT)
+PAYMENT_RULE = FailureRule(
+    "meta_payment", frozenset({"131042"}), "account", URGENT, needs_confirmed_template=True
+)
 FAILURE_RULES = (
     PAYMENT_RULE,
     # The access token expired or was revoked (TokenInvalidError).
@@ -104,7 +112,13 @@ FAILURE_RULES = (
     FailureRule("number_not_registered", frozenset({"133010", "131045"}), "number", URGENT),
     FailureRule("display_name_not_approved", frozenset({"131037"}), "number", URGENT),
     FailureRule("number_limited", frozenset({"131048"}), "number", ATTENTION),
-    FailureRule("template_category_limit", frozenset({"131064"}), "account", ATTENTION),
+    FailureRule(
+        "template_category_limit",
+        frozenset({"131064"}),
+        "account",
+        ATTENTION,
+        needs_confirmed_template=True,
+    ),
 )
 
 
@@ -118,11 +132,38 @@ class UnresolvedFailure:
     count: int
 
 
+def _last_accepted(queryset) -> tuple[dict[Any, datetime], dict[Any, datetime]]:
+    """The newest ``sent_at`` among ``queryset``'s messages, by number and by account."""
+    by_phone: dict[Any, datetime] = {}
+    by_waba: dict[Any, datetime] = {}
+    rows = (
+        queryset.values(
+            phone_id=F("conversation__phone_number_id"),
+            waba_id=F("conversation__phone_number__waba_id"),
+        )
+        .annotate(last=Max("sent_at"))
+        .order_by()
+    )
+    for row in rows:
+        by_phone[row["phone_id"]] = row["last"]
+        current = by_waba.get(row["waba_id"])
+        if current is None or row["last"] > current:
+            by_waba[row["waba_id"]] = row["last"]
+    return by_phone, by_waba
+
+
 def unresolved_failures(
-    workspace, rules=FAILURE_RULES, *, now: datetime | None = None
+    workspace,
+    rules=FAILURE_RULES,
+    *,
+    now: datetime | None = None,
+    reconnected_at: dict[Any, datetime | None] | None = None,
 ) -> list[UnresolvedFailure]:
-    """Number- or account-level failures that nothing sent since has cleared. One query, plus one
-    more only when there are such failures."""
+    """Number- or account-level failures that nothing sent since has cleared, on accounts that
+    aren't disconnected. One query, plus one or two more only when there are such failures.
+
+    ``reconnected_at`` (account id -> when Meta last accepted our access, ``subscribed_at``) drops
+    lost-access failures from before the account was connected again."""
     now = now or timezone.now()
     since = now - FAILURE_WINDOW
     by_code = {code: rule for rule in rules for code in rule.codes}
@@ -135,6 +176,9 @@ def unresolved_failures(
             created_at__gte=since,
             failed_at__isnull=False,
         )
+        .exclude(
+            conversation__phone_number__waba__status=WhatsAppBusinessAccount.Status.DISCONNECTED
+        )
         .values(
             "error_code",
             phone_id=F("conversation__phone_number_id"),
@@ -143,12 +187,14 @@ def unresolved_failures(
         .annotate(last=Max("failed_at"), count=Count("pk"))
         .order_by()
     )
-    if not rows:
-        return []
 
     groups: dict[tuple, UnresolvedFailure] = {}
     for row in rows:
         rule = by_code[row["error_code"]]
+        if rule.kind == "access_lost" and reconnected_at:
+            connected = reconnected_at.get(row["waba_id"])
+            if connected is not None and row["last"] <= connected:
+                continue  # from before the account was connected again
         phone_id = row["phone_id"] if rule.scope == "number" else None
         key = (rule.kind, row["waba_id"], phone_id)
         group = groups.get(key)
@@ -160,37 +206,52 @@ def unresolved_failures(
         group.count += row["count"]
         if row["last"] > group.last_failed_at:
             group.last_failed_at, group.code = row["last"], row["error_code"]
+    if not groups:
+        return []
 
-    earliest = min(group.last_failed_at for group in groups.values())
-    accepted_by_phone: dict[Any, datetime] = {}
-    accepted_by_waba: dict[Any, datetime] = {}
-    for row in (
-        Message.objects.filter(
-            workspace=workspace,
-            direction=Message.Direction.OUTBOUND,
-            status__in=ACCEPTED,
-            wamid__isnull=False,
-            created_at__gte=since,
-            sent_at__gt=earliest,
+    strict = [group for group in groups.values() if group.rule.needs_confirmed_template]
+    loose = [group for group in groups.values() if not group.rule.needs_confirmed_template]
+    by_phone: dict[Any, datetime] = {}
+    by_waba: dict[Any, datetime] = {}
+    if loose:
+        by_phone, by_waba = _last_accepted(
+            Message.objects.filter(
+                workspace=workspace,
+                direction=Message.Direction.OUTBOUND,
+                status__in=ACCEPTED,
+                wamid__isnull=False,
+                created_at__gte=since,
+                sent_at__gt=min(group.last_failed_at for group in loose),
+            )
         )
-        .values(
-            phone_id=F("conversation__phone_number_id"),
-            waba_id=F("conversation__phone_number__waba_id"),
+    confirmed_by_waba: dict[Any, datetime] = {}
+    if strict:
+        # On the partial index ``inbox_msg_tmpl_sent_idx`` (workspace, sent_at): outbound template
+        # messages with a wamid.
+        _, confirmed_by_waba = _last_accepted(
+            Message.objects.filter(
+                workspace=workspace,
+                direction=Message.Direction.OUTBOUND,
+                type=Message.Type.TEMPLATE,
+                wamid__isnull=False,
+                sent_at__gt=min(group.last_failed_at for group in strict),
+            ).filter(
+                Q(status__in=(Message.Status.DELIVERED, Message.Status.READ))
+                | (
+                    Q(status=Message.Status.SENT)
+                    & (~Q(pricing_category="") | Q(sent_at__lte=now - SENT_CONFIRMED_AFTER))
+                )
+            )
         )
-        .annotate(last=Max("sent_at"))
-        .order_by()
-    ):
-        accepted_by_phone[row["phone_id"]] = row["last"]
-        current = accepted_by_waba.get(row["waba_id"])
-        if current is None or row["last"] > current:
-            accepted_by_waba[row["waba_id"]] = row["last"]
 
     unresolved = []
     for group in groups.values():
-        if group.rule.scope == "number":
-            accepted = accepted_by_phone.get(group.phone_id)
+        if group.rule.needs_confirmed_template:
+            accepted = confirmed_by_waba.get(group.waba_id)
+        elif group.rule.scope == "number":
+            accepted = by_phone.get(group.phone_id)
         else:
-            accepted = accepted_by_waba.get(group.waba_id)
+            accepted = by_waba.get(group.waba_id)
         if accepted is None or accepted <= group.last_failed_at:
             unresolved.append(group)
     return unresolved
@@ -247,7 +308,14 @@ def whatsapp_alerts(workspace, *, now: datetime) -> tuple[list[Alert], int]:
     wabas = {
         waba.pk: waba
         for waba in WhatsAppBusinessAccount.objects.filter(workspace=workspace).only(
-            "id", "waba_id", "name", "status", "onboarding_status", "last_error", "updated_at"
+            "id",
+            "waba_id",
+            "name",
+            "status",
+            "onboarding_status",
+            "last_error",
+            "updated_at",
+            "subscribed_at",
         )
     }
     phones = list(
@@ -333,7 +401,8 @@ def whatsapp_alerts(workspace, *, now: datetime) -> tuple[list[Alert], int]:
         if phone.name_status.upper() in ("DECLINED", "EXPIRED"):
             add(Alert("display_name_declined", ATTENTION, "whatsapp", _phone_subject(phone)))
 
-    for failure in unresolved_failures(workspace, now=now):
+    reconnected = {pk: waba.subscribed_at for pk, waba in wabas.items()}
+    for failure in unresolved_failures(workspace, now=now, reconnected_at=reconnected):
         if failure.waba_id in disconnected or failure.waba_id not in wabas:
             continue
         if failure.rule.scope == "number":

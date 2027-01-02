@@ -49,11 +49,16 @@ def failed(phone, code, *, minutes_ago=10, **fields):
     )
 
 
-def accepted(phone, *, minutes_ago=5, status="delivered"):
-    """An outbound message from ``phone`` that Meta accepted (it has a wamid)."""
+def accepted(phone, *, minutes_ago=5, status="delivered", type="template", pricing="marketing"):
+    """An outbound message from ``phone`` that Meta accepted (it has a wamid): by default a
+    template Meta confirmed, with the pricing category its status webhook carries."""
     conversation = ConversationFactory(workspace=phone.workspace, phone_number=phone)
     return MessageFactory(
-        conversation=conversation, status=status, sent_at=now() - timedelta(minutes=minutes_ago)
+        conversation=conversation,
+        status=status,
+        type=type,
+        pricing_category=pricing,
+        sent_at=now() - timedelta(minutes=minutes_ago),
     )
 
 
@@ -135,6 +140,56 @@ def test_payment_problem_is_per_account_with_two_accounts(client, workspace, pho
         if alert["kind"] == "meta_payment"
     }
     assert names == {"Sharma Sweets Demo", "Sharma Sweets Wholesale"}
+
+
+def test_templates_in_flight_do_not_clear_a_payment_problem_reported_by_webhook(client, phone):
+    # Meta reported 131042 in a status webhook while the campaign's next templates were only
+    # accepted by the API (status sent, no webhook yet): the problem isn't shown to be fixed.
+    failed(phone, "131042", minutes_ago=3)
+    accepted(phone, minutes_ago=1, status="sent", pricing="")
+    assert "meta_payment" in kinds(get_alerts(client))
+
+    # Meta's own "sent" webhook (with the pricing category) confirms it.
+    accepted(phone, minutes_ago=0, status="sent", pricing="marketing")
+    assert "meta_payment" not in kinds(get_alerts(client))
+
+
+def test_a_sent_template_without_a_failure_for_five_minutes_clears_it(client, phone):
+    failed(phone, "131042", minutes_ago=20)
+    accepted(phone, minutes_ago=10, status="sent", pricing="")
+
+    assert "meta_payment" not in kinds(get_alerts(client))
+
+
+def test_a_free_reply_does_not_clear_a_payment_problem(client, phone):
+    failed(phone, "131042", minutes_ago=30)
+    accepted(phone, minutes_ago=1, type="text", pricing="service")
+
+    assert "meta_payment" in kinds(get_alerts(client))
+    # Number-level problems still clear with any accepted message.
+    failed(phone, "131048", minutes_ago=30)
+    accepted(phone, minutes_ago=1, type="text", pricing="service")
+    assert "number_limited" not in kinds(get_alerts(client))
+
+
+def test_lost_access_from_before_a_reconnect_is_over(client, phone):
+    failed(phone, "190", minutes_ago=30)
+    WhatsAppBusinessAccount.objects.filter(pk=phone.waba.pk).update(
+        subscribed_at=now() - timedelta(minutes=10)
+    )
+    assert "access_lost" not in kinds(get_alerts(client))
+
+    failed(phone, "190", minutes_ago=1)  # after the reconnect
+    assert "access_lost" in kinds(get_alerts(client))
+
+
+def test_payment_issue_skips_disconnected_accounts_like_the_alerts(client, phone):
+    failed(phone, "131042")
+    assert alerts.payment_issue_active(phone.workspace) is True
+
+    WhatsAppBusinessAccount.objects.filter(pk=phone.waba.pk).update(status=WabaStatus.DISCONNECTED)
+    assert alerts.payment_issue_active(phone.workspace) is False
+    assert "meta_payment" not in kinds(get_alerts(client))
 
 
 def test_a_failure_outside_the_window_or_inbound_or_a_message_in_flight_is_no_alert(client, phone):
