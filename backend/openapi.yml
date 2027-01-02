@@ -8930,23 +8930,38 @@ components:
         count:
           type: integer
           readOnly: true
+        resend_count:
+          type: integer
+          readOnly: true
+          description: How many a resend of this code would include now, over the
+            campaign's family, the same count as the resend preview; 0 on a campaign
+            that can't be resent.
         can_resend:
           type: boolean
           readOnly: true
-          description: 'Whether a resend can include them: false when sending again
-            can''t help or the result is unconfirmed (docs/contracts/campaign-resend.md).'
+          description: Whether a resend of this code has anyone to include now, or
+            an open draft.
         resend_available_at:
           type: string
           format: date-time
           readOnly: true
           nullable: true
-          description: '131049: when the last of them can be resent, while that is
+          description: '131049: when the waiting ones can be resent, while that is
             still ahead.'
+        resend_draft_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+          description: 'The family''s open resend draft for this code: open it instead
+            of a new one.'
       required:
       - can_resend
       - count
       - error_code
       - resend_available_at
+      - resend_count
+      - resend_draft_id
     CampaignFailureReasons:
       type: object
       properties:
@@ -16112,6 +16127,7 @@ components:
       - wait_24_hours
       - over_limit
       - no_longer_failed
+      - contact_deleted
       type: string
       description: |-
         * `opted_out` - opted_out
@@ -16123,6 +16139,7 @@ components:
         * `wait_24_hours` - wait_24_hours
         * `over_limit` - over_limit
         * `no_longer_failed` - no_longer_failed
+        * `contact_deleted` - contact_deleted
     RetryRegistrationRequest:
       type: object
       description: 'The PIN is write-only: stored encrypted, never returned or logged.'

@@ -14,13 +14,22 @@ Backend: `apps/campaigns/resend.py` and `resend_rules.py`. Dashboard:
 
 - `Campaign.resent_from` always names the **root**: the original campaign, never another resend.
 - The family is the root plus every campaign whose `resent_from` is the root.
-- "Resend" on a resend's page works on its root's family: the new draft copies the root, and its
-  `resent_from` is the root.
-- Each contact is judged by its **latest attempt**. That is its newest recipient row, not
-  `skipped`, in the family's launched campaigns (the root and every resend that isn't a draft).
-  - A contact can be included only if its latest attempt failed.
-  - That attempt's `error_code` and `failed_at` decide the rules below. So a 131049 or 131026 in a
-    later resend counts, even if the original failed for another reason.
+- "Resend" on a resend's page works on its root's family, and the new draft's `resent_from` is
+  the root.
+  - The draft takes the root's template, template snapshot and number; those are the family's and
+    are fixed.
+  - It takes its values, header file and offer code from the campaign the member started from, so a
+    fix made in a resend (such as a new header file) carries on.
+- Each contact is judged by its attempts: its recipient rows, not `skipped`, in the family's
+  launched campaigns (the root and every resend that isn't a draft, except the campaign being
+  checked).
+  - A contact can be included only if **all** of them are **definite failures**.
+    `resend_rules.definite_failure` defines this once: status `failed`, with a code outside the
+    unconfirmed set.
+  - Any other state leaves the contact out by default, including a state added later: delivered,
+    read, sent, pending, queued (such as waiting on Meta's speed limit, 130429), or not confirmed.
+  - The **latest** attempt's `error_code` and `failed_at` decide the rules below. So a 131049 or
+    131026 in a later resend counts, even if the original failed for another reason.
 - `?error_code=` and `{"error_code"}` match the latest attempt's code.
 
 ## Endpoints
@@ -50,7 +59,8 @@ correlated "latest attempt" subquery and a subquery over the open drafts' `audie
 - `fix` is empty or a `ResendFixEnum` value: `payment`, `template`, `values`, `account`, `number`,
   `connection`, `file` or `file_type`, or `plan`. These contacts are included, and the dashboard says
   what to fix first, with the code's help link.
-- `template_problem` and `header_file_missing` refer to the root's template and header file. The
+- `template_problem` refers to the root's template. `header_file_missing` refers to the header file
+  of the campaign the member started from. The
   launch refuses the draft until they are fixed.
 - `existing_draft_id` is the family's open draft for the same code. Creating returns it, and its own
   contacts count as included in this preview.
@@ -78,12 +88,20 @@ The body is `{"error_code"?: "130429"}`.
 
 ### `GET /api/v1/campaigns/{id}/failure-reasons/`
 
-Each reason also has:
+On a finished or cancelled campaign, each reason also has:
 
-- `can_resend`: false for `unconfirmed` and `cannot_help` codes. The dashboard then hides
-  "Resend to these N".
-- `resend_available_at`: for 131049, when the last of them can be resent, while that time is still
-  ahead. The dashboard shows "Can be resent from …" instead of the button.
+- `resend_count`: how many a resend of this code would include now. It comes from the same family
+  classification as the preview for that code, so "Resend to these N" and the dialog show the same
+  number.
+- `can_resend`: `resend_count > 0`, or the family has an open draft for this code.
+- `resend_available_at`: for 131049, when the waiting ones can be resent, while that time is still
+  ahead. It uses the same `failed_at` (else `updated_at`) rule as the preview.
+- `resend_draft_id`: the family's open draft for this code. The dashboard shows "Open the resend
+  draft" instead of a count; that is the only case where the preview counts differently, because
+  it counts the draft's own contacts as included.
+
+This costs one more aggregate and one drafts query. On a campaign still sending, `resend_count` is
+0 and the other resend fields are empty.
 
 ## Who is left out
 
@@ -91,15 +109,16 @@ Each contact gets one reason, checked in this order:
 
 | `reason` | Rule |
 |---|---|
-| `already_resent` | Either the latest attempt is a resend that sent it or is sending it (pending, queued, sent, delivered, read), or the contact is in another open resend draft of the family. |
+| `already_resent` | Either the latest attempt is a resend that sent it or is sending it (pending, queued, sent, delivered, read), or the contact is in another open resend draft of the family. Only well-formed UUIDs are read from the drafts' JSON. |
 | `opted_out` | The contact has opted out now. |
-| `unconfirmed` | Meta gave no structured answer, so the message may have been delivered, and it is never resent by itself. The codes: `network_unknown` (the connection broke mid-send); `invalid_response` (accepted, but no message id); `graph_error` (Meta's answer had no error code: an HTTP error without a Graph error body such as a 5xx edge page, or a success that wasn't JSON). A header upload refused without a code before sending is also stored as `graph_error`; it is left out too, because the code can't tell the two apart. |
+| `unconfirmed` | The latest attempt, or an older one, got no structured answer from Meta, so the message may have been delivered, and it is never resent by itself. The codes: `network_unknown` (the connection broke mid-send); `invalid_response` (accepted, but no message id); `graph_error` (Meta's answer had no error code: an HTTP error without a Graph error body such as a 5xx edge page, or a success that wasn't JSON). A header upload refused without a code before sending is also stored as `graph_error`; it is left out too, because the code can't tell the two apart. |
 | `cannot_help` | 131026 (not on WhatsApp), 131050 (stopped marketing), 130472 (Meta experiment), 131021 (own number), 130497 (country), 1026 and 131051 (message type). The help guide says "Can I resend? No" for these, and no fix on the seller's side changes that. 131047 and 470 (the 24-hour window closed) are **included**: the guide's answer is "send a template", and a resend is a template message. |
 | `not_opted_in` | A marketing template, and no marketing opt-in is recorded. |
 | `invalid` | The contact has no WhatsApp id. |
 | `wait_24_hours` | 131049 (Meta's per-user marketing limit) less than 24 hours after the latest attempt's `failed_at`. |
 | `over_limit` | More than 5,000 included contacts. A later resend picks up the rest. |
-| `no_longer_failed` | Launch only: the latest attempt isn't failed any more, for example a late "delivered". |
+| `no_longer_failed` | Some attempt isn't a definite failure: it was delivered (for example a late "delivered" for an older message), or it is still pending, queued or waiting. At launch, start and resume it also covers a latest attempt that is no longer failed. |
+| `contact_deleted` | Launch, start and resume only: the contact was deleted, or a stored id is malformed. |
 
 Codes with a `fix`:
 
@@ -132,6 +151,8 @@ it out.
   none was dropped. The launch response and the campaign page show it.
 - When no contact is left, the launch is refused with 409 `nothing_to_resend`, and the draft stays
   a draft, unchanged.
+- **Resuming** a paused resend that goes back to running is checked the same way as a start:
+  campaign row, then root lock, with the same cancelled end state.
 - **Scheduled resends** are checked three times: when scheduled, whenever a PATCH makes their
   recipients again, and when they start (`services.start_scheduled`: campaign row, then root
   lock). At the start, pending recipients that no longer qualify are deleted. They are counted in
@@ -141,9 +162,11 @@ it out.
 
 ## Editing
 
-A resend draft keeps its audience and template. A PATCH that changes either gets 409
-`resend_draft_locked`. The name, values (for example a new header file), number and schedule can
-change. The wizard shows the Audience and the template as fixed: "This resend goes to the contacts
+A resend draft keeps its audience, template and number: a PATCH that changes any of them gets 409
+`resend_draft_locked`. The number is locked because `resent_from` is RESTRICT: keeping the family on
+one number means deleting a number (or a workspace) removes the whole family together. The name,
+values (for example a new header file) and schedule can still change. Deleted contacts drop out of
+the audience silently on save, so they never block an edit. The wizard shows the Audience and the template as fixed: "This resend goes to the contacts
 chosen from <root>."
 
 ## Double sends
@@ -158,6 +181,8 @@ chosen from <root>."
 
 All in migration `campaigns.0003`, which only adds columns to the campaigns table:
 
-- `Campaign.resent_from`: nullable FK to `Campaign`, SET_NULL, indexed;
+- `Campaign.resent_from`: nullable FK to `Campaign`, RESTRICT, indexed, read-only in the admin.
+  Deleting a draft that is a root (only possible with data changed by hand) gets 409
+  `campaign_has_resends`;
 - `Campaign.resend_error_code`: `CharField` with `db_default=""`;
 - `Campaign.resend_dropped`: nullable `JSONField`.

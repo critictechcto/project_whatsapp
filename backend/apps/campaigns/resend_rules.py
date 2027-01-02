@@ -5,6 +5,8 @@ Plain constants, no model imports, so ``services`` (the failure reasons) and ``r
 
 from datetime import timedelta
 
+from django.db.models import Q
+
 MARKETING_LIMIT_ERROR = "131049"
 # Meta's per-user marketing limit: wait at least this long after the failure.
 MARKETING_LIMIT_WAIT = timedelta(hours=24)
@@ -93,6 +95,14 @@ def fix_group(code: str) -> str:
     if code.isdigit() and 200 <= int(code) <= 299:
         return FIX_CONNECTION
     return ""
+
+
+def definite_failure() -> Q:
+    """A recipient row that is a DEFINITE failure: failed, with an answer that says so (a code not
+    in :data:`UNCONFIRMED_CODES`). A contact can be resent only when every attempt in its family
+    is one; anything else (delivered, read, sent, still pending or queued, waiting on Meta's speed
+    limit, not confirmed, or a state added later) leaves it out."""
+    return Q(status="failed") & ~Q(error_code__in=UNCONFIRMED_CODES)
 
 
 def can_resend_code(code: str) -> bool:

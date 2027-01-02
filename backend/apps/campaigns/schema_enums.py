@@ -37,6 +37,7 @@ RESEND_LEFT_OUT_REASONS = (
     "wait_24_hours",
     "over_limit",
     "no_longer_failed",
+    "contact_deleted",
 )
 
 ENUM_NAME_OVERRIDES = {

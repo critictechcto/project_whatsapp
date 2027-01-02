@@ -7,6 +7,8 @@ from django.utils import timezone
 
 from apps.campaigns.factories import CampaignFactory, CampaignRecipientFactory
 from apps.campaigns.models import Campaign, CampaignRecipient
+from apps.contacts.factories import ContactFactory
+from apps.contacts.models import Contact
 from common.roles import Role
 
 from .conftest import BASE
@@ -21,16 +23,25 @@ def url(campaign, suffix="failure-reasons/") -> str:
 
 
 def fail(campaign, code: str, count: int = 1, status=FAILED, **fields):
+    """Failed recipients of opted-in contacts (the template is a marketing one)."""
     for _ in range(count):
-        CampaignRecipientFactory(campaign=campaign, status=status, error_code=code, **fields)
+        contact = ContactFactory(
+            workspace=campaign.workspace, marketing_opt_in_status=Contact.OptInStatus.OPTED_IN
+        )
+        CampaignRecipientFactory(
+            campaign=campaign, contact=contact, status=status, error_code=code, **fields
+        )
 
 
-def reason(code, count, *, can_resend=True, resend_available_at=None):
+def reason(code, count, *, resend_count=None, available_at=None, draft_id=None):
+    resend_count = count if resend_count is None else resend_count
     return {
         "error_code": code,
         "count": count,
-        "can_resend": can_resend,
-        "resend_available_at": resend_available_at,
+        "resend_count": resend_count,
+        "can_resend": bool(resend_count or draft_id),
+        "resend_available_at": available_at,
+        "resend_draft_id": draft_id,
     }
 
 
@@ -55,7 +66,7 @@ def test_counts_every_failed_recipient_by_code_largest_first(auth_client, campai
         "total_failed": 37,
         "reasons": [
             reason("130429", 30),
-            reason("131026", 3, can_resend=False),  # ties: by code
+            reason("131026", 3, resend_count=0),  # ties: by code; sending again can't help
             reason("131042", 3),
             reason("", 1),
         ],
@@ -88,8 +99,9 @@ def test_query_count_is_bounded(auth_client, campaign, django_assert_max_num_que
         fail(campaign, f"13{index % 7:04d}")
     client = auth_client()
 
-    # User, membership and workspace lookups, the campaign, then one aggregate.
-    with django_assert_max_num_queries(6):
+    # User, membership and workspace lookups, the campaign, the aggregate, then the family's resend
+    # counts (one aggregate) and its open drafts.
+    with django_assert_max_num_queries(8):
         response = client.get(url(campaign))
 
     assert response.json()["total_failed"] == failures
@@ -120,11 +132,18 @@ def test_which_reasons_a_resend_can_include(auth_client, campaign):
 
     rows = {row["error_code"]: row for row in auth_client().get(url(campaign)).json()["reasons"]}
 
+    assert {code: row["resend_count"] for code, row in rows.items()} == {
+        "network_unknown": 0,
+        "graph_error": 0,
+        "131051": 0,
+        "131049": 0,
+        "131047": 1,
+    }
     assert {code: row["can_resend"] for code, row in rows.items()} == {
         "network_unknown": False,
         "graph_error": False,
         "131051": False,
-        "131049": True,
+        "131049": False,
         "131047": True,
     }
     # 131049: from 24 hours after the latest of them.
@@ -139,3 +158,54 @@ def test_131049_can_be_resent_once_24_hours_passed(auth_client, campaign):
     [row] = auth_client().get(url(campaign)).json()["reasons"]
 
     assert row == reason("131049", 1)
+
+
+def test_the_resend_count_matches_the_preview(auth_client, campaign, number, template):
+    fail(campaign, "130429", 4)
+    fail(campaign, "131042", 2)
+    fail(campaign, "130429", 1, skip_reason="")
+    # One of the 130429 contacts got a later resend of the family.
+    reached = CampaignRecipient.objects.filter(campaign=campaign, error_code="130429").first()
+    later = CampaignFactory(
+        phone_number=number,
+        template=template,
+        status=Campaign.Status.COMPLETED,
+        resent_from=campaign,
+    )
+    CampaignRecipientFactory(
+        campaign=later, contact=reached.contact, status=CampaignRecipient.Status.DELIVERED
+    )
+    client = auth_client()
+
+    rows = {row["error_code"]: row for row in client.get(url(campaign)).json()["reasons"]}
+    for code in ("130429", "131042"):
+        preview = client.get(url(campaign, f"resend-failed/preview/?error_code={code}")).json()
+        assert rows[code]["resend_count"] == preview["included"]
+    assert rows["130429"]["count"] == 5
+    assert rows["130429"]["resend_count"] == 4
+
+    # With an open draft for the code, the row points at it.
+    draft = client.post(url(campaign, "resend-failed/"), {"error_code": "131042"}, format="json")
+    rows = {row["error_code"]: row for row in client.get(url(campaign)).json()["reasons"]}
+    assert rows["131042"]["resend_draft_id"] == draft.json()["id"]
+    assert rows["131042"]["can_resend"] is True
+    assert rows["130429"]["resend_draft_id"] is None
+
+
+def test_a_campaign_still_sending_offers_no_resend(auth_client, campaign):
+    Campaign.objects.filter(pk=campaign.pk).update(status=Campaign.Status.PAUSED)
+    fail(campaign, "130429", 2)
+
+    [row] = auth_client().get(url(campaign)).json()["reasons"]
+
+    assert row == reason("130429", 2, resend_count=0)
+
+
+def test_131049_waiting_time_falls_back_to_the_last_change(auth_client, campaign):
+    fail(campaign, "131049", failed_at=None)
+
+    [row] = auth_client().get(url(campaign)).json()["reasons"]
+
+    assert row["resend_count"] == 0
+    available = datetime.fromisoformat(row["resend_available_at"])
+    assert abs(available - (timezone.now() + timedelta(hours=24))) < timedelta(minutes=1)

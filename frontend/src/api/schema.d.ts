@@ -3463,13 +3463,20 @@ export interface components {
             /** @description The code stored on the recipients; empty when none was given. */
             readonly error_code: string;
             readonly count: number;
-            /** @description Whether a resend can include them: false when sending again can't help or the result is unconfirmed (docs/contracts/campaign-resend.md). */
+            /** @description How many a resend of this code would include now, over the campaign's family, the same count as the resend preview; 0 on a campaign that can't be resent. */
+            readonly resend_count: number;
+            /** @description Whether a resend of this code has anyone to include now, or an open draft. */
             readonly can_resend: boolean;
             /**
              * Format: date-time
-             * @description 131049: when the last of them can be resent, while that is still ahead.
+             * @description 131049: when the waiting ones can be resent, while that is still ahead.
              */
             readonly resend_available_at: string | null;
+            /**
+             * Format: uuid
+             * @description The family's open resend draft for this code: open it instead of a new one.
+             */
+            readonly resend_draft_id: string | null;
         };
         CampaignFailureReasons: {
             readonly total_failed: number;
@@ -6653,9 +6660,10 @@ export interface components {
          *     * `wait_24_hours` - wait_24_hours
          *     * `over_limit` - over_limit
          *     * `no_longer_failed` - no_longer_failed
+         *     * `contact_deleted` - contact_deleted
          * @enum {string}
          */
-        ResendLeftOutReasonEnum: "opted_out" | "unconfirmed" | "cannot_help" | "not_opted_in" | "invalid" | "already_resent" | "wait_24_hours" | "over_limit" | "no_longer_failed";
+        ResendLeftOutReasonEnum: "opted_out" | "unconfirmed" | "cannot_help" | "not_opted_in" | "invalid" | "already_resent" | "wait_24_hours" | "over_limit" | "no_longer_failed" | "contact_deleted";
         /** @description The PIN is write-only: stored encrypted, never returned or logged. */
         RetryRegistrationRequest: {
             /** @description The number's six-digit two-step verification PIN, when Meta refused ours (error 133005). Sent to Meta; kept only if Meta accepts it. */

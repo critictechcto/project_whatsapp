@@ -232,15 +232,24 @@ class CampaignFailureReasonSerializer(serializers.Serializer):
         read_only=True, help_text="The code stored on the recipients; empty when none was given."
     )
     count = serializers.IntegerField(read_only=True)
+    resend_count = serializers.IntegerField(
+        read_only=True,
+        help_text="How many a resend of this code would include now, over the campaign's family, "
+        "the same count as the resend preview; 0 on a campaign that can't be resent.",
+    )
     can_resend = serializers.BooleanField(
         read_only=True,
-        help_text="Whether a resend can include them: false when sending again can't help or "
-        "the result is unconfirmed (docs/contracts/campaign-resend.md).",
+        help_text="Whether a resend of this code has anyone to include now, or an open draft.",
     )
     resend_available_at = serializers.DateTimeField(
         read_only=True,
         allow_null=True,
-        help_text="131049: when the last of them can be resent, while that is still ahead.",
+        help_text="131049: when the waiting ones can be resent, while that is still ahead.",
+    )
+    resend_draft_id = serializers.UUIDField(
+        read_only=True,
+        allow_null=True,
+        help_text="The family's open resend draft for this code: open it instead of a new one.",
     )
 
 

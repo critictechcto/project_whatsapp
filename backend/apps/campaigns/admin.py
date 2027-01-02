@@ -9,7 +9,8 @@ class CampaignAdmin(admin.ModelAdmin):
     list_filter = ("status",)
     search_fields = ("name", "workspace__name")
     raw_id_fields = ("workspace", "template", "phone_number", "attested_by", "created_by")
-    readonly_fields = ("id", "created_at", "updated_at")
+    # Set only by "Resend to failed contacts", within one workspace; never edited by staff.
+    readonly_fields = ("id", "created_at", "updated_at", "resent_from", "resend_error_code")
 
 
 @admin.register(CampaignRecipient)

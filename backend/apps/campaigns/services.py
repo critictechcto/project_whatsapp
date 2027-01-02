@@ -19,7 +19,7 @@ from typing import Any
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Count, F, Max, Q, QuerySet, Value
+from django.db.models import Count, F, Q, QuerySet, RestrictedError, Value
 from django.db.models.functions import Greatest
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -36,7 +36,6 @@ from common.exceptions import Conflict, FeatureNotAvailable
 
 from . import variables
 from .models import Campaign, CampaignRecipient
-from .resend_rules import MARKETING_LIMIT_WAIT, can_resend_code
 
 logger = logging.getLogger(__name__)
 
@@ -244,11 +243,19 @@ class InvalidCampaignTransition(Conflict):
     default_detail = "The campaign can't make that change in its current status."
 
 
+class CampaignHasResends(Conflict):
+    default_code = "campaign_has_resends"
+    default_detail = (
+        "This campaign has resends made from it, so it can't be deleted. Delete its resend "
+        "drafts first."
+    )
+
+
 class ResendDraftLocked(Conflict):
     default_code = "resend_draft_locked"
     default_detail = (
-        "This resend goes to the contacts chosen from its campaign, with the same template, so "
-        "its audience and template can't change. Make a new campaign to send to others."
+        "This resend goes to the contacts chosen from its campaign, with the same template and "
+        "number, so those can't change. Make a new campaign to send to others."
     )
 
 
@@ -314,10 +321,17 @@ def apply_stats(campaign_id, delta: Mapping[str, int]) -> None:
 
 
 def failure_reasons(campaign: Campaign) -> dict[str, Any]:
-    """How many of ``campaign``'s recipients failed with each error code, largest first, and
-    whether a resend can include them (``resend_rules``; 131049 from 24 hours after the last
-    failure). One aggregate query over every failed recipient, on the ``(campaign, status)``
-    index."""
+    """How many of ``campaign``'s recipients failed with each error code, largest first. On a
+    finished or cancelled campaign, also how many a resend of each code would include now, counted
+    over its family exactly like the resend preview (``resend.resend_counts``), when 131049's
+    waiting ones can be resent, and the family's open draft for the code. One aggregate over
+    every failed recipient, on the ``(campaign, status)`` index, plus the resend counts."""
+    from . import resend
+
+    family: dict[str, dict[str, Any]] = {}
+    drafts: dict[str, Any] = {}
+    if campaign.status in resend.RESENDABLE_STATUSES:
+        family, drafts = resend.resend_counts(campaign)
     rows = (
         CampaignRecipient.objects.filter(
             workspace_id=campaign.workspace_id,
@@ -325,22 +339,22 @@ def failure_reasons(campaign: Campaign) -> dict[str, Any]:
             status=RecipientStatus.FAILED,
         )
         .values("error_code")
-        .annotate(count=Count("pk"), last_failed_at=Max("failed_at"))
+        .annotate(count=Count("pk"))
         .order_by("-count", "error_code")
     )
-    now = timezone.now()
     reasons = []
     for row in rows:
-        available_at = None
-        if row["error_code"] == MARKETING_LIMIT_ERROR and row["last_failed_at"]:
-            later = row["last_failed_at"] + MARKETING_LIMIT_WAIT
-            available_at = later if later > now else None
+        code = row["error_code"]
+        resend_count = family.get(code, {}).get("count", 0)
+        draft_id = drafts.get(code)
         reasons.append(
             {
-                "error_code": row["error_code"],
+                "error_code": code,
                 "count": row["count"],
-                "can_resend": can_resend_code(row["error_code"]),
-                "resend_available_at": available_at,
+                "resend_count": resend_count,
+                "can_resend": bool(resend_count or draft_id),
+                "resend_available_at": family.get(code, {}).get("available_at"),
+                "resend_draft_id": draft_id,
             }
         )
     return {"total_failed": sum(row["count"] for row in reasons), "reasons": reasons}
@@ -783,6 +797,31 @@ def _require_scheduling(campaign: Campaign) -> None:
 _RECIPIENT_INPUTS = ("template_id", "phone_number_id", "audience", "variable_mapping")
 
 
+def _without_deleted_contacts(campaign: Campaign, data, before: dict) -> tuple[dict, dict]:
+    """A resend's write body and stored audience without contacts deleted since (one query)."""
+
+    def ids(audience) -> list[str]:
+        return [str(pk) for pk in (audience or {}).get("contact_ids") or []]
+
+    wanted = set(ids(data.get("audience"))) | set(ids(before["audience"]))
+    existing = {
+        str(pk)
+        for pk in Contact.objects.filter(
+            workspace_id=campaign.workspace_id, pk__in=wanted
+        ).values_list("pk", flat=True)
+    }
+
+    def keep(audience) -> dict:
+        audience = dict(audience or {})
+        audience["contact_ids"] = [pk for pk in ids(audience) if pk in existing]
+        return audience
+
+    return {**data, "audience": keep(data.get("audience"))}, {
+        **before,
+        "audience": keep(before["audience"]),
+    }
+
+
 def update_campaign(campaign: Campaign, data: Mapping[str, Any], *, changed: set[str]) -> Campaign:
     """Apply a validated, merged write body. Scheduled campaigns re-materialise recipients when
     the template, number, audience or mapping changes."""
@@ -791,12 +830,17 @@ def update_campaign(campaign: Campaign, data: Mapping[str, Any], *, changed: set
         if campaign.status not in Campaign.EDITABLE_STATUSES:
             raise CampaignNotEditable()
         before = write_representation(campaign)
+        if campaign.resent_from_id:
+            # Deleted contacts drop out of a resend's audience silently; they don't block edits.
+            data, before = _without_deleted_contacts(campaign, data, before)
         fields = _clean(campaign.workspace, data, changed=changed)
         for name, value in fields.items():
             setattr(campaign, name, value)
         after = write_representation(campaign)
+        # The number stays the family's too, so deleting a number removes the whole family
+        # together (``resent_from`` is RESTRICT).
         if campaign.resent_from_id and any(
-            before[name] != after[name] for name in ("template_id", "audience")
+            before[name] != after[name] for name in ("template_id", "phone_number_id", "audience")
         ):
             raise ResendDraftLocked()
 
@@ -833,7 +877,10 @@ def delete_campaign(campaign: Campaign) -> None:
         campaign = _lock(campaign.pk)
         if campaign.status != CampaignStatus.DRAFT:
             raise CampaignNotEditable("Only draft campaigns can be deleted.")
-        campaign.delete()
+        try:
+            campaign.delete()
+        except RestrictedError as exc:  # the root of a resend family (``resent_from``)
+            raise CampaignHasResends() from exc
 
 
 # --- Transitions --------------------------------------------------------------------------------
@@ -999,6 +1046,14 @@ def resume(campaign: Campaign) -> Campaign:
             _require_scheduling(campaign)
             campaign.status = CampaignStatus.SCHEDULED
         else:
+            if campaign.resent_from_id:
+                # A resend sends again: drop whoever got it or no longer qualifies since it
+                # paused, under its family root's lock; cancelled when nobody is left.
+                from . import resend
+
+                if not resend.recheck_at_start(campaign, now=now):
+                    broadcast_progress(campaign.pk, force=True)
+                    return campaign
             campaign.status = CampaignStatus.RUNNING
             campaign.started_at = campaign.started_at or now
         campaign.paused_at = None

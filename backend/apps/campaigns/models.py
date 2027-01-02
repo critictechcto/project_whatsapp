@@ -103,9 +103,10 @@ class Campaign(TenantScopedModel):
     # original campaign, never another resend) and the one error code it was made for ("" for every
     # failed contact). They find the family's other resends, so nobody gets the same campaign twice.
     # Never changed after creation.
+    # RESTRICT: a root with resends can't be deleted on its own (a workspace's cascade still can).
     resent_from = models.ForeignKey(
         "self",
-        on_delete=models.SET_NULL,
+        on_delete=models.RESTRICT,
         null=True,
         blank=True,
         related_name="resends",
