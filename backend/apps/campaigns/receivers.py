@@ -5,6 +5,8 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
+from django.db.models import CharField, Exists, OuterRef
+from django.db.models.functions import Cast
 from django.dispatch import receiver
 
 from apps.inbox import sending
@@ -168,30 +170,56 @@ def media_in_use_by_campaigns(sender, workspace_id, asset_ids, **kwargs) -> set[
     return template_services.ids_mentioned(mappings.iterator(), asset_ids)
 
 
-# --- Messages waiting after Meta's speed limit ----------------------------------------------------
+# --- Queued messages of a paused or cancelled campaign --------------------------------------------
+
+CAMPAIGN_CANCELLED = "campaign_cancelled"
+CAMPAIGN_CANCELLED_DETAIL = "Not sent: the campaign was cancelled."
+_STOP = {Campaign.Status.PAUSED: sending.HOLD, Campaign.Status.CANCELLED: sending.STOP}
 
 
-class CampaignCancelled(sending.SendPolicyError):
-    """A campaign message waiting after Meta's 130429 when the campaign was cancelled. The
-    recipient becomes skipped (``cancelled``, via ``services.POLICY_SKIP_CODES``)."""
+class CampaignStopRules(sending.StopRules):
+    """A paused campaign (by a member or automatically) holds its queued messages until it is
+    resumed; a cancelled one stops them: they fail with ``campaign_cancelled`` and their
+    recipients become skipped (``cancelled``, ``services.POLICY_SKIP_CODES``). Messages already
+    handed to Meta finish normally. The hold is decided under the campaign's row lock, which
+    ``services.resume`` and ``services.cancel`` take first too (``_lock``)."""
 
-    default_code = "campaign_cancelled"
-    default_detail = "Not sent: the campaign was cancelled."
+    stop_code = CAMPAIGN_CANCELLED
+    stop_detail = CAMPAIGN_CANCELLED_DETAIL
 
+    def stopped(self):
+        # Compared as text: a non-campaign source_ref is never cast (and never matches).
+        return Exists(
+            Campaign.objects.filter(workspace_id=OuterRef("workspace_id"), status__in=tuple(_STOP))
+            .annotate(ref=Cast("id", output_field=CharField()))
+            .filter(ref=OuterRef("source_ref"))
+        )
 
-def check_waiting_message(message: Message) -> None:
-    """Before a waiting campaign message is sent again (``sending.register_retry_check``): a
-    paused campaign holds it until it is resumed (or its wait's limit passes), a cancelled one
-    stops it. Its first send is unchanged."""
-    status = (
-        Campaign.objects.filter(workspace_id=message.workspace_id, pk=_uuid(message.source_ref))
-        .values_list("status", flat=True)
-        .first()
-    )
-    if status == Campaign.Status.PAUSED:
-        raise sending.RetryHeld()
-    if status == Campaign.Status.CANCELLED:
-        raise CampaignCancelled()
+    def status(self, message: Message) -> str:
+        status = (
+            Campaign.objects.filter(workspace_id=message.workspace_id, pk=_uuid(message.source_ref))
+            .values_list("status", flat=True)
+            .first()
+        )
+        return _STOP.get(status, sending.SEND)
+
+    def locked_status(self, message: Message) -> str:
+        status = (
+            Campaign.objects.select_for_update()
+            .filter(workspace_id=message.workspace_id, pk=_uuid(message.source_ref))
+            .values_list("status", flat=True)
+            .first()
+        )
+        return _STOP.get(status, sending.SEND)
+
+    def statuses(self, refs) -> dict:
+        refs = list(refs)
+        ids = [campaign_id for campaign_id in (_uuid(ref) for _, ref in refs) if campaign_id]
+        rows = Campaign.objects.filter(pk__in=ids).values_list("workspace_id", "pk", "status")
+        return {
+            (workspace_id, str(pk)): _STOP.get(status, sending.SEND)
+            for workspace_id, pk, status in rows
+        }
 
 
 def _uuid(value: str) -> uuid.UUID | None:
@@ -201,4 +229,4 @@ def _uuid(value: str) -> uuid.UUID | None:
         return None
 
 
-sending.register_retry_check(Message.Source.CAMPAIGN, check_waiting_message)
+sending.register_stop_rules(Message.Source.CAMPAIGN, CampaignStopRules())

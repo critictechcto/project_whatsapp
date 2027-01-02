@@ -32,7 +32,7 @@ from django.utils.dateparse import parse_datetime
 from apps.message_templates import services as template_services
 from apps.whatsapp.client.errors import GraphAPIError, NetworkError
 
-from . import limiter, retry, sending, services
+from . import holds, limiter, retry, sending, services
 from .models import MediaAsset, Message, SendWait
 
 logger = logging.getLogger(__name__)
@@ -61,21 +61,25 @@ MAX_RETRY_COUNTDOWN_SECONDS = 300.0
 COUNTDOWN_SLACK_SECONDS = 0.5
 # A limiter wait is never shorter than this (no tight re-poll loop).
 MIN_LIMITER_WAIT_SECONDS = 0.25
+# A limiter wait longer than this gets a wait row, so the sweep finds the message if its task is
+# lost (a killed worker keeps unacknowledged tasks for an hour).
+LIMITER_ROW_AFTER_SECONDS = 30.0
 # A message's ``next_attempt_at`` is set this much before its countdown or Celery retry runs, so
 # that run's claim never finds it "not due yet" by a few milliseconds.
 DUE_TOLERANCE = timedelta(seconds=1)
 
 
 def _claim(message_id) -> bool:
-    """``queued`` -> ``sending``, unless the message is waiting and not due yet."""
+    """``queued`` -> ``sending``, unless the message is waiting and not due yet, or its owner
+    holds or stops it (a paused or cancelled campaign, ``sending.StopRules``). The owner's status
+    is read in the same statement as the claim, so a Pause racing a send gives either a send or
+    a hold, never both."""
     now = timezone.now()
     not_due = SendWait.objects.filter(message_id=OuterRef("pk"), next_attempt_at__gt=now)
-    return (
-        Message.objects.filter(pk=message_id, status=Status.QUEUED)
-        .filter(~Exists(not_due))
-        .update(status=Status.SENDING, updated_at=now)
-        == 1
-    )
+    claim = Message.objects.filter(pk=message_id, status=Status.QUEUED).filter(~Exists(not_due))
+    for source, rules in sending.all_stop_rules().items():
+        claim = claim.exclude(Q(source=source) & rules.stopped())
+    return claim.update(status=Status.SENDING, updated_at=now) == 1
 
 
 def _wait_of(message: Message) -> SendWait | None:
@@ -137,28 +141,63 @@ def _graph_error_code(exc: GraphAPIError) -> str:
     return str(exc.code) if exc.code is not None else "graph_error"
 
 
+def _limit_minutes(message: Message) -> int:
+    """The message's limit in minutes (``retry.retry_limit``), without any held time."""
+    return max(1, round(retry.retry_limit(message).total_seconds() / 60))
+
+
 def _gave_up(message: Message, wait: SendWait | None, detail: str = "") -> str:
     """Fail a waiting message with 130429 once its limit has passed."""
-    minutes = 0
-    if wait is not None:
-        minutes = max(1, round((wait.deadline - wait.first_limited_at).total_seconds() / 60))
-    text = f"Not sent: Meta's speed limit was still reached after {minutes} minutes of retries."
+    text = (
+        f"Not sent: Meta's speed limit was still reached after {_limit_minutes(message)} minutes "
+        "of retries."
+    )
     _fail(message, retry.WAITING_ERROR_CODE, f"{detail} {text}".strip() if detail else text)
     return Status.FAILED
 
 
-def _too_late(message: Message) -> str:
+def _not_in_time(message: Message, wait: SendWait, *, queue: bool = False) -> str:
+    """A wall-clock limit (one-time password, inbox reply) passed before the message could go
+    out: 130429 when Meta refused this message before, else ``not_sent_in_time``."""
+    if wait.attempts > 0:
+        if queue:
+            _fail(message, retry.WAITING_ERROR_CODE, retry.QUEUE_TOO_LONG_TEXT)
+            return Status.FAILED
+        return _gave_up(message, wait)
+    _fail(message, retry.NOT_IN_TIME_CODE, retry.NOT_IN_TIME_TEXT)
+    return Status.FAILED
+
+
+def _too_late(message: Message, wait: SendWait) -> str:
     """A waiting message whose next try came too long after its time ran out (workers down)."""
-    _fail(message, retry.WAITING_ERROR_CODE, retry.TOO_LATE_TEXT)
+    code = retry.WAITING_ERROR_CODE if wait.attempts > 0 else retry.NOT_IN_TIME_CODE
+    _fail(message, code, retry.TOO_LATE_TEXT)
     return Status.FAILED
 
 
 def _deadline(message: Message, wait: SendWait, now: datetime) -> datetime:
-    """The wait's deadline now. While a campaign hold lasts, a limit that pauses while held
-    (``retry.limit_pauses_while_held``) moves on with the clock; OTPs and inbox replies don't."""
+    """The wait's deadline now. While a hold lasts (``holds``), a limit that pauses while held
+    (``retry.limit_pauses_while_held``) moves on with the clock; a one-time password's doesn't."""
     if wait.held_since is not None and retry.limit_pauses_while_held(message):
         return wait.deadline + max(timedelta(0), now - wait.held_since)
     return wait.deadline
+
+
+def _ensure_wait(message: Message, now: datetime, next_attempt_at: datetime) -> SendWait:
+    """A wait row for a message that has none (a long limiter wait), so the sweep finds it if
+    its task is lost."""
+    wait, _ = SendWait.objects.update_or_create(
+        message=message,
+        defaults={"next_attempt_at": next_attempt_at, "lease_until": None},
+        create_defaults={
+            "workspace_id": message.workspace_id,
+            "first_limited_at": now,
+            "deadline": now + retry.retry_limit(message),
+            "attempts": 0,
+            "next_attempt_at": next_attempt_at,
+        },
+    )
+    return wait
 
 
 def _wait_or_fail(message: Message, exc: GraphAPIError) -> str:
@@ -211,45 +250,18 @@ def _wait_or_fail(message: Message, exc: GraphAPIError) -> str:
     return Status.QUEUED
 
 
-def _hold(message: Message, wait: SendWait, now: datetime, deadline: datetime) -> str:
-    """A retry check holds the message (its campaign is paused): check again later. The hold
-    is not an attempt. For a limit that pauses while held the clock stops (``held_since``); an
-    OTP or an inbox reply still fails once its wall-clock limit has passed."""
-    pauses = retry.limit_pauses_while_held(message)
-    if not pauses and now >= deadline:
-        return _gave_up(message, wait)
-    held_since = wait.held_since or now
-    next_attempt_at = now + timedelta(seconds=retry.hold_recheck_seconds(now - held_since))
-    if not pauses:
-        next_attempt_at = min(next_attempt_at, deadline)
-    with transaction.atomic():
-        SendWait.objects.filter(pk=wait.pk).update(
-            next_attempt_at=next_attempt_at,
-            held_since=held_since,
-            lease_until=None,
-            updated_at=now,
-        )
-        _release(message)
-        _dispatch_later(message.pk, (next_attempt_at - now).total_seconds())
-    return Status.QUEUED
-
-
 def _check_waiting(message: Message, wait: SendWait) -> str | None:
-    """Before a waiting message is sent again: too late, held or stopped by its source's retry
-    check (``sending.check_retry``)? Returns the outcome, or None to send now."""
+    """Before a message with a wait row is sent: has its time run out? Returns the outcome, or
+    None to send now. A hold that is still on the row ends here (the claim found its campaign
+    no longer paused), and its time is added to a limit that pauses while held."""
     now = timezone.now()
     deadline = _deadline(message, wait, now)
-    if now > deadline + retry.TOO_LATE_AFTER:
-        return _too_late(message)
-    try:
-        sending.check_retry(message)
-    except sending.RetryHeld:
-        return _hold(message, wait, now, deadline)
-    except sending.SendPolicyError as exc:
-        _fail(message, exc.default_code, str(exc.detail))
-        return Status.FAILED
+    late_by = now - deadline
+    if not retry.limit_pauses_while_held(message) and late_by > retry.WALL_CLOCK_TOLERANCE:
+        return _not_in_time(message, wait)
+    if late_by > retry.TOO_LATE_AFTER:
+        return _too_late(message, wait)
     if wait.held_since is not None:
-        # The hold is over: the time it lasted is added to a limit that pauses while held.
         wait.deadline, wait.held_since = deadline, None
         SendWait.objects.filter(pk=wait.pk).update(
             deadline=deadline, held_since=None, updated_at=now
@@ -278,12 +290,81 @@ def _limiter_wait(reservation: limiter.Reservation) -> float:
     return max(MIN_LIMITER_WAIT_SECONDS, wait)
 
 
+def _wait_for_limiter(message: Message, wait: SendWait | None, countdown: float) -> str:
+    """The number can't send ``message`` yet: run it again after ``countdown`` seconds. Not past
+    its deadline (a wall-clock one fails instead), and a long wait gets a row for the sweep."""
+    now = timezone.now()
+    next_attempt_at = now + timedelta(seconds=countdown)
+    if wait is None and countdown > LIMITER_ROW_AFTER_SECONDS:
+        wait = _ensure_wait(message, now, next_attempt_at - DUE_TOLERANCE)
+    if wait is not None:
+        deadline = _deadline(message, wait, now)
+        wall_clock = not retry.limit_pauses_while_held(message)
+        if next_attempt_at > deadline + (
+            retry.WALL_CLOCK_TOLERANCE if wall_clock else timedelta(0)
+        ):
+            if wall_clock:
+                return _not_in_time(message, wait, queue=True)
+            _fail(message, retry.WAITING_ERROR_CODE, retry.QUEUE_TOO_LONG_TEXT)
+            return Status.FAILED
+    _release(message, countdown=countdown)
+    try:
+        dispatch_message.apply_async(args=[str(message.pk)], countdown=countdown)
+    except Exception:  # the broker is unreachable: leave a row the sweep will find
+        logger.exception("Could not schedule message %s again; the sweep will", message.pk)
+        _ensure_wait(message, now, next_attempt_at - DUE_TOLERANCE)
+    return Status.QUEUED
+
+
+# ``_not_claimed`` asks the dispatch to try its claim once more (a Resume came between them).
+CLAIM_AGAIN = "claim_again"
+
+
+def _not_claimed(message_id) -> str | None:
+    """The claim failed: the message is already claimed or done, not due yet, or its owner
+    holds or stops it (``sending.StopRules``). A held message gets its hold row, a stopped one
+    fails; both are decided under the owner's row lock, taken only when the owner's status
+    says hold or stop, so the normal send path never waits on it."""
+    message = (
+        Message.objects.select_related("send_wait")
+        .filter(pk=message_id, status=Status.QUEUED)
+        .first()
+    )
+    rules = sending.stop_rules(message.source) if message is not None else None
+    if rules is None:
+        return None
+    wait = _wait_of(message)
+    now = timezone.now()
+    due = wait is None or wait.next_attempt_at <= now
+    status = rules.status(message)
+    if status == sending.SEND:
+        return CLAIM_AGAIN if due else None
+    with transaction.atomic():
+        status = rules.locked_status(message)
+        if status == sending.SEND:
+            return CLAIM_AGAIN if due else None  # resumed meanwhile: its release has run
+        if not Message.objects.filter(pk=message.pk, status=Status.QUEUED).exists():
+            return None
+        if status == sending.STOP:
+            holds.stop_queued([message.pk], code=rules.stop_code, detail=rules.stop_detail)
+            return Status.FAILED
+        if wait is not None and wait.held_since is not None and not due:
+            return Status.QUEUED  # already held (a duplicate task)
+        holds.write_hold(message, now)
+    return Status.QUEUED
+
+
 @shared_task(bind=True, name="inbox.dispatch_message", max_retries=MAX_SEND_RETRIES)
 def dispatch_message(self, message_id: str) -> str | None:
     """Send one queued message. Safe to run more than once: only the claimant sends."""
     if not _claim(message_id):
-        logger.info("Message %s is not queued; skipping dispatch", message_id)
-        return None
+        outcome = _not_claimed(message_id)
+        if outcome != CLAIM_AGAIN:
+            if outcome is None:
+                logger.info("Message %s is not queued or not due; skipping dispatch", message_id)
+            return outcome
+        if not _claim(message_id):
+            return None
     message = Message.objects.select_related(
         "workspace",
         "conversation__contact",
@@ -306,10 +387,7 @@ def dispatch_message(self, message_id: str) -> str | None:
 
     reservation = limiter.reserve(phone.phone_number_id, str(message.pk))
     if reservation.wait > 0:
-        countdown = _limiter_wait(reservation)
-        _release(message, countdown=countdown)
-        dispatch_message.apply_async(args=[message_id], countdown=countdown)
-        return Status.QUEUED
+        return _wait_for_limiter(message, send_wait, _limiter_wait(reservation))
 
     client = template_services.client_for(phone.waba)
     body = copy.deepcopy(message.payload)
@@ -552,7 +630,13 @@ def dispatch_waiting() -> int:
     and a later run dispatches it again. ``dispatch_message`` claims the message with a
     conditional update, so a message dispatched twice is sent once. A row whose message is no
     longer queued or sending (sent, failed; or sent by older code during a deploy) is deleted
-    without sending. Returns the number of messages dispatched."""
+    without sending.
+
+    First, the safety net for held messages (``holds.release_orphans``): held rows whose
+    campaign is no longer paused are released, those of a cancelled campaign are stopped.
+    Held rows themselves come due only every 30 minutes, when their claim holds them again.
+    Returns the number of messages dispatched by the due step."""
+    holds.release_orphans()
     now = timezone.now()
     free = Q(lease_until__isnull=True) | Q(lease_until__lt=now)
     with transaction.atomic():

@@ -25,7 +25,8 @@ export const actionCopy: Record<
   pause: {
     label: 'Pause',
     title: 'Pause this campaign?',
-    description: 'Messages that are not queued yet stay unsent until you resume. Messages already handed to Meta may still be delivered.',
+    description:
+      'Nothing more is sent until you resume, including messages already waiting to go out. A few messages being sent right now may still go out.',
     confirm: 'Pause campaign',
     success: 'Campaign paused',
   },
@@ -39,7 +40,8 @@ export const actionCopy: Record<
   cancel: {
     label: 'Cancel campaign',
     title: 'Cancel this campaign?',
-    description: 'Recipients who have not been messaged yet will not receive it. This cannot be undone.',
+    description:
+      'Recipients who have not been sent the message yet will not receive it, including messages waiting to go out. A few messages being sent right now may still go out. This cannot be undone.',
     confirm: 'Cancel campaign',
     success: 'Campaign cancelled',
     danger: true,

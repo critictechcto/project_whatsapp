@@ -30,17 +30,34 @@ BACKOFF_CAP_SECONDS = 300.0
 CAMPAIGN_LIMIT = timedelta(hours=1)
 API_LIMIT = timedelta(hours=1)
 ORDER_UPDATE_LIMIT = timedelta(minutes=30)
+PAYMENT_LINK_LIMIT = timedelta(minutes=10)
+# Parts of the idempotency keys of the messages carrying a payment link (``apps.orders``:
+# ``checkout.create_and_send_payment_link`` uses "orders:<order>:payment_link:<attempt>",
+# ``notifications.notify_buyer`` "orders:<order>:notify:payment_reminder:<time>").
+PAYMENT_LINK_KEY_PARTS = (":payment_link:", ":notify:payment_reminder")
 BOT_LIMIT = timedelta(minutes=10)
 AUTOMATION_LIMIT = timedelta(minutes=10)
 INBOX_REPLY_LIMIT = timedelta(minutes=5)
 AUTHENTICATION_LIMIT = timedelta(minutes=5)
 DEFAULT_LIMIT = timedelta(hours=1)
 
-# While a retry check holds a message (its campaign is paused), it is checked again after this,
-# growing to HOLD_RECHECK_MAX_SECONDS for long holds, with jitter: 1,000 held messages cost about
-# 3 dispatch runs a second.
-HOLD_RECHECK_SECONDS = 60.0
-HOLD_RECHECK_MAX_SECONDS = 300.0
+# On a held message (its campaign is paused; ``holds``); the inbox shows it.
+HELD_TEXT = "Held: the campaign is paused. It is sent when you resume the campaign."
+# A one-time password or an inbox reply whose wall-clock limit passed while it was held or in the
+# number's queue, without a 130429 of its own: not sent, as it would arrive too late.
+NOT_IN_TIME_CODE = "not_sent_in_time"
+NOT_IN_TIME_TEXT = (
+    "Not sent: it couldn't go out within a few minutes (the campaign was paused or the number "
+    "was slowed down), and it would have arrived too late."
+)
+# The number's queue (slowed after a 130429) would send it after its limit.
+QUEUE_TOO_LONG_TEXT = (
+    "Not sent: this number was slowed down after Meta's speed limit, and the message couldn't "
+    "go out in time."
+)
+# A wall-clock limit still lets a try start this soon after the deadline (the last try is
+# scheduled at the deadline itself).
+WALL_CLOCK_TOLERANCE = timedelta(seconds=5)
 # A retry that starts this long after the deadline (the workers were down) is too late to send:
 # the message fails with 130429 without calling Meta.
 TOO_LATE_AFTER = timedelta(minutes=2)
@@ -81,10 +98,13 @@ def retry_limit(message: Message) -> timedelta:
       it fails and they can send it again rather than have it land long after the conversation.
     - Automation replies and the shop bot (menus, cart, checkout steps): 10 minutes. The
       customer just wrote; a bot answer much later no longer fits the chat.
-    - Order updates and payment links (``order_placed_at`` set; a payment link is sent once the
-      order is pending payment, which sets ``placed_at``): 30 minutes. Still useful a little
-      late, but not an hour after the buyer asked. The link itself expires after
-      ``PAYMENT_LINK_EXPIRY_MINUTES`` (30 by default), so one sent late has less time left.
+    - Payment links and payment reminders: 10 minutes. The link expires after
+      ``PAYMENT_LINK_EXPIRY_MINUTES`` (30 by default), so one sent later has too little time left.
+      They are order updates (``order_placed_at`` set once the order is pending payment) whose
+      idempotency key names the payment link (``apps.orders``: ``checkout`` and
+      ``notifications``, see ``PAYMENT_LINK_KEY_PARTS``).
+    - Other order updates (``order_placed_at`` set): 30 minutes. Still useful a little late,
+      but not an hour after the buyer asked.
     - Campaigns and developer API sends: 1 hour. Bulk sends where late is better than missing.
     """
     if (
@@ -102,24 +122,23 @@ def retry_limit(message: Message) -> timedelta:
     if source == Message.Source.AUTOMATION:
         return AUTOMATION_LIMIT
     if source == Message.Source.COMMERCE:
-        return ORDER_UPDATE_LIMIT if message.order_placed_at is not None else BOT_LIMIT
+        if message.order_placed_at is None:
+            return BOT_LIMIT
+        key = message.idempotency_key or ""
+        if any(part in key for part in PAYMENT_LINK_KEY_PARTS):
+            return PAYMENT_LINK_LIMIT
+        return ORDER_UPDATE_LIMIT
     return DEFAULT_LIMIT
 
 
 def limit_pauses_while_held(message: Message) -> bool:
-    """Whether the time a retry check holds ``message`` (its campaign paused) is left out of its
-    limit. Not for one-time passwords and inbox replies: their limits are wall-clock time from
-    the first 130429, so a pause or hold never makes them go out late."""
+    """Whether the time ``message`` is held (its campaign paused, ``holds``) is left out of its
+    limit. Only campaign messages are held; of those, a one-time password (an AUTHENTICATION
+    template) keeps a wall-clock limit, so a pause never makes it go out late. Inbox replies
+    are never held and keep wall-clock limits too."""
     if (
         message.type == Message.Type.TEMPLATE
         and message.template_category == MessageTemplate.Category.AUTHENTICATION
     ):
         return False
     return message.source != Message.Source.INBOX
-
-
-def hold_recheck_seconds(held_for: timedelta, *, rng=random) -> float:
-    """When to check a held message again: every minute for the first 10 minutes of the hold,
-    then every 5 minutes, each with up to 20% jitter."""
-    base = HOLD_RECHECK_SECONDS if held_for < timedelta(minutes=10) else HOLD_RECHECK_MAX_SECONDS
-    return rng.uniform(base * 0.8, base)

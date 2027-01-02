@@ -27,7 +27,7 @@ from rest_framework.exceptions import ValidationError
 from apps.billing import entitlements
 from apps.contacts.models import Contact, Tag
 from apps.inbox import sending
-from apps.inbox.models import MediaAsset
+from apps.inbox.models import MediaAsset, Message
 from apps.message_templates import services as template_services
 from apps.message_templates.models import MessageTemplate
 from apps.whatsapp.models import PhoneNumber
@@ -181,9 +181,11 @@ def is_note(last_error: str, last_error_code: str) -> bool:
 POLICY_SKIP_CODES = {
     "contact_opted_out": SkipReason.OPTED_OUT,
     "marketing_opt_in_required": SkipReason.NOT_OPTED_IN,
-    # A message waiting after Meta's speed limit when the campaign was cancelled (receivers).
+    # A queued message of a cancelled campaign, never sent (``cancel``, ``receivers``).
     "campaign_cancelled": SkipReason.CANCELLED,
 }
+CAMPAIGN_CANCELLED_CODE = "campaign_cancelled"
+CAMPAIGN_CANCELLED_DETAIL = "Not sent: the campaign was cancelled."
 # A queued recipient whose message waits after Meta's 130429 carries this error code: the
 # dashboard shows "Waiting: Meta's speed limit". Not failed and not sent; cleared once sent.
 SPEED_LIMIT_WAITING_CODE = "130429"
@@ -972,12 +974,20 @@ def resume(campaign: Campaign) -> Campaign:
         broadcast_progress(campaign.pk, force=True)
         if campaign.status == CampaignStatus.RUNNING:
             kick_batch(campaign.pk)
+            # Messages held while it was paused go out again, once each (under this lock).
+            sending.release_held(
+                workspace_id=campaign.workspace_id,
+                source=Message.Source.CAMPAIGN,
+                source_ref=str(campaign.pk),
+            )
     return campaign
 
 
 def cancel(campaign: Campaign) -> Campaign:
-    """Stop sending: pending recipients become skipped (``cancelled``). Messages already queued
-    in the inbox still go out."""
+    """Stop sending: pending recipients become skipped (``cancelled``), and so do queued ones
+    whose message wasn't handed to Meta yet: that message fails with ``campaign_cancelled`` and
+    is never sent. Their recipient rows keep ``queued_at`` and ``message``. A message being sent
+    right now (``sending``) finishes normally, and its recipient follows its delivery."""
     with transaction.atomic():
         campaign = _lock(campaign.pk)
         if campaign.status not in Campaign.CANCELLABLE_STATUSES:
@@ -991,7 +1001,23 @@ def cancel(campaign: Campaign) -> Campaign:
         campaign.status = CampaignStatus.CANCELLED
         campaign.cancelled_at = now
         campaign.save(update_fields=["status", "cancelled_at", "updated_at"])
-        apply_stats(campaign.pk, {"skipped_count": skipped})
+        queued = CampaignRecipient.objects.filter(
+            campaign=campaign, status=RecipientStatus.QUEUED, message__isnull=False
+        )
+        stopped = sending.stop_queued(
+            list(queued.values_list("message_id", flat=True)),
+            code=CAMPAIGN_CANCELLED_CODE,
+            detail=CAMPAIGN_CANCELLED_DETAIL,
+        )
+        unsent = 0
+        if stopped:
+            unsent = queued.filter(message_id__in=stopped).update(
+                status=RecipientStatus.SKIPPED,
+                skip_reason=SkipReason.CANCELLED,
+                error_code=CAMPAIGN_CANCELLED_CODE,
+                updated_at=now,
+            )
+        apply_stats(campaign.pk, {"skipped_count": skipped + unsent, "queued_count": -unsent})
         broadcast_progress(campaign.pk, force=True)
     return campaign
 

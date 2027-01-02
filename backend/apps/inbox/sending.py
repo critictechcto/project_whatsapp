@@ -424,31 +424,78 @@ def register_dispatch_check(source: str, check: Callable[[Message], None]) -> No
     _DISPATCH_CHECKS[source] = check
 
 
-class RetryHeld(Exception):
-    """Raised by a retry check: don't send the waiting message now, check again later (for
-    example while its campaign is paused). The wait's deadline still applies."""
+# --- Stopping queued messages (campaign pause and cancel) ---------------------------------------
+
+# What a source's owner says about its queued messages (``StopRules.status``).
+SEND = ""  # send as usual
+HOLD = "hold"  # don't send now; send after it is released (a paused campaign)
+STOP = "stop"  # never send (a cancelled campaign)
 
 
-# Extra checks before a message waiting after Meta's 130429 is sent again, registered by the app
-# that owns the source (campaigns: paused holds, cancelled stops). A check raises RetryHeld to
-# hold the message or a SendPolicyError to stop it (it fails with that error's code). They run
-# only on retries: a message's first dispatch is unchanged. ``check_dispatch_policy`` (consent,
-# 24-hour window, plan, number, template) runs before every attempt, the retries included.
-_RETRY_CHECKS: dict[str, Callable[[Message], None]] = {}
+class StopRules:
+    """How the app that owns a source stops its queued messages (campaigns: a paused campaign
+    holds them, a cancelled one stops them). Registered with :func:`register_stop_rules`; only
+    messages of that source are affected.
+
+    - :meth:`stopped` is a subquery, correlated on the message row (``OuterRef``), that is true
+      while the owner holds or stops the message. ``inbox.dispatch_message`` adds it to its claim
+      (``queued`` -> ``sending``), so a Pause racing a send gives either one send or a hold.
+    - :meth:`locked_status` locks the owner's row (``select_for_update``, inside the caller's
+      transaction) and returns ``SEND``, ``HOLD`` or ``STOP``. The hold is written under that lock,
+      and the owner's resume takes the same lock before it releases held messages
+      (:func:`release_held`), so a hold can never be written after its release.
+    - :meth:`statuses` reads many owners at once for the sweep's safety net.
+    - ``stop_code``/``stop_detail`` are stored on a message that is stopped."""
+
+    stop_code = "stopped"
+    stop_detail = "Not sent."
+
+    def stopped(self):  # pragma: no cover - interface
+        raise NotImplementedError
+
+    def status(self, message: Message) -> str:  # pragma: no cover - interface
+        """The owner's status for ``message`` without a lock (``SEND``, ``HOLD`` or ``STOP``)."""
+        raise NotImplementedError
+
+    def locked_status(self, message: Message) -> str:  # pragma: no cover - interface
+        raise NotImplementedError
+
+    def statuses(self, refs: Iterable[tuple[Any, str]]) -> dict[tuple[Any, str], str]:
+        raise NotImplementedError  # pragma: no cover - interface
 
 
-def register_retry_check(source: str, check: Callable[[Message], None]) -> None:
-    """Run ``check(message)`` before each retry of a waiting message from ``source``."""
+_STOP_RULES: dict[str, StopRules] = {}
+
+
+def register_stop_rules(source: str, rules: StopRules) -> None:
     if source not in Message.Source.values or source == Message.Source.INBOUND:
         raise ValueError(f"Invalid outbound message source {source!r}.")
-    _RETRY_CHECKS[source] = check
+    _STOP_RULES[source] = rules
 
 
-def check_retry(message: Message) -> None:
-    """The source's retry check for a waiting message (see :func:`register_retry_check`)."""
-    check = _RETRY_CHECKS.get(message.source)
-    if check is not None:
-        check(message)
+def stop_rules(source: str) -> StopRules | None:
+    return _STOP_RULES.get(source)
+
+
+def all_stop_rules() -> dict[str, StopRules]:
+    return dict(_STOP_RULES)
+
+
+def release_held(*, workspace_id, source: str, source_ref: str) -> int:
+    """Send again the messages of ``source_ref`` that were held (its campaign resumed). Call
+    inside the transaction that resumes it, holding the owner's row lock. Releases each held
+    message exactly once; returns how many."""
+    from .holds import release_held as release
+
+    return release(workspace_id=workspace_id, source=source, source_ref=source_ref)
+
+
+def stop_queued(message_ids: Iterable[UUID], *, code: str, detail: str) -> list[UUID]:
+    """Fail the ones of ``message_ids`` that are still queued (not handed to Meta) with
+    ``code`` (its campaign was cancelled); returns their ids. Messages being sent finish."""
+    from .holds import stop_queued as stop
+
+    return stop(message_ids, code=code, detail=detail)
 
 
 def _reengaged(contact: Contact, conversation: Conversation | None) -> bool:

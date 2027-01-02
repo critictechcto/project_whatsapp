@@ -112,7 +112,7 @@ Both paths go through `apply_delivery_update`, from `MessageDeliveryUpdated` wit
 Behaviour:
 
 - **What pauses.** Every `running` campaign of the workspace on the same number (131048, 133010, 131045, 131037) or the same WhatsApp Business Account (the account codes) that still has `pending` recipients. Scheduled campaigns aren't paused. They stop at their own first failure once they start. This keeps a campaign due tomorrow from being blocked by a restriction that may lift by then.
-- **What happens to recipients.** Untried recipients stay `pending`. Messages already queued in the inbox (in flight, at most one batch, `CAMPAIGN_BATCH_SIZE`) may still go out or fail. Recipients that failed stay `failed` and are never sent again by themselves.
+- **What happens to recipients.** Untried recipients stay `pending`. Messages already queued but not yet handed to Meta are held until the campaign is resumed (wave-2.md, "Pause and cancel stop queued messages too"); only those being sent at that moment may still go out or fail. Recipients that failed stay `failed` and are never sent again by themselves.
 - **Where it runs.** The pause runs in the Celery task `campaigns.pause_for_restriction`, queued on commit. It retries on database errors, so a failure isn't lost.
 - **Duplicates.** Each campaign row is locked and paused only while `running`. Many failures make **one** pause, with one `last_error` and one `campaign.progress` frame.
 - **Late or replayed failures.** A failure is dated by the message's send time: the recipient's `sent_at`, else the event time. If it is earlier than the campaign's `started_at` or its new `resumed_at`, it doesn't pause that campaign. Webhook retries of the same status change nothing.

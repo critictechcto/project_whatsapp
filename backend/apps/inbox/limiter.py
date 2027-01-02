@@ -56,7 +56,7 @@ SLOWDOWN_DEBOUNCE_SECONDS = 2.0
 # and the 300 s cap on retry countdowns).
 MAX_RESERVATION_SECONDS = 240.0
 # A booked slot this close is due: the run that comes back for it sends.
-SLOT_TOLERANCE_SECONDS = 0.5
+SLOT_TOLERANCE_SECONDS = 0.05
 # A booked slot is kept this much longer than its wait (then it lapses if its run was lost).
 SLOT_TTL_EXTRA_SECONDS = 120
 

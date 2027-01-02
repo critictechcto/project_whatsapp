@@ -6,13 +6,14 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from apps.campaigns import receivers, services, tasks
+from apps.campaigns import services, tasks
 from apps.campaigns.factories import CampaignFactory
 from apps.campaigns.models import Campaign, CampaignRecipient
 from apps.contacts.models import Contact
-from apps.inbox import limiter, sending
+from apps.inbox import limiter, retry, sending
+from apps.inbox import services as inbox_services
 from apps.inbox.models import Message, SendWait
-from apps.inbox.tasks import dispatch_message, dispatch_waiting
+from apps.inbox.tasks import dispatch_message
 from apps.message_templates.models import MessageTemplate
 from apps.whatsapp.client.errors import RateLimitedError
 
@@ -113,13 +114,11 @@ def test_pause_during_the_wait_holds_until_resumed(waiting, fake_graph, commit):
     message.refresh_from_db()
     assert message.status == Message.Status.QUEUED
     wait = SendWait.objects.get(message=message)
-    assert wait.next_attempt_at > timezone.now() + timedelta(seconds=45)
+    assert wait.next_attempt_at > timezone.now() + timedelta(minutes=25)  # no polling
     assert wait.held_since is not None
 
-    services.resume(campaign)
-    make_due(message)
     with commit():
-        assert dispatch_waiting() == 1
+        services.resume(campaign)
 
     recipient.refresh_from_db()
     assert recipient.status == CampaignRecipient.Status.SENT
@@ -128,20 +127,24 @@ def test_pause_during_the_wait_holds_until_resumed(waiting, fake_graph, commit):
 
 def test_cancel_during_the_wait_skips_the_recipient(waiting, fake_graph, commit):
     campaign, recipient, message = waiting()
-    services.cancel(campaign)
-    make_due(message)
+    queued_at = recipient.queued_at
 
     with commit():
-        assert run(message) == Message.Status.FAILED
+        services.cancel(campaign)
+    make_due(message)
+    assert run(message) is None  # already stopped by the cancel
 
     assert len(fake_graph.calls_to("send_message")) == 1
     message.refresh_from_db()
-    assert message.error_code == "campaign_cancelled"
+    assert (message.status, message.error_code) == ("failed", "campaign_cancelled")
     recipient.refresh_from_db()
     campaign.refresh_from_db()
     assert recipient.status == CampaignRecipient.Status.SKIPPED
     assert recipient.skip_reason == CampaignRecipient.SkipReason.CANCELLED
+    assert recipient.error_code == "campaign_cancelled"
+    assert (recipient.queued_at, recipient.message_id) == (queued_at, message.pk)
     assert campaign.stats["queued"] == 0 and campaign.stats["failed"] == 0
+    assert campaign.stats["skipped"] == 1
     assert not SendWait.objects.exists()
 
 
@@ -161,31 +164,170 @@ def test_opt_out_during_the_wait_skips_the_recipient(waiting, fake_graph, commit
     assert recipient.skip_reason == CampaignRecipient.SkipReason.OPTED_OUT
 
 
-def test_the_retry_check_reads_only_the_messages_own_workspace(waiting):
-    _, _, message = waiting()
+# --- Pause and cancel stop queued messages -----------------------------------------------------
+
+
+def stats(campaign) -> dict:
+    campaign.refresh_from_db()
+    return campaign.stats
+
+
+def test_pause_holds_queued_messages_and_resume_sends_them_once(queued, fake_graph, commit):
+    campaign, recipients = queued(3)
+    services.pause(campaign)
+
+    with commit():
+        for recipient in recipients:
+            assert run(recipient.message) == Message.Status.QUEUED
+
+    assert fake_graph.calls_to("send_message") == []
+    assert SendWait.objects.filter(held_since__isnull=False).count() == 3
+    assert stats(campaign)["queued"] == 3 and stats(campaign)["sent"] == 0
+    assert services.complete_if_done(campaign.pk) is False
+    message = Message.objects.get(pk=recipients[0].message_id)
+    assert message.error_message == retry.HELD_TEXT
+
+    with commit():
+        services.resume(campaign)
+    with pytest.raises(services.InvalidCampaignTransition):
+        services.resume(campaign)  # twice: refused, and nothing is queued again
+
+    assert len(fake_graph.calls_to("send_message")) == 3
+    campaign.refresh_from_db()
+    assert campaign.status == Campaign.Status.COMPLETED
+    assert stats(campaign)["sent"] == 3 and stats(campaign)["queued"] == 0
+    assert not SendWait.objects.exists()
+
+
+def test_resume_between_the_workers_check_and_its_hold_sends_once(
+    queued, fake_graph, commit, monkeypatch
+):
+    """The worker sees "paused"; Resume commits and releases (nothing is held yet); only then
+    does the worker take the campaign lock: it sees "running" and sends, never holds."""
+    campaign, recipients = queued(1)
+    services.pause(campaign)
+    rules = sending.stop_rules(Message.Source.CAMPAIGN)
+    original = type(rules).locked_status
+
+    def resume_first(self, message):
+        if Campaign.objects.get(pk=campaign.pk).status == Campaign.Status.PAUSED:
+            services.resume(campaign)
+        return original(self, message)
+
+    monkeypatch.setattr(type(rules), "locked_status", resume_first)
+    with commit():
+        assert run(recipients[0].message) == Message.Status.SENT
+
+    assert len(fake_graph.calls_to("send_message")) == 1
+    assert not SendWait.objects.exists()
+
+
+def test_pause_resume_pause_quickly(queued, fake_graph, commit):
+    campaign, recipients = queued(1)
+    message = recipients[0].message
+    services.pause(campaign)
+    run(message)  # held
+    services.resume(campaign)  # its dispatch is lost (not committed), as if paused first
+    services.pause(campaign)
+
+    with commit():
+        assert run(message) == Message.Status.QUEUED  # held again
+    assert fake_graph.calls_to("send_message") == []
+    with commit():
+        services.resume(campaign)
+
+    assert len(fake_graph.calls_to("send_message")) == 1
+
+
+def test_cancel_stops_held_and_queued_messages(queued, fake_graph, commit):
+    campaign, recipients = queued(3)
+    services.pause(campaign)
+    run(recipients[0].message)  # held; the other two are queued, not run yet
+
+    with commit():
+        services.cancel(campaign)
+    for recipient in recipients:
+        assert run(recipient.message) is None
+
+    assert fake_graph.calls_to("send_message") == []
+    rows = CampaignRecipient.objects.filter(campaign=campaign)
+    for recipient in rows:
+        assert recipient.status == CampaignRecipient.Status.SKIPPED
+        assert recipient.skip_reason == CampaignRecipient.SkipReason.CANCELLED
+        assert recipient.error_code == "campaign_cancelled"
+        assert recipient.queued_at is not None and recipient.message_id is not None
+    assert stats(campaign)["skipped"] == 3 and stats(campaign)["queued"] == 0
+    assert services.failure_reasons(campaign)["total_failed"] == 0
+    assert not SendWait.objects.exists()
+
+
+def test_cancel_leaves_a_message_being_sent_to_finish(queued, fake_graph, commit):
+    campaign, recipients = queued(2)
+    sending_now = recipients[0].message
+    Message.objects.filter(pk=sending_now.pk).update(status=Message.Status.SENDING)
+
+    with commit():
+        services.cancel(campaign)
+
+    sending_now.refresh_from_db()
+    assert sending_now.status == Message.Status.SENDING  # in its call to Meta: untouched
+    first = CampaignRecipient.objects.get(pk=recipients[0].pk)
+    assert first.status == CampaignRecipient.Status.QUEUED
+    assert stats(campaign)["queued"] == 1 and stats(campaign)["skipped"] == 1
+    # Meta accepted it: the recipient follows its delivery, the campaign stays cancelled.
+    Message.objects.filter(pk=sending_now.pk).update(
+        status=Message.Status.SENT, wamid="wamid.SENT1", sent_at=timezone.now()
+    )
+    sending_now.refresh_from_db()
+    with commit():
+        inbox_services.emit_delivery_updated(sending_now, occurred_at=timezone.now())
+    first.refresh_from_db()
+    assert first.status == CampaignRecipient.Status.SENT
+    assert stats(campaign)["sent"] == 1 and stats(campaign)["queued"] == 0
+
+
+def test_an_automatic_pause_holds_queued_messages_too(queued, fake_graph, commit):
+    campaign, recipients = queued(1)
+    services.pause_active([campaign.pk], "Meta limited sending from this number.")
+
+    with commit():
+        assert run(recipients[0].message) == Message.Status.QUEUED
+    assert fake_graph.calls_to("send_message") == []
+    with commit():
+        services.resume(campaign)
+    assert len(fake_graph.calls_to("send_message")) == 1
+
+
+def test_a_campaign_of_another_workspace_never_holds_a_message(queued, fake_graph):
+    campaign, recipients = queued(1)
     elsewhere = CampaignFactory(status=Campaign.Status.PAUSED)
-    assert elsewhere.workspace_id != message.workspace_id
-    message.source_ref = str(elsewhere.pk)
+    assert elsewhere.workspace_id != campaign.workspace_id
+    message = recipients[0].message
+    Message.objects.filter(pk=message.pk).update(source_ref=str(elsewhere.pk))
 
-    receivers.check_waiting_message(message)  # another workspace's campaign: no hold
-
-    message.source_ref = "not-a-campaign-id"
-    receivers.check_waiting_message(message)
+    assert run(message) == Message.Status.SENT
 
 
-def test_the_retry_check_holds_and_stops(waiting):
-    campaign, _, message = waiting()
+def test_the_stop_rules_read_each_campaign_in_its_own_workspace(queued):
+    campaign, recipients = queued(1)
+    rules = sending.stop_rules(Message.Source.CAMPAIGN)
+    message = recipients[0].message
+    elsewhere = CampaignFactory(status=Campaign.Status.CANCELLED)
 
+    assert rules.status(message) == sending.SEND
     Campaign.objects.filter(pk=campaign.pk).update(status=Campaign.Status.PAUSED)
-    with pytest.raises(sending.RetryHeld):
-        receivers.check_waiting_message(message)
-
+    assert rules.status(message) == sending.HOLD
     Campaign.objects.filter(pk=campaign.pk).update(status=Campaign.Status.CANCELLED)
-    with pytest.raises(receivers.CampaignCancelled):
-        receivers.check_waiting_message(message)
-
-    Campaign.objects.filter(pk=campaign.pk).update(status=Campaign.Status.RUNNING)
-    receivers.check_waiting_message(message)
+    assert rules.status(message) == sending.STOP
+    message.source_ref = "not-a-campaign-id"
+    assert rules.status(message) == sending.SEND
+    statuses = rules.statuses(
+        [(campaign.workspace_id, str(campaign.pk)), (elsewhere.workspace_id, str(elsewhere.pk))]
+    )
+    assert statuses == {
+        (campaign.workspace_id, str(campaign.pk)): sending.STOP,
+        (elsewhere.workspace_id, str(elsewhere.pk)): sending.STOP,
+    }
 
 
 @pytest.fixture

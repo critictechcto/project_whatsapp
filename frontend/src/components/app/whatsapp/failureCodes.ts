@@ -375,6 +375,14 @@ export const failureCodes: readonly FailureCode[] = [
     explanation: 'Try again later. If it keeps happening, contact us.',
     outcome: 'not_sent',
   },
+  // A one-time password or an inbox reply that couldn't go out within its few minutes (apps.inbox.retry).
+  {
+    codes: ['not_sent_in_time'],
+    anchor: OTHER_CODE_ANCHOR,
+    reason: "it couldn't go out within a few minutes",
+    explanation: 'The campaign was paused or the number was slowed down, so it was not sent late. Send a new one if it is still needed.',
+    outcome: 'not_sent',
+  },
 ]
 
 const byCode = new Map(failureCodes.flatMap((entry) => entry.codes.map((code) => [code, entry] as const)))

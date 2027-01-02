@@ -160,8 +160,8 @@ export function CampaignDetailPage() {
           {data.status === 'paused' && errorCode && isRestriction(errorCode) && (
             <span className="mt-1 block">
               {can('admin')
-                ? `${site.name} sends nothing new until you resume. A few messages already on their way may still go out. Customers already tried are not sent again.`
-                : `${site.name} sends nothing new until an admin resumes it. A few messages already on their way may still go out.`}
+                ? `${site.name} sends nothing new until you resume. A few messages being sent right now may still go out. Customers already tried are not sent again.`
+                : `${site.name} sends nothing new until an admin resumes it. A few messages being sent right now may still go out.`}
             </span>
           )}
           {errorCode && (

@@ -97,6 +97,13 @@ Error codes: `campaign_not_editable`, `invalid_campaign_transition`, `template_n
 
 The plan is checked again when a scheduled campaign is due: if the workspace lost `scheduled_campaigns` meanwhile, the campaign goes to `paused` with a `last_error` saying why and sends nothing. `resume` then sends it now (every plan with `campaigns` may send now); resuming a never-started campaign into a future `scheduled_at` needs the feature (409 `feature_not_available`).
 
+**Pause and cancel stop queued messages too** (`inbox.holds`, `campaigns.receivers.CampaignStopRules`). A campaign message that is queued but not yet handed to Meta is checked against its campaign in the same statement that claims it for sending (`queued` to `sending`), so a pause or cancel racing a send gives one send or none, never both. A message already being sent (`sending`) finishes normally, so a few messages being sent at that moment may still go out.
+
+- **Paused** (by a member or automatically, such as `pause_for_restriction`): the message is held. It stays `queued`, with its recipient `queued`, and the inbox shows "Held: the campaign is paused. It is sent when you resume the campaign." `resume` releases every held message once, under the campaign's row lock (the lock the hold is written under), and each is sent with every check done again: opt-out, template, plan and number. Held time doesn't count toward a message's retry limit, except for a one-time password (an AUTHENTICATION template), which fails with `not_sent_in_time` rather than go out late. A paused campaign with held messages is never completed. The sweep `inbox.dispatch_waiting` is a safety net: it releases held messages whose campaign is no longer paused and stops those of a cancelled one.
+- **Cancelled:** queued messages are never sent. They fail with `campaign_cancelled` ("Not sent: the campaign was cancelled."), and their recipients become `skipped` with `skip_reason` `cancelled` and `error_code` `campaign_cancelled`, keeping `queued_at` and `message`. So they are not failures, and Resend doesn't offer them. Pending recipients become skipped as before.
+
+Only campaign messages are affected: inbox replies, automations, commerce and developer API sends are unchanged.
+
 Rules: `OPTED_OUT` contacts are always skipped; MARKETING templates also require `OPTED_IN`; consent is snapshotted at materialisation and re-checked at dispatch. Template must be APPROVED at launch (409 `template_not_approved`).
 
 ## Automations — `/api/v1/automations/`

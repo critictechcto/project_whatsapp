@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { NOT_SENT_CODES, failureLabel } from '../analytics/format'
-import { isWaitingForSpeedLimit, recipientDetail } from './recipientText'
+import { HELD_TEXT, isHeld, isWaitingForSpeedLimit, recipientDetail } from './recipientText'
 
 describe('recipientDetail', () => {
   it('says a recipient stopped because the plan had ended was not sent, not a Meta error', () => {
@@ -68,5 +68,20 @@ describe("waiting after Meta's speed limit", () => {
     const failed = { status: 'failed' as const, skip_reason: '', error_code: '130429' }
     expect(isWaitingForSpeedLimit(failed)).toBe(false)
     expect(recipientDetail(failed)).not.toMatch(/^Waiting/)
+  })
+})
+
+describe('paused and cancelled campaigns', () => {
+  it('shows a queued recipient of a paused campaign as held', () => {
+    const queued = { status: 'queued' as const, skip_reason: '', error_code: '' }
+    expect(isHeld(queued, 'paused')).toBe(true)
+    expect(recipientDetail(queued, 'paused')).toBe(HELD_TEXT)
+    expect(isHeld(queued, 'running')).toBe(false)
+    expect(recipientDetail(queued, 'running')).toBe('')
+  })
+
+  it('explains a recipient skipped because the campaign was cancelled', () => {
+    const skipped = { status: 'skipped' as const, skip_reason: 'cancelled', error_code: 'campaign_cancelled' }
+    expect(recipientDetail(skipped, 'cancelled')).toBe('Skipped: the campaign was cancelled before this message was sent.')
   })
 })
