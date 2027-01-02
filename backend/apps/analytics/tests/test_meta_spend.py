@@ -305,8 +305,9 @@ def test_cached_for_a_minute(client, conversation):
     assert spend(client)["total_estimated_paise"] == 86
 
 
-# User and membership lookups, then numbers, usage and payment issue.
-MAX_QUERIES = 6
+# User and membership lookups, then numbers, usage, the payment issue count and the
+# unresolved-131042 check (failed messages, then accepted ones).
+MAX_QUERIES = 8
 
 
 @pytest.mark.parametrize("size", [1, 4])

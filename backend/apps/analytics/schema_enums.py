@@ -20,7 +20,34 @@ PAYMENT_METHODS = (
 )
 REPORTS = ("messages", "templates", "campaigns", "team", "commerce")
 
+# Workspace alerts (alerts.py).
+ALERT_LEVELS = ("urgent", "attention", "info")
+ALERT_AREAS = ("whatsapp", "campaigns", "templates", "billing", "store", "account")
+ALERT_SUBJECT_TYPES = ("waba", "phone_number", "campaign", "template")
+# Every kind, in the order alerts of one level are listed (most important first).
+ALERT_KINDS = (
+    "meta_payment",
+    "access_lost",
+    "account_restricted",
+    "whatsapp_setup_failed",
+    "number_not_registered",
+    "display_name_not_approved",
+    "campaign_paused",
+    "number_limited",
+    "template_category_limit",
+    "quality_low",
+    "display_name_declined",
+    "campaign_speed_limit",
+    "campaign_failures",
+    "quality_medium",
+    "whatsapp_not_connected",
+)
+
 ENUM_NAME_OVERRIDES = {
     "AnalyticsMessageSourceEnum": MESSAGE_SOURCES,
     "AnalyticsPaymentMethodEnum": PAYMENT_METHODS,
+    "AlertLevelEnum": ALERT_LEVELS,
+    "AlertAreaEnum": ALERT_AREAS,
+    "AlertSubjectTypeEnum": ALERT_SUBJECT_TYPES,
+    "AlertKindEnum": ALERT_KINDS,
 }

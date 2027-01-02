@@ -12,10 +12,12 @@ from common.exceptions import FeatureNotAvailable
 from common.roles import Role
 from common.tenancy import WorkspaceScopedAPIView
 
-from . import exports, meta_spend, reports
+from . import alerts, exports, meta_spend, reports
 from .ranges import ReportRange, parse_range
 from .schema_enums import REPORTS
 from .serializers import (
+    AlertSeenRequestSerializer,
+    AlertsSerializer,
     AnalyticsCampaignsSerializer,
     AnalyticsCommerceSerializer,
     AnalyticsMessagesSerializer,
@@ -217,6 +219,52 @@ class MetaSpendView(AnalyticsView):
             data = dict(AnalyticsMetaSpendSerializer(raw).data)
             cache.set(key, data, CACHE_SECONDS)
         return Response(data)
+
+
+class AlertsView(AnalyticsView):
+    """The workspace's active problems, for the dashboard's banner, nav marks and alerts list."""
+
+    serializer_class = AlertsSerializer
+    required_feature = None  # every member on any plan
+
+    @extend_schema(
+        operation_id="analytics_alerts_retrieve",
+        summary="Active workspace alerts",
+        description=(
+            "Problems UpChatz already knows about, most important first: computed on each request "
+            "from stored state, with no Meta calls, so each one clears itself once resolved. "
+            "Readable by every member on any plan; campaign alerts need the `campaigns` feature. "
+            "Alerts with a `seen_key` last until the member opens their page."
+        ),
+        responses={200: AlertsSerializer},
+    )
+    def get(self, request):
+        data = alerts.workspace_alerts(self.workspace, request.user)
+        return Response(AlertsSerializer(data).data)
+
+
+class AlertSeenView(AnalyticsView):
+    """Records that the member opened the page of an alert with a ``seen_key``."""
+
+    serializer_class = AlertSeenRequestSerializer
+    required_feature = None
+    write_role = Role.VIEWER  # only the member's own record
+
+    @extend_schema(
+        operation_id="analytics_alerts_seen_create",
+        summary="Mark an alert as seen",
+        description="Idempotent. The alert stops showing for this member only.",
+        request=AlertSeenRequestSerializer,
+        responses={204: None, 400: OpenApiResponse(description="`invalid`: unknown key")},
+    )
+    def post(self, request):
+        body = AlertSeenRequestSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        key = body.validated_data["key"]
+        if not alerts.is_seen_key(key):
+            raise serializers.ValidationError({"key": ["Use the seen_key of an alert."]})
+        alerts.mark_seen(self.workspace, request.user, key)
+        return Response(status=204)
 
 
 class ExportQuerySerializer(serializers.Serializer):

@@ -1,0 +1,473 @@
+"""Workspace alerts: the problems UpChatz already knows about, for the dashboard's banner, nav marks
+and alerts list (``GET /api/v1/analytics/alerts/``).
+
+Read-only over the other apps' rows, a fixed number of aggregate queries, no Meta calls. Each alert
+clears itself: it is computed from the current state on every request, never stored. The only
+write is :class:`~apps.analytics.models.AlertSeen`, for alerts that last until their page is
+opened.
+
+Levels: ``urgent`` means sending or selling is stopped; ``attention`` needs a look; ``info`` is
+good to know. Setup steps (``setup``) are worded as a step to finish, not an error.
+
+Single failed messages (131026, 131049 and the like) are never alerts. Meta codes that stop a whole
+number or account are, while they last: the newest failure with such a code has no outbound
+message accepted by Meta after it (a ``wamid`` and status sent, delivered or read) on the same
+number or account (:func:`unresolved_failures`).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+from django.db.models import Count, F, Max
+from django.utils import timezone
+
+from apps.billing import entitlements
+from apps.campaigns.models import Campaign, CampaignRecipient
+from apps.inbox.models import Message
+from apps.whatsapp.models import PhoneNumber, WhatsAppBusinessAccount
+from common.roles import Role
+
+from .models import AlertSeen
+from .schema_enums import ALERT_KINDS, ALERT_LEVELS
+
+URGENT = "urgent"
+ATTENTION = "attention"
+INFO = "info"
+LEVELS = ALERT_LEVELS
+KINDS = ALERT_KINDS
+KIND_ORDER = {kind: index for index, kind in enumerate(KINDS)}
+LEVEL_ORDER = {level: index for index, level in enumerate(LEVELS)}
+
+# How far back failed messages are read for the number- and account-level codes. A failure older
+# than this with nothing sent since stops showing; the ``(workspace, created_at)`` index bounds it.
+FAILURE_WINDOW = timedelta(days=30)
+ACCEPTED = (Message.Status.SENT, Message.Status.DELIVERED, Message.Status.READ)
+
+# A finished campaign "with many failures": at least this many failed recipients, and at least
+# this share of the recipients it tried to send to (total minus skipped).
+MANY_FAILURES_MIN = 10
+MANY_FAILURES_PERCENT = 20
+# Finished campaigns older than this are never flagged (so old campaigns don't all appear at once).
+FINISHED_WINDOW = timedelta(days=14)
+# The newest finished campaigns checked for many failures, and the active ones read at most.
+MAX_FINISHED = 5
+MAX_ACTIVE = 20
+# Meta's code for "Cloud API message throughput has been reached": the number's sending speed.
+SPEED_LIMIT_CODE = "130429"
+
+CAMPAIGN_FAILURES_SEEN = "campaign_failures"
+# ``seen_key`` prefixes that ``POST alerts/seen/`` accepts.
+SEEN_PREFIXES = (CAMPAIGN_FAILURES_SEEN,)
+
+
+@dataclass(frozen=True)
+class FailureRule:
+    """Meta codes after which every later message from the same number or account would fail too."""
+
+    kind: str
+    codes: frozenset[str]
+    scope: str  # "number" or "account"
+    level: str
+
+
+# Meanings from Meta's error code reference (apps.campaigns.services.RESTRICTION_PAUSES).
+PAYMENT_RULE = FailureRule("meta_payment", frozenset({"131042"}), "account", URGENT)
+FAILURE_RULES = (
+    PAYMENT_RULE,
+    # The access token expired or was revoked (TokenInvalidError).
+    FailureRule("access_lost", frozenset({"190", "0", "102"}), "account", URGENT),
+    FailureRule("account_restricted", frozenset({"131031", "368"}), "account", URGENT),
+    FailureRule("number_not_registered", frozenset({"133010", "131045"}), "number", URGENT),
+    FailureRule("display_name_not_approved", frozenset({"131037"}), "number", URGENT),
+    FailureRule("number_limited", frozenset({"131048"}), "number", ATTENTION),
+    FailureRule("template_category_limit", frozenset({"131064"}), "account", ATTENTION),
+)
+
+
+@dataclass
+class UnresolvedFailure:
+    rule: FailureRule
+    waba_id: Any
+    phone_id: Any  # None for an account-level rule
+    code: str
+    last_failed_at: datetime
+    count: int
+
+
+def unresolved_failures(
+    workspace, rules=FAILURE_RULES, *, now: datetime | None = None
+) -> list[UnresolvedFailure]:
+    """Number- or account-level failures that nothing sent since has cleared. One query, plus one
+    more only when there are such failures."""
+    now = now or timezone.now()
+    since = now - FAILURE_WINDOW
+    by_code = {code: rule for rule in rules for code in rule.codes}
+    rows = list(
+        Message.objects.filter(
+            workspace=workspace,
+            direction=Message.Direction.OUTBOUND,
+            status=Message.Status.FAILED,
+            error_code__in=list(by_code),
+            created_at__gte=since,
+            failed_at__isnull=False,
+        )
+        .values(
+            "error_code",
+            phone_id=F("conversation__phone_number_id"),
+            waba_id=F("conversation__phone_number__waba_id"),
+        )
+        .annotate(last=Max("failed_at"), count=Count("pk"))
+        .order_by()
+    )
+    if not rows:
+        return []
+
+    groups: dict[tuple, UnresolvedFailure] = {}
+    for row in rows:
+        rule = by_code[row["error_code"]]
+        phone_id = row["phone_id"] if rule.scope == "number" else None
+        key = (rule.kind, row["waba_id"], phone_id)
+        group = groups.get(key)
+        if group is None:
+            groups[key] = UnresolvedFailure(
+                rule, row["waba_id"], phone_id, row["error_code"], row["last"], row["count"]
+            )
+            continue
+        group.count += row["count"]
+        if row["last"] > group.last_failed_at:
+            group.last_failed_at, group.code = row["last"], row["error_code"]
+
+    earliest = min(group.last_failed_at for group in groups.values())
+    accepted_by_phone: dict[Any, datetime] = {}
+    accepted_by_waba: dict[Any, datetime] = {}
+    for row in (
+        Message.objects.filter(
+            workspace=workspace,
+            direction=Message.Direction.OUTBOUND,
+            status__in=ACCEPTED,
+            wamid__isnull=False,
+            created_at__gte=since,
+            sent_at__gt=earliest,
+        )
+        .values(
+            phone_id=F("conversation__phone_number_id"),
+            waba_id=F("conversation__phone_number__waba_id"),
+        )
+        .annotate(last=Max("sent_at"))
+        .order_by()
+    ):
+        accepted_by_phone[row["phone_id"]] = row["last"]
+        current = accepted_by_waba.get(row["waba_id"])
+        if current is None or row["last"] > current:
+            accepted_by_waba[row["waba_id"]] = row["last"]
+
+    unresolved = []
+    for group in groups.values():
+        if group.rule.scope == "number":
+            accepted = accepted_by_phone.get(group.phone_id)
+        else:
+            accepted = accepted_by_waba.get(group.waba_id)
+        if accepted is None or accepted <= group.last_failed_at:
+            unresolved.append(group)
+    return unresolved
+
+
+def payment_issue_active(workspace) -> bool:
+    """Whether Meta's newest 131042 on one of the workspace's accounts is still unresolved."""
+    return bool(unresolved_failures(workspace, (PAYMENT_RULE,)))
+
+
+@dataclass
+class Alert:
+    kind: str
+    level: str
+    area: str
+    subject: dict | None = None  # {"type", "id", "name"}
+    code: str = ""
+    count: int = 0
+    since: datetime | None = None
+    setup: bool = False
+    # The lowest role that can act on it; members below it are told to ask an owner or admin.
+    action_role: str = Role.ADMIN
+    seen_key: str = ""
+
+    @property
+    def key(self) -> str:
+        return f"{self.kind}:{self.subject['id']}" if self.subject else self.kind
+
+
+def _subject(kind: str, pk, name: str) -> dict:
+    return {"type": kind, "id": str(pk), "name": name or ""}
+
+
+def _waba_subject(waba: WhatsAppBusinessAccount) -> dict:
+    return _subject("waba", waba.pk, waba.name or waba.waba_id)
+
+
+def _phone_subject(phone: PhoneNumber) -> dict:
+    return _subject("phone_number", phone.pk, phone.display_phone_number)
+
+
+def _is_reconnect_required(waba: WhatsAppBusinessAccount) -> bool:
+    """Disconnected because Meta stopped accepting our access (``mark_reconnect_required``) or
+    disconnected it in Meta (the account-update webhook), not by the seller in UpChatz."""
+    return (
+        waba.status == WhatsAppBusinessAccount.Status.DISCONNECTED
+        and "reconnect required" in (waba.last_error or "").lower()
+    )
+
+
+def whatsapp_alerts(workspace, *, now: datetime) -> tuple[list[Alert], int]:
+    """Alerts about the workspace's WhatsApp accounts and numbers, and how many accounts it has
+    connected (so the dashboard names the account only when there is more than one)."""
+    wabas = {
+        waba.pk: waba
+        for waba in WhatsAppBusinessAccount.objects.filter(workspace=workspace).only(
+            "id", "waba_id", "name", "status", "onboarding_status", "last_error", "updated_at"
+        )
+    }
+    phones = list(
+        PhoneNumber.objects.filter(workspace=workspace)
+        .only(
+            "id",
+            "waba_id",
+            "display_phone_number",
+            "quality_rating",
+            "meta_status",
+            "name_status",
+            "registration_status",
+            "is_coexistence",
+            "updated_at",
+            "last_synced_at",
+        )
+        .order_by("-is_default", "created_at", "pk")
+    )
+    disconnected = {
+        pk
+        for pk, waba in wabas.items()
+        if waba.status == WhatsAppBusinessAccount.Status.DISCONNECTED
+    }
+    alerts: dict[tuple[str, str], Alert] = {}
+
+    def add(alert: Alert) -> None:
+        alerts.setdefault((alert.kind, alert.subject["id"] if alert.subject else ""), alert)
+
+    for waba in wabas.values():
+        if _is_reconnect_required(waba):
+            add(
+                Alert("access_lost", URGENT, "whatsapp", _waba_subject(waba), since=waba.updated_at)
+            )
+        elif waba.pk in disconnected:
+            continue
+        elif waba.status in (
+            WhatsAppBusinessAccount.Status.RESTRICTED,
+            WhatsAppBusinessAccount.Status.DISABLED,
+        ):
+            add(
+                Alert(
+                    "account_restricted",
+                    URGENT,
+                    "whatsapp",
+                    _waba_subject(waba),
+                    since=waba.updated_at,
+                )
+            )
+        elif waba.onboarding_status == WhatsAppBusinessAccount.OnboardingStatus.FAILED:
+            add(
+                Alert(
+                    "whatsapp_setup_failed",
+                    URGENT,
+                    "whatsapp",
+                    _waba_subject(waba),
+                    since=waba.updated_at,
+                )
+            )
+
+    live_phones = [phone for phone in phones if phone.waba_id not in disconnected]
+    phones_by_pk = {phone.pk: phone for phone in phones}
+    for phone in live_phones:
+        if (
+            phone.registration_status == PhoneNumber.RegistrationStatus.FAILED
+            and not phone.is_coexistence
+        ):
+            add(
+                Alert(
+                    "number_not_registered",
+                    URGENT,
+                    "whatsapp",
+                    _phone_subject(phone),
+                    since=phone.updated_at,
+                )
+            )
+        if (
+            phone.quality_rating == PhoneNumber.QualityRating.RED
+            or phone.meta_status.upper() == "FLAGGED"
+        ):
+            add(Alert("quality_low", ATTENTION, "whatsapp", _phone_subject(phone)))
+        elif phone.quality_rating == PhoneNumber.QualityRating.YELLOW:
+            add(Alert("quality_medium", INFO, "whatsapp", _phone_subject(phone)))
+        if phone.name_status.upper() in ("DECLINED", "EXPIRED"):
+            add(Alert("display_name_declined", ATTENTION, "whatsapp", _phone_subject(phone)))
+
+    for failure in unresolved_failures(workspace, now=now):
+        if failure.waba_id in disconnected or failure.waba_id not in wabas:
+            continue
+        if failure.rule.scope == "number":
+            phone = phones_by_pk.get(failure.phone_id)
+            if phone is None:
+                continue
+            subject = _phone_subject(phone)
+        else:
+            subject = _waba_subject(wabas[failure.waba_id])
+        key = (failure.rule.kind, subject["id"])
+        existing = alerts.get(key)
+        if existing is not None:  # the stored state already says it; add Meta's code
+            existing.code = existing.code or failure.code
+            existing.count = failure.count
+            continue
+        alerts[key] = Alert(
+            failure.rule.kind,
+            failure.rule.level,
+            "whatsapp",
+            subject,
+            code=failure.code,
+            count=failure.count,
+            since=failure.last_failed_at,
+        )
+
+    connected = [waba for pk, waba in wabas.items() if pk not in disconnected]
+    reconnecting = any(alert.kind == "access_lost" for alert in alerts.values())
+    if not live_phones and not reconnecting:
+        add(Alert("whatsapp_not_connected", INFO, "whatsapp", setup=True))
+    return list(alerts.values()), len(connected)
+
+
+def campaign_alerts(workspace, user, *, now: datetime) -> list[Alert]:
+    """Paused campaigns, running or paused ones hit by Meta's speed limit, and recently finished
+    ones with many failures that ``user`` hasn't opened since."""
+    if not entitlements.has_feature(workspace, entitlements.CAMPAIGNS):
+        return []
+    Status = Campaign.Status
+    fields = (
+        "id",
+        "name",
+        "status",
+        "last_error",
+        "last_error_code",
+        "paused_at",
+        "completed_at",
+        "total_count",
+        "skipped_count",
+        "failed_count",
+    )
+    active = list(
+        Campaign.objects.filter(workspace=workspace, status__in=(Status.RUNNING, Status.PAUSED))
+        .order_by("-updated_at")
+        .values(*fields)[:MAX_ACTIVE]
+    )
+    finished = [
+        row
+        for row in Campaign.objects.filter(
+            workspace=workspace,
+            status__in=(Status.COMPLETED, Status.FAILED),
+            completed_at__gte=now - FINISHED_WINDOW,
+            failed_count__gte=MANY_FAILURES_MIN,
+        )
+        .order_by("-completed_at")
+        .values(*fields)[:MAX_FINISHED]
+        if row["failed_count"] * 100
+        >= MANY_FAILURES_PERCENT * max(row["total_count"] - row["skipped_count"], 1)
+    ]
+
+    failures: dict[Any, dict[str, int]] = {}
+    ids = [row["id"] for row in active if row["failed_count"]] + [row["id"] for row in finished]
+    if ids:
+        for row in (
+            CampaignRecipient.objects.filter(
+                workspace=workspace, campaign_id__in=ids, status=CampaignRecipient.Status.FAILED
+            )
+            .values("campaign_id", "error_code")
+            .annotate(count=Count("pk"))
+            .order_by()
+        ):
+            failures.setdefault(row["campaign_id"], {})[row["error_code"]] = row["count"]
+
+    alerts = []
+    for row in active:
+        subject = _subject("campaign", row["id"], row["name"])
+        if row["status"] == Status.PAUSED and row["last_error"]:
+            # Paused by UpChatz because of a problem (a manual pause leaves no last_error).
+            alerts.append(
+                Alert(
+                    "campaign_paused",
+                    URGENT,
+                    "campaigns",
+                    subject,
+                    code=row["last_error_code"],
+                    since=row["paused_at"],
+                )
+            )
+        speed = failures.get(row["id"], {}).get(SPEED_LIMIT_CODE, 0)
+        if speed:
+            alerts.append(
+                Alert(
+                    "campaign_speed_limit",
+                    ATTENTION,
+                    "campaigns",
+                    subject,
+                    code=SPEED_LIMIT_CODE,
+                    count=speed,
+                )
+            )
+
+    candidates = []
+    for row in finished:
+        codes = failures.get(row["id"], {})
+        top = max(codes.items(), key=lambda item: (item[1], item[0]), default=("", 0))[0]
+        candidates.append(
+            Alert(
+                "campaign_failures",
+                ATTENTION,
+                "campaigns",
+                _subject("campaign", row["id"], row["name"]),
+                code=top,
+                count=row["failed_count"],
+                since=row["completed_at"],
+                action_role=Role.VIEWER,
+                seen_key=f"{CAMPAIGN_FAILURES_SEEN}:{row['id']}",
+            )
+        )
+    if candidates:
+        seen = set(
+            AlertSeen.objects.filter(
+                workspace=workspace, user=user, key__in=[alert.seen_key for alert in candidates]
+            ).values_list("key", flat=True)
+        )
+        alerts.extend(alert for alert in candidates if alert.seen_key not in seen)
+    return alerts
+
+
+def _sort_key(alert: Alert):
+    since = alert.since.timestamp() if alert.since else 0
+    return (LEVEL_ORDER[alert.level], KIND_ORDER[alert.kind], -since, alert.key)
+
+
+def workspace_alerts(workspace, user, *, now: datetime | None = None) -> dict:
+    """Every active alert of ``workspace`` for ``user``, most important first."""
+    now = now or timezone.now()
+    whatsapp, account_count = whatsapp_alerts(workspace, now=now)
+    alerts = whatsapp + campaign_alerts(workspace, user, now=now)
+    alerts.sort(key=_sort_key)
+    return {"alerts": alerts, "whatsapp_account_count": account_count}
+
+
+def is_seen_key(value: str) -> bool:
+    prefix, _, rest = value.partition(":")
+    return prefix in SEEN_PREFIXES and 0 < len(rest) <= 64 and rest.replace("-", "").isalnum()
+
+
+def mark_seen(workspace, user, key: str) -> None:
+    AlertSeen.objects.get_or_create(workspace=workspace, user=user, key=key)

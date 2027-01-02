@@ -4,8 +4,16 @@ from rest_framework import serializers
 
 from apps.campaigns.models import Campaign
 from apps.orders.models import Order
+from common.roles import Role
 
-from .schema_enums import MESSAGE_SOURCES, PAYMENT_METHODS
+from .schema_enums import (
+    ALERT_AREAS,
+    ALERT_KINDS,
+    ALERT_LEVELS,
+    ALERT_SUBJECT_TYPES,
+    MESSAGE_SOURCES,
+    PAYMENT_METHODS,
+)
 
 
 def rate_field():
@@ -200,6 +208,12 @@ class AnalyticsMetaSpendNumberSerializer(serializers.Serializer):
 class AnalyticsPaymentIssueSerializer(serializers.Serializer):
     failed_last_7_days = serializers.IntegerField()
     last_failed_at = serializers.DateTimeField(allow_null=True)
+    active = serializers.BooleanField(
+        help_text=(
+            "Meta's newest 131042 on one of the workspace's accounts has no outbound message "
+            "accepted by Meta after it (the `meta_payment` alert)."
+        )
+    )
 
 
 class AnalyticsMetaSpendSerializer(serializers.Serializer):
@@ -214,3 +228,47 @@ class AnalyticsMetaSpendSerializer(serializers.Serializer):
     numbers = AnalyticsMetaSpendNumberSerializer(many=True)
     total_estimated_paise = serializers.IntegerField()
     payment_issue = AnalyticsPaymentIssueSerializer()
+
+
+# --- Workspace alerts --------------------------------------------------------------------------
+
+
+class AlertSubjectSerializer(serializers.Serializer):
+    type = serializers.ChoiceField(choices=ALERT_SUBJECT_TYPES)
+    id = serializers.CharField()
+    name = serializers.CharField(help_text="Account or campaign name, or the display number.")
+
+
+class AlertSerializer(serializers.Serializer):
+    key = serializers.CharField(help_text="Stable while the alert lasts: kind and subject id.")
+    kind = serializers.ChoiceField(choices=ALERT_KINDS)
+    level = serializers.ChoiceField(
+        choices=ALERT_LEVELS,
+        help_text="`urgent`: sending or selling is stopped; `attention`; `info`.",
+    )
+    area = serializers.ChoiceField(
+        choices=ALERT_AREAS, help_text="The dashboard area that holds the fix."
+    )
+    setup = serializers.BooleanField(help_text="A setup step to finish, not an error.")
+    subject = AlertSubjectSerializer(allow_null=True)
+    code = serializers.CharField(help_text="Meta's error code behind it, when there is one.")
+    count = serializers.IntegerField(help_text="Messages or recipients affected, when counted.")
+    since = serializers.DateTimeField(allow_null=True)
+    action_role = serializers.ChoiceField(
+        choices=Role.choices,
+        help_text="The lowest role that can fix it; others are told to ask an owner or admin.",
+    )
+    seen_key = serializers.CharField(
+        help_text="Set on alerts that last until their page is opened: post it to `alerts/seen/`."
+    )
+
+
+class AlertsSerializer(serializers.Serializer):
+    alerts = AlertSerializer(many=True)
+    whatsapp_account_count = serializers.IntegerField(
+        help_text="Connected WhatsApp Business Accounts: name the account when more than one."
+    )
+
+
+class AlertSeenRequestSerializer(serializers.Serializer):
+    key = serializers.CharField(max_length=128)

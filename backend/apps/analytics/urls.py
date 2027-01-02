@@ -13,4 +13,6 @@ urlpatterns = [
     path("commerce/", views.CommerceView.as_view(), name="commerce"),
     path("meta-spend/", views.MetaSpendView.as_view(), name="meta-spend"),
     path("export/", views.ExportView.as_view(), name="export"),
+    path("alerts/", views.AlertsView.as_view(), name="alerts"),
+    path("alerts/seen/", views.AlertSeenView.as_view(), name="alerts-seen"),
 ]

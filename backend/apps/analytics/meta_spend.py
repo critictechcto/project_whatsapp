@@ -20,6 +20,7 @@ from rest_framework import serializers
 from apps.inbox.models import Message
 from apps.whatsapp.models import PhoneNumber
 
+from .alerts import payment_issue_active
 from .ranges import local_midnight, workspace_zone
 
 MAX_MONTHS_BACK = 12
@@ -136,7 +137,8 @@ def usage_rows(workspace, month: ReportMonth):
 
 
 def payment_issue(workspace) -> dict:
-    """Outbound messages Meta refused with 131042 in the last 7 days. One query."""
+    """Outbound messages Meta refused with 131042 in the last 7 days (one query), and whether the
+    ``meta_payment`` alert is active (``alerts.payment_issue_active``, one or two queries)."""
     since = timezone.now() - PAYMENT_ISSUE_WINDOW
     totals = Message.objects.filter(
         workspace=workspace,
@@ -145,7 +147,11 @@ def payment_issue(workspace) -> dict:
         error_code=PAYMENT_ISSUE_ERROR_CODE,
         failed_at__gte=since,
     ).aggregate(count=Count("pk"), last=Max("failed_at"))
-    return {"failed_last_7_days": totals["count"] or 0, "last_failed_at": totals["last"]}
+    return {
+        "failed_last_7_days": totals["count"] or 0,
+        "last_failed_at": totals["last"],
+        "active": payment_issue_active(workspace),
+    }
 
 
 def meta_spend(workspace, month: ReportMonth) -> dict:
