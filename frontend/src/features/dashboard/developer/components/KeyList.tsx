@@ -5,7 +5,9 @@ import { Button, Dialog, EmptyState, Skeleton, StatusBadge, useToast } from '../
 import { formatDateTime, formatRelative } from '../../../../lib/datetime'
 import { useWorkspace } from '../../../../lib/workspace'
 import { actionErrorMessage } from '../../settings/ui/hooks'
+import { HelpLink } from '../../help/HelpLink'
 import { cancelApiKey, developerKeys, useApiKeys } from '../queries'
+import { API_GUIDE_PAGES } from './DeveloperFrame'
 import type { ApiKey } from '../types'
 
 export const CREATOR_LEFT_WARNING =
@@ -130,7 +132,12 @@ function KeyCard({ apiKey, onCancel }: { apiKey: ApiKey; onCancel?: () => void }
       {creatorWarning && (
         <p role="note" className="mt-3 flex items-start gap-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-ink">
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber" aria-hidden="true" />
-          {CREATOR_LEFT_WARNING}
+          <span>
+            {CREATOR_LEFT_WARNING}{' '}
+            <HelpLink slug={API_GUIDE_PAGES.security} hash="creator-left">
+              Keep your API key safe
+            </HelpLink>
+          </span>
         </p>
       )}
     </li>

@@ -2,12 +2,14 @@ import { Activity } from 'lucide-react'
 import { useState } from 'react'
 import { Button, EmptyState, Input, Skeleton, StatusBadge, choiceHitAreaClasses } from '../../../components/app'
 import { failureCodeInfo, failureLabelOf } from '../../../components/app/whatsapp/failureCodes'
+import { API_ERRORS_GUIDE_SLUG, apiErrorAnchor } from '../../../config/developerApiErrors'
 import { cn } from '../../../lib/cn'
 import { formatDateTime } from '../../../lib/datetime'
 import { useWorkspace } from '../../../lib/workspace'
 import { FailureHelpLink } from '../help/FailureHelpLink'
+import { HelpLink } from '../help/HelpLink'
 import { actionErrorMessage } from '../settings/ui/hooks'
-import { DeveloperFrame } from './components/DeveloperFrame'
+import { API_GUIDE_PAGES, DeveloperFrame } from './components/DeveloperFrame'
 import { useApiActivity, type ActivityFilters } from './queries'
 import type { ApiRequestRow } from './types'
 
@@ -42,7 +44,8 @@ export function DeveloperActivityPage() {
             Activity
           </h2>
           <p className="mt-1 text-[13px] text-muted">
-            Every request made with your keys in the last 90 days: what was sent, what was refused and why. {IP_HELP}
+            Every request made with your keys in the last 90 days: what was sent, what was refused and why. {IP_HELP}{' '}
+            <HelpLink slug={API_GUIDE_PAGES.activity}>About the Activity list and the limits</HelpLink>
           </p>
         </div>
 
@@ -152,6 +155,8 @@ function ActivityRow({ row, onFilterIp }: { row: ApiRequestRow; onFilterIp: (ip:
   const { timeZone } = useWorkspace()
   const status = statusLabels[row.status]
   const reason = reasonOf(row)
+  // A refused request links to its code on the API's error code page.
+  const errorAnchor = reason && row.status !== 'failed' ? apiErrorAnchor(reason.code) : null
   return (
     <li className="rounded-xl border border-line bg-card px-4 py-3 text-[13px]">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -171,6 +176,11 @@ function ActivityRow({ row, onFilterIp }: { row: ApiRequestRow; onFilterIp: (ip:
             {reason.code && row.status !== 'failed' && <span className="ml-1.5 font-mono text-[12px] text-muted">({reason.code})</span>}
           </p>
           {row.status === 'failed' && <FailureHelpLink code={reason.code} reason={reason.text} className="w-fit" />}
+          {errorAnchor && (
+            <HelpLink slug={API_ERRORS_GUIDE_SLUG} hash={errorAnchor} className="touch-target w-fit">
+              What {reason.code} means
+            </HelpLink>
+          )}
         </div>
       )}
 

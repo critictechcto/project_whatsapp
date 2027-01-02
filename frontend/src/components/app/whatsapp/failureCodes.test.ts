@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { failureCodeInfo, failureCodes, failureHelpAnchor, failureLabelOf, failureSummary, isUpchatzCode, OTHER_CODE_ANCHOR } from './failureCodes'
+import {
+  FAILURE_GUIDE_SLUG,
+  FAILURE_PAGES,
+  failureCodeInfo,
+  failureCodes,
+  failureHelpAnchor,
+  failureHelpSlug,
+  failureLabelOf,
+  failureSummary,
+  isUpchatzCode,
+  OTHER_CODE_ANCHOR,
+} from './failureCodes'
 
 describe('failure code list', () => {
   it('lists each code once, with an anchor and plain short text', () => {
@@ -74,5 +85,26 @@ describe('failure code list', () => {
     expect(isUpchatzCode('131026')).toBe(false)
     expect(isUpchatzCode('plan_ended')).toBe(true)
     expect(isUpchatzCode('999999')).toBe(false)
+  })
+
+  it('puts every section on the page of its cause, and codes not listed on the overview', () => {
+    for (const entry of failureCodes) {
+      expect(Object.keys(FAILURE_PAGES), entry.anchor).toContain(entry.page)
+      // Only "Another code" is on the overview; every other section is on a cause's page.
+      expect(entry.page === 'overview', entry.anchor).toBe(entry.anchor === OTHER_CODE_ANCHOR)
+    }
+    // Entries sharing a section share its page.
+    for (const entry of failureCodes) {
+      for (const other of failureCodes.filter((item) => item.anchor === entry.anchor)) expect(other.page, entry.anchor).toBe(entry.page)
+    }
+    expect(failureHelpSlug('131026')).toBe('failed-customer-number')
+    expect(failureHelpSlug('131049')).toBe('failed-marketing-rules')
+    expect(failureHelpSlug('131047')).toBe('failed-template-or-message')
+    expect(failureHelpSlug('368')).toBe('failed-account-or-payment')
+    expect(failureHelpSlug('131042')).toBe('failed-account-or-payment')
+    expect(failureHelpSlug('250')).toBe('failed-account-or-payment')
+    expect(failureHelpSlug('plan_ended')).toBe('failed-stopped-by-upchatz')
+    expect(failureHelpSlug('130429')).toBe('failed-meta-problem')
+    for (const code of ['invalid', '999999', '', null]) expect(failureHelpSlug(code)).toBe(FAILURE_GUIDE_SLUG)
   })
 })

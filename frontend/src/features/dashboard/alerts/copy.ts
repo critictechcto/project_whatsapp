@@ -1,4 +1,4 @@
-import { FAILURE_GUIDE_SLUG, failureCodeInfo, failureHelpAnchor, isUpchatzCode } from '../../../components/app/whatsapp/failureCodes'
+import { failureCodeInfo, failureHelpAnchor, failureHelpSlug, isUpchatzCode } from '../../../components/app/whatsapp/failureCodes'
 import { helpUrl } from '../../../config/site'
 import { formatNumber } from '../../../lib/format'
 import type { Role } from '../../../lib/roles'
@@ -55,7 +55,7 @@ export const unhideableKinds: ReadonlySet<WorkspaceAlert['kind']> = new Set(['tr
 const ASK_ADMIN = 'Ask an owner or admin of this workspace to fix it.'
 
 function failureHelp(code: string, label = 'See what to do'): AlertAction {
-  return { label, href: helpUrl(FAILURE_GUIDE_SLUG, failureHelpAnchor(code)) }
+  return { label, href: helpUrl(failureHelpSlug(code), failureHelpAnchor(code)) }
 }
 
 function quoted(name: string) {

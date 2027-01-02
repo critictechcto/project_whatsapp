@@ -150,7 +150,7 @@ describe('API activity', () => {
     const list = within(await screen.findByRole('list', { name: 'API requests' }))
     const failed = list.getAllByRole('listitem').find((row) => row.textContent?.includes('signup-10048'))!
     const link = within(failed).getByRole('link', { name: /See why and what to do/ })
-    expect(link.getAttribute('href')).toContain('message-not-delivered/#code-131026')
+    expect(link.getAttribute('href')).toContain('failed-customer-number/#code-131026')
   })
 
   it('filters by refused and by IP', async () => {

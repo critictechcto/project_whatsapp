@@ -1,7 +1,7 @@
 import { sampleCurl } from '../../../../config/developerApi'
 import { helpUrl } from '../../../../config/site'
 import { SectionCard } from '../../settings/ui/SectionCard'
-import { API_GUIDE_SLUG } from './DeveloperFrame'
+import { API_GUIDE_PAGES } from './DeveloperFrame'
 
 const example = sampleCurl()
 
@@ -21,7 +21,7 @@ export function QuickStart() {
         <>
           Accepted means queued, not delivered: the Activity tab shows what happened next.{' '}
           <a
-            href={helpUrl(API_GUIDE_SLUG)}
+            href={helpUrl(API_GUIDE_PAGES.send)}
             target="_blank"
             rel="noopener noreferrer"
             className="font-medium text-accent-2 underline underline-offset-2 hover:text-accent"

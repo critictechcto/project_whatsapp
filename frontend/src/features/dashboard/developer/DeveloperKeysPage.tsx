@@ -3,9 +3,10 @@ import { useState } from 'react'
 import { Button } from '../../../components/app'
 import { CreateKeyDialog } from './components/CreateKeyDialog'
 import { DailyLimitCard } from './components/DailyLimitCard'
-import { DeveloperFrame } from './components/DeveloperFrame'
+import { API_GUIDE_PAGES, DeveloperFrame } from './components/DeveloperFrame'
 import { KeyList } from './components/KeyList'
 import { QuickStart } from './components/QuickStart'
+import { HelpLink } from '../help/HelpLink'
 
 export function DeveloperKeysPage() {
   const [creating, setCreating] = useState(false)
@@ -24,7 +25,8 @@ export function DeveloperKeysPage() {
             Keys
           </h2>
           <p className="mt-1 text-[13px] text-muted">
-            Several keys can work at once: to replace one, create a new key, update your website, then cancel the old key.
+            Several keys can work at once: to replace one, create a new key, update your website, then cancel the old key.{' '}
+            <HelpLink slug={API_GUIDE_PAGES.createKey}>How to create and replace a key</HelpLink>
           </p>
         </div>
         <KeyList onCreate={create} />

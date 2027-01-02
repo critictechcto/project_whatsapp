@@ -238,7 +238,7 @@ describe('analytics page', () => {
     expect(within(reasons).getByText('Code 131026')).toBeInTheDocument()
     expect(within(reasons).getByRole('link', { name: /See why and what to do about .*on WhatsApp.*131026/ })).toHaveAttribute(
       'href',
-      'https://upchatz.com/help/message-not-delivered/#code-131026',
+      'https://upchatz.com/help/failed-customer-number/#code-131026',
     )
 
     await user.click(screen.getByRole('tab', { name: 'Campaigns' }))

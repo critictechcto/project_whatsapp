@@ -223,7 +223,7 @@ describe('order detail', () => {
     expect(await within(timeline).findByText('Buyer notification not delivered')).toBeInTheDocument()
     expect(within(timeline).getByText(/Not delivered: there is a problem with your payment method at Meta\./)).toBeInTheDocument()
     expect(within(timeline).getByText(/Add or fix the payment method at Meta, or add funds/)).toBeInTheDocument()
-    expect(within(timeline).getByRole('link', { name: /See why and what to do/ })).toHaveAttribute('href', 'https://upchatz.com/help/message-not-delivered/#code-131042')
+    expect(within(timeline).getByRole('link', { name: /See why and what to do/ })).toHaveAttribute('href', 'https://upchatz.com/help/failed-account-or-payment/#code-131042')
   })
 
   it('refreshes the timeline when a listed notification fails later', async () => {

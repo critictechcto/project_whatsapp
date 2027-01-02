@@ -218,7 +218,7 @@ describe('messaging limit elsewhere', () => {
     ).toBeGreaterThan(0)
     expect(screen.getByText(/Customers already tried are not sent again/)).toBeInTheDocument()
     const links = screen.getAllByRole('link', { name: /See why and what to do about .*131048/ })
-    expect(links[0]).toHaveAttribute('href', 'https://upchatz.com/help/message-not-delivered/#code-131048')
+    expect(links[0]).toHaveAttribute('href', 'https://upchatz.com/help/failed-account-or-payment/#code-131048')
     expect(screen.getByRole('button', { name: 'Resume' })).toBeInTheDocument()
   })
 
@@ -239,6 +239,7 @@ describe('messaging limit elsewhere', () => {
     expect(screen.getByText(/Customers already tried are not sent again/)).toBeInTheDocument()
     const links = screen.getAllByRole('link', { name: new RegExp(`See why and what to do about .*${code}`) })
     const anchor = code === '131045' ? 'code-133010' : `code-${code}`
-    expect(links[0]).toHaveAttribute('href', `https://upchatz.com/help/message-not-delivered/#${anchor}`)
+    const page = code === '131057' ? 'failed-meta-problem' : 'failed-account-or-payment'
+    expect(links[0]).toHaveAttribute('href', `https://upchatz.com/help/${page}/#${anchor}`)
   })
 })

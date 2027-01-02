@@ -4,7 +4,9 @@ import { Button, Field, Input, Skeleton, useToast } from '../../../../components
 import { useWorkspace } from '../../../../lib/workspace'
 import { actionErrorMessage } from '../../settings/ui/hooks'
 import { SectionCard } from '../../settings/ui/SectionCard'
+import { HelpLink } from '../../help/HelpLink'
 import { developerKeys, updateDailyLimit, useApiSettings } from '../queries'
+import { API_GUIDE_PAGES } from './DeveloperFrame'
 
 const number = new Intl.NumberFormat('en-IN')
 
@@ -47,7 +49,14 @@ export function DailyLimitCard() {
     <SectionCard
       id="api-daily-limit"
       title="Daily limit"
-      description="The most messages your keys can send in any 24 hours. It limits the damage if a key leaks."
+      description={
+        <>
+          The most messages your keys can send in any 24 hours. It limits the damage if a key leaks.{' '}
+          <HelpLink slug={API_GUIDE_PAGES.activity} hash="limits">
+            All the API’s limits
+          </HelpLink>
+        </>
+      }
       actions={
         !editing && (
           <Button

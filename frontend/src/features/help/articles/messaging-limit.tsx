@@ -5,6 +5,7 @@
 // 10,000 → 100,000 → unlimited, the scaling paths to 2,000 and automatic scaling), Meta's error code
 // reference (131048, 131064, 131049 and the other pause codes; no code is documented for going over
 // the limit), and UpChatz's own estimate and auto-pause (docs/contracts/messaging-limits.md).
+import { failureHelpSlug } from '../../../components/app/whatsapp/failureCodes'
 import { site } from '../../../config/site'
 import { Callout } from '../components/Callout'
 import { GuideLink, GuideSection, List, Ui } from '../components/prose'
@@ -110,7 +111,7 @@ export default function MessagingLimit() {
           <li>
             <strong className="font-semibold text-ink">131048</strong>: Meta limited how many messages your number can send,
             often after many blocks or spam reports. See{' '}
-            <GuideLink slug="message-not-delivered" hash="code-131048">
+            <GuideLink slug={failureHelpSlug('131048')} hash="code-131048">
               error 131048
             </GuideLink>
             .
@@ -118,7 +119,7 @@ export default function MessagingLimit() {
           <li>
             <strong className="font-semibold text-ink">131064</strong>: Meta limited your account because some templates were
             in the wrong category. See{' '}
-            <GuideLink slug="message-not-delivered" hash="code-131064">
+            <GuideLink slug={failureHelpSlug('131064')} hash="code-131064">
               error 131064
             </GuideLink>
             .
@@ -141,7 +142,7 @@ export default function MessagingLimit() {
           Error <strong className="font-semibold text-ink">131049</strong> is a different limit. Meta may hold back a
           marketing message for one person, for example when they already got many marketing messages from businesses.
           Meta publishes no number for it, it is not your account’s messaging limit, and it doesn’t pause your campaign. See{' '}
-          <GuideLink slug="message-not-delivered" hash="code-131049">
+          <GuideLink slug={failureHelpSlug('131049')} hash="code-131049">
             error 131049
           </GuideLink>
           .

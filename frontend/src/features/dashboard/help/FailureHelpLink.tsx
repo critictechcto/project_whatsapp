@@ -1,5 +1,5 @@
 import { CircleHelp } from 'lucide-react'
-import { FAILURE_GUIDE_SLUG, failureHelpAnchor, isUpchatzCode } from '../../../components/app/whatsapp/failureCodes'
+import { failureHelpAnchor, failureHelpSlug, isUpchatzCode } from '../../../components/app/whatsapp/failureCodes'
 import { helpUrl } from '../../../config/site'
 import { cn } from '../../../lib/cn'
 
@@ -12,13 +12,15 @@ type FailureHelpLinkProps = {
 }
 
 /**
- * "See why and what to do": opens the matching section of /help/message-not-delivered/ on
- * https://upchatz.com in a new tab (the dashboard host has no public pages). A 44 px target on touch.
+ * "See why and what to do": opens the code's section of the failed-message guide on
+ * https://upchatz.com in a new tab (the dashboard host has no public pages): on the page of its cause,
+ * such as /help/failed-customer-number/#code-131026, or the overview's "Another code" for codes not
+ * listed. A 44 px target on touch.
  */
 export function FailureHelpLink({ code, reason, className }: FailureHelpLinkProps) {
   return (
     <a
-      href={helpUrl(FAILURE_GUIDE_SLUG, failureHelpAnchor(code))}
+      href={helpUrl(failureHelpSlug(code), failureHelpAnchor(code))}
       target="_blank"
       rel="noopener noreferrer"
       className={cn(

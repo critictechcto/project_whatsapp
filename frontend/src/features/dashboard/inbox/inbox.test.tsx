@@ -359,7 +359,7 @@ describe('commerce messages', () => {
     expect(within(confirmation).getByText(/Add or fix the payment method at Meta, or add funds/)).toBeInTheDocument()
     expect(within(confirmation).getByRole('link', { name: /See why and what to do about .*payment method at Meta.*131042/ })).toHaveAttribute(
       'href',
-      'https://upchatz.com/help/message-not-delivered/#code-131042',
+      'https://upchatz.com/help/failed-account-or-payment/#code-131042',
     )
     expect(within(confirmation).getByRole('link', { name: 'View order' })).toBeInTheDocument()
   })
