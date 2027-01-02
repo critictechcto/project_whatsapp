@@ -1,15 +1,16 @@
-// The sections of the guide "Why a WhatsApp message failed" (articles/message-not-delivered.tsx):
-// one per anchor of the dashboard's shared code list (components/app/whatsapp/failureCodes.ts), which
-// gives each section its title and codes. This file holds the longer text, so it stays in the help
-// centre's chunk and out of the dashboard. Plain text only.
+// The sections of the guide "Why a WhatsApp message failed": its overview and code finder
+// (articles/message-not-delivered.tsx) and one page per cause (FAILURE_PAGES, articles/failed-*.tsx).
+// One section per anchor of the dashboard's shared code list (components/app/whatsapp/failureCodes.ts),
+// which gives each section its title, codes and page. This file holds the longer text, so it stays in
+// the guide's own chunks and out of the dashboard and the help centre's chunk. Plain text only.
 // Sources (checked 31 December 2026): Meta's error code reference
 // developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes/, the per-user marketing limit
 // page (…/templates/marketing-templates/per-user-limits), the experiments page
 // (…/whatsapp/support/experiments), the address messages page (…/messages/address-messages/) and the
 // pricing page (…/whatsapp/pricing); the throughput page (…/business-messaging/whatsapp/throughput), checked
 // 2 January 2027 for 130429. UpChatz's own codes: apps.inbox.sending and campaigns.tasks.
-import { failureCodes, type FailureCode } from '../../components/app/whatsapp/failureCodes'
-import { site } from '../../config/site'
+import { FAILURE_PAGES, failureCodes, type FailureCode } from '../../components/app/whatsapp/failureCodes'
+import { helpHref, site } from '../../config/site'
 
 export type FailureGroupId =
   | 'customer'
@@ -323,7 +324,7 @@ export const failureSections: FailureSection[] = [
     todo: 'Send a template Meta treats as utility, or, on a plan with campaigns, send it again with a new reference and marketing_permission: true for people who ticked the offers box.',
     resend: { answer: 'yes', text: 'Yes, once the plan and the permission allow it.' },
     who: ['you'],
-    guide: { slug: 'developer-api', hash: 'template-categories' },
+    guide: { slug: 'api-templates-and-permission', hash: 'template-categories' },
   },
   {
     anchor: 'plan-lost-campaigns',
@@ -333,7 +334,7 @@ export const failureSections: FailureSection[] = [
     todo: 'Change to a plan with campaigns on the Billing page, or send a utility template, with a new reference.',
     resend: { answer: 'yes', text: 'Yes, once your plan includes campaigns.' },
     who: ['you'],
-    guide: { slug: 'developer-api', hash: 'template-categories' },
+    guide: { slug: 'api-templates-and-permission', hash: 'template-categories' },
   },
   {
     anchor: 'api-template-not-supported',
@@ -343,7 +344,7 @@ export const failureSections: FailureSection[] = [
     todo: 'Send another approved template with a new reference.',
     resend: { answer: 'no', text: 'Not with this template.' },
     who: ['you'],
-    guide: { slug: 'developer-api', hash: 'template-categories' },
+    guide: { slug: 'api-templates-and-permission', hash: 'template-categories' },
   },
   {
     anchor: 'api-key-cancelled',
@@ -353,7 +354,7 @@ export const failureSections: FailureSection[] = [
     todo: 'If you cancelled the key on purpose, nothing to do. Otherwise put an active key on your website and send again with a new reference.',
     resend: { answer: 'yes', text: 'Yes, with an active key.' },
     who: ['you'],
-    guide: { slug: 'developer-api', hash: 'key-leaked' },
+    guide: { slug: 'api-key-security', hash: 'key-leaked' },
   },
   {
     anchor: 'trial-required',
@@ -498,3 +499,13 @@ export function sectionsIn(group: FailureGroupId): FailureSection[] {
   return failureSections.filter((section) => section.group === group)
 }
 
+/** The page a section is on: the page of its cause (failureCodes.ts `page`). */
+export function pageOf(section: FailureSection): string {
+  const [entry] = entriesFor(section.anchor)
+  return FAILURE_PAGES[entry?.page ?? 'overview']
+}
+
+/** A link to a section on its page, or to one of Meta's codes in it (`#code-368`). */
+export function sectionHref(section: FailureSection, code?: string): string {
+  return helpHref(pageOf(section), code ? `code-${code}` : section.anchor)
+}

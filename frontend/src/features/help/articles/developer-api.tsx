@@ -6,10 +6,10 @@
 // clearly state that the person is opting in and name the business; the template categorization page
 // (…/whatsapp/templates/template-categorization) says mixed utility and marketing content is marketing
 // and that Meta can change a template's category. Examples use fake numbers and no real key.
-import type { ReactNode } from 'react'
 import { DEVELOPER_API_URL, sampleAccepted, sampleCurl, sampleNode, samplePhp, samplePython } from '../../../config/developerApi'
 import { site } from '../../../config/site'
 import { Callout } from '../components/Callout'
+import { Code, Mono } from '../components/Code'
 import { GuideLink, GuideSection, List, Problem, Ui } from '../components/prose'
 import { Step, Steps } from '../components/Steps'
 
@@ -21,21 +21,6 @@ const php = samplePhp()
 const python = samplePython()
 
 const accepted = JSON.stringify(sampleAccepted, null, 2)
-
-function Code({ label, children }: { label: string; children: string }) {
-  return (
-    <figure className="my-4">
-      <figcaption className="mb-1.5 text-[13px] font-medium text-muted">{label}</figcaption>
-      <pre className="overflow-x-auto rounded-lg bg-ink px-4 py-3 font-mono text-[13px] leading-relaxed text-paper">
-        <code>{children}</code>
-      </pre>
-    </figure>
-  )
-}
-
-function Mono({ children }: { children: ReactNode }) {
-  return <code className="rounded bg-paper-2 px-1 py-0.5 font-mono text-[0.9em] text-ink">{children}</code>
-}
 
 const errors: [string, string, string][] = [
   ['400', 'invalid', 'A field is missing or wrong. details names each field.'],

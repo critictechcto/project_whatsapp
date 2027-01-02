@@ -1,13 +1,17 @@
 import { Mail, MessageCircle } from 'lucide-react'
 import { helpHref, site, whatsappHref } from '../../../config/site'
-import { guideLabel, topicById, type HelpGuide } from '../registry'
+import { guideLabel, groupMain, topicById, type HelpGuide } from '../registry'
 
 const crumbLink =
   'underline decoration-line underline-offset-[3px] hover:text-ink hover:decoration-ink/40 touch:inline-flex touch:min-h-11 touch:items-center'
 
-/** "Help Centre / Get started" above a guide's title. The topic links to its list on the help home. */
+/**
+ * "Help Centre / Get started" above a guide's title. The topic links to its list on the help home; a
+ * page of a split guide also names its main page ("… / Grow and fix / Why a message failed").
+ */
 export function Breadcrumb({ guide }: { guide: HelpGuide }) {
   const topic = topicById(guide.topic)
+  const main = groupMain(guide)
   return (
     <nav aria-label="Breadcrumb">
       <ol className="flex flex-wrap items-center gap-x-2 text-[14px] text-muted">
@@ -24,6 +28,18 @@ export function Breadcrumb({ guide }: { guide: HelpGuide }) {
             {topic.title}
           </a>
         </li>
+        {main !== guide && (
+          <>
+            <li aria-hidden="true" className="text-line">
+              /
+            </li>
+            <li>
+              <a href={helpHref(main.slug)} className={crumbLink}>
+                {guideLabel(main)}
+              </a>
+            </li>
+          </>
+        )}
       </ol>
     </nav>
   )
@@ -68,7 +84,7 @@ export function StillStuck() {
   )
 }
 
-/** Previous and Next guides in the registry's reading order. */
+/** Previous and Next guides in the registry's reading order, where a split guide's pages follow each other. */
 export function PrevNext({ previous, next }: { previous: HelpGuide | null; next: HelpGuide | null }) {
   if (!previous && !next) return null
   return (

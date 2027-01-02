@@ -1,12 +1,23 @@
 // The help centre's single list of topics and guides. The menu, the home page, search, Previous and
 // Next, the prerendered pages (entry-server.tsx), their head tags and the sitemap test all read it.
 // Adding a guide = one entry here + one `articles/<slug>.tsx` file and a line in public/sitemap.xml.
+// A guide too long for one page is split into a group: its main page (the old address, so links and
+// search results stay good) and pages with `parent` set to it, right after it in this list. Sections
+// that moved off the main page are listed in its `moved`: old links forward to their new page.
 // Copy rules: never call the trial free; no prices or trial length here (they come from the API);
 // "Meta Tech Provider" only; Meta's rules hedged.
 
-import { FAILURE_GUIDE_SLUG, failureCodes } from '../../components/app/whatsapp/failureCodes'
+import { FAILURE_GUIDE_SLUG, FAILURE_PAGES, failureCodes } from '../../components/app/whatsapp/failureCodes'
+import { DEVELOPER_API_ERRORS } from '../../config/developerApiErrors'
 
-export type TopicId = 'get-started' | 'set-up-meta' | 'connect-number' | 'payments' | 'start-messaging' | 'grow-and-fix'
+export type TopicId =
+  | 'get-started'
+  | 'set-up-meta'
+  | 'connect-number'
+  | 'payments'
+  | 'start-messaging'
+  | 'developer-api'
+  | 'grow-and-fix'
 
 export type HelpTopic = { id: TopicId; title: string }
 
@@ -38,6 +49,23 @@ export type HelpGuide = {
   lastChecked?: string
   /** The guide's sections in page order. Each must render with this id. */
   headings: GuideHeading[]
+  /**
+   * Who the page is written for, shown under the description as "Written for …": "the business owner",
+   * "your developer". Lower case, no full stop.
+   */
+  audience?: string
+  /**
+   * For a page of a split guide: the slug of the group's main page. The menu and the help home show it
+   * under that page; it sits right after the main page (or its other pages) in `helpGuides`.
+   */
+  parent?: string
+  /**
+   * Anchors that used to be on this page and moved to another one: `id` → `slug` (the same id there)
+   * or `slug#id`. An effect forwards `/help/<this>/#id` to the new page, and the page keeps an element
+   * with each id (`MovedTargets`, or `GroupPages` on a main page), so the link lands near a link to the
+   * new page even without JavaScript.
+   */
+  moved?: Record<string, string>
 }
 
 export const helpTopics: HelpTopic[] = [
@@ -46,8 +74,55 @@ export const helpTopics: HelpTopic[] = [
   { id: 'connect-number', title: 'Connect your number' },
   { id: 'payments', title: 'Payments' },
   { id: 'start-messaging', title: 'Start messaging' },
+  { id: 'developer-api', title: 'Developer API' },
   { id: 'grow-and-fix', title: 'Grow and fix' },
 ]
+
+/** The sections of the old one-page developer guide (bd5fe15) and the page each moved to. */
+const API_MOVED: Record<string, string> = {
+  'create-key': 'api-create-key',
+  'template-categories': 'api-templates-and-permission',
+  permission: 'api-templates-and-permission',
+  send: 'api-send-message',
+  reference: 'api-send-message',
+  results: 'api-activity-and-limits',
+  limits: 'api-activity-and-limits',
+  errors: 'api-error-codes',
+  'key-safe': 'api-key-security',
+  'key-leaked': 'api-key-security',
+}
+
+/** The failed-message guide's group headings (its sections before the split) and the page each is on now. */
+const FAILURE_GROUP_PAGES: Record<string, string> = {
+  customer: FAILURE_PAGES.customer,
+  'marketing-rules': FAILURE_PAGES['marketing-rules'],
+  template: FAILURE_PAGES.template,
+  'your-account': FAILURE_PAGES.account,
+  payment: FAILURE_PAGES.account,
+  'stopped-by-upchatz': FAILURE_PAGES['stopped-by-upchatz'],
+  'meta-problem': FAILURE_PAGES['meta-problem'],
+}
+
+/** Meta's codes of an entry that get an anchor `#code-<code>` on its page (UpChatz's own codes have none). */
+function metaCodes(entry: (typeof failureCodes)[number]): readonly string[] {
+  return (entry.outcome ?? 'not_delivered') === 'not_delivered' ? entry.codes : []
+}
+
+/**
+ * Every anchor the one-page failed-message guide had, moved to the page of its cause: the group
+ * headings, each code's section (`#code-131049`, `#plan-ended`) and each of Meta's codes (`#code-368`).
+ */
+const FAILURE_MOVED: Record<string, string> = Object.fromEntries([
+  ...Object.entries(FAILURE_GROUP_PAGES),
+  ...failureCodes
+    .filter((entry) => entry.page !== 'overview')
+    .flatMap((entry) => [entry.anchor, ...metaCodes(entry).map((code) => `code-${code}`)].map((id): [string, string] => [id, FAILURE_PAGES[entry.page]])),
+])
+
+/** Meta's numbered codes explained on a failed-message page, for search (one- and two-digit ones only add noise). */
+function failureKeywords(page: keyof typeof FAILURE_PAGES): string[] {
+  return [...new Set(failureCodes.filter((entry) => entry.page === page).flatMap(metaCodes))].filter((code) => code.length >= 3)
+}
 
 /** In reading order: topic by topic, as the menu shows them. Previous and Next follow this order. */
 export const helpGuides: HelpGuide[] = [
@@ -356,44 +431,132 @@ export const helpGuides: HelpGuide[] = [
   {
     slug: 'developer-api',
     title: 'Send WhatsApp messages from your website',
-    menuTitle: 'Developer API',
+    menuTitle: 'API overview',
     description:
       'Use the UpChatz API to send an approved WhatsApp template from your own server, such as a welcome message when someone signs up.',
-    topic: 'start-messaging',
-    keywords: [
-      'API',
-      'developer',
-      'API key',
-      'website',
-      'sign up',
-      'signup',
-      'welcome message',
-      'register',
-      'integration',
-      'code',
-      'cURL',
-      'Node',
-      'PHP',
-      'Python',
-      'reference',
-      'IP address',
-      'key leaked',
-    ],
+    topic: 'developer-api',
+    audience: 'the business owner, and the developer who adds it to your website',
+    keywords: ['API', 'developer', 'developer API', 'website', 'app', 'sign up', 'signup', 'welcome message', 'register', 'integration', 'server'],
     status: 'published',
-    lastChecked: '2027-01-01',
+    lastChecked: '2027-01-02',
     headings: [
       { id: 'before-you-start', title: 'Before you start' },
       { id: 'how-it-works', title: 'How it works' },
+      { id: 'pages', title: 'The guide, page by page' },
+    ],
+    moved: API_MOVED,
+  },
+  {
+    slug: 'api-create-key',
+    title: 'Create an API key and keep it on your server',
+    menuTitle: 'Create a key',
+    description:
+      'Create an API key on the UpChatz API page, save it once in your server’s settings, and replace a key later without a gap.',
+    topic: 'developer-api',
+    parent: 'developer-api',
+    audience: 'the business owner: an owner or admin of the workspace',
+    keywords: ['API key', 'key', 'create key', 'new key', 'environment variable', 'UPCHATZ_API_KEY', 'replace key', 'several keys', 'email'],
+    status: 'published',
+    lastChecked: '2027-01-02',
+    headings: [
       { id: 'create-key', title: 'Create an API key' },
+      { id: 'replace-key', title: 'Replace a key without a gap' },
+    ],
+  },
+  {
+    slug: 'api-templates-and-permission',
+    title: 'Choose the template and ask for permission',
+    menuTitle: 'Template and permission',
+    description:
+      'Which templates the API can send, utility or marketing, why Meta decides the category, and how to ask people for permission on your sign-up form.',
+    topic: 'developer-api',
+    parent: 'developer-api',
+    audience: 'the business owner',
+    keywords: ['template', 'utility', 'marketing', 'category', 'authentication', 'opt-in', 'permission', 'consent', 'checkbox', 'whatsapp_permission', 'marketing_permission', 'offers', 'STOP'],
+    status: 'published',
+    lastChecked: '2027-01-02',
+    headings: [
       { id: 'template-categories', title: 'Choose the template' },
+      { id: 'category', title: 'Meta decides the category' },
       { id: 'permission', title: 'Ask for permission' },
+    ],
+  },
+  {
+    slug: 'api-send-message',
+    title: 'Send a message with the API',
+    menuTitle: 'Send a message',
+    description:
+      'The request your server sends, with cURL, Node.js, PHP and Python examples, the answer it gets, and how to retry safely with the same reference.',
+    topic: 'developer-api',
+    parent: 'developer-api',
+    audience: 'your developer',
+    keywords: ['send', 'request', 'POST', 'code', 'example', 'cURL', 'Node', 'Node.js', 'PHP', 'Python', 'JSON', 'reference', 'retry', 'duplicate', 'replayed', '202', 'X-Request-Id', 'from_number'],
+    status: 'published',
+    lastChecked: '2027-01-02',
+    headings: [
       { id: 'send', title: 'Send the message' },
+      { id: 'response', title: 'What the API answers' },
       { id: 'reference', title: 'Retry safely with the same reference' },
+    ],
+  },
+  {
+    slug: 'api-activity-and-limits',
+    title: 'See what happened, and the API’s limits',
+    menuTitle: 'Activity and limits',
+    description:
+      'The Activity tab shows every API request, its result and the IP address it came from. The per-minute and daily limits, and what happens over them.',
+    topic: 'developer-api',
+    parent: 'developer-api',
+    audience: 'the business owner and your developer',
+    keywords: ['activity', 'results', 'delivered', 'IP address', 'new IP address', 'limit', 'daily limit', 'rate limit', 'per minute', '429', 'Retry-After', 'last used'],
+    status: 'published',
+    lastChecked: '2027-01-02',
+    headings: [
       { id: 'results', title: 'See what happened' },
+      { id: 'ip-addresses', title: 'IP addresses' },
       { id: 'limits', title: 'Limits' },
-      { id: 'errors', title: 'Error codes' },
+    ],
+  },
+  {
+    slug: 'api-error-codes',
+    title: 'UpChatz API error codes',
+    menuTitle: 'Error codes',
+    description:
+      'Every error code the UpChatz API answers with, what it means and what to do, by HTTP status, and the codes of accepted messages that weren’t sent.',
+    topic: 'developer-api',
+    parent: 'developer-api',
+    audience: 'your developer',
+    keywords: ['error', 'error code', 'errors', 'HTTP status', '400', '401', '404', '409', '411', '413', '415', '429', '500', 'request_id', ...DEVELOPER_API_ERRORS.map((error) => error.code)],
+    status: 'published',
+    lastChecked: '2027-01-02',
+    headings: [
+      { id: 'errors', title: 'How errors look' },
+      { id: 'status-400', title: '400: something in the request is wrong' },
+      { id: 'status-401', title: '401: the key' },
+      { id: 'status-404', title: '404: not found' },
+      { id: 'status-409', title: '409: can’t send right now' },
+      { id: 'status-body', title: '411, 413 and 415: the request’s form' },
+      { id: 'status-429', title: '429: too many requests' },
+      { id: 'status-500', title: '500: our side' },
+      { id: 'after-accepted', title: 'Accepted, then not sent' },
+    ],
+  },
+  {
+    slug: 'api-key-security',
+    title: 'Keep your API key safe',
+    menuTitle: 'Key safety',
+    description:
+      'Keep your UpChatz API key on your server only. What to do first if a key leaked, and when a key shows Creator has left.',
+    topic: 'developer-api',
+    parent: 'developer-api',
+    audience: 'the business owner',
+    keywords: ['security', 'safe', 'secret', 'key leaked', 'leak', 'stolen', 'cancel key', 'Cancel key', 'Creator has left', 'HTTPS', 'Authorization header'],
+    status: 'published',
+    lastChecked: '2027-01-02',
+    headings: [
       { id: 'key-safe', title: 'Keep the key safe' },
       { id: 'key-leaked', title: 'My key leaked' },
+      { id: 'creator-left', title: 'A key shows Creator has left' },
     ],
   },
   {
@@ -452,35 +615,101 @@ export const helpGuides: HelpGuide[] = [
       'reason',
       'red message',
       'resend',
-      'experiment',
-      'marketing limit',
-      'per-user limit',
-      'held back',
-      'not on WhatsApp',
-      '24 hours',
-      'opted out',
-      'spam',
-      'blocked',
       'charged',
-      // Meta's numbered codes from the dashboard's list (one- and two-digit ones only add noise).
-      ...failureCodes
-        .filter((entry) => (entry.outcome ?? 'not_delivered') === 'not_delivered')
-        .flatMap((entry) => entry.codes)
-        .filter((code) => code.length >= 3),
     ],
     status: 'published',
     lastChecked: '2026-12-31',
     headings: [
       { id: 'find-your-code', title: 'Find your code' },
-      { id: 'customer', title: 'The customer’s number or phone' },
-      { id: 'marketing-rules', title: 'Meta’s marketing rules' },
-      { id: 'template', title: 'The 24-hour window, the template or the message' },
-      { id: 'your-account', title: 'Your number or account' },
-      { id: 'payment', title: 'Payment at Meta' },
-      { id: 'stopped-by-upchatz', title: 'Stopped by UpChatz' },
-      { id: 'meta-problem', title: 'A temporary problem at Meta' },
       { id: 'other-code', title: 'Another code, or no code' },
     ],
+    moved: FAILURE_MOVED,
+  },
+  {
+    slug: FAILURE_PAGES.customer,
+    title: 'Message failed: the customer’s number or phone',
+    menuTitle: 'The customer’s number',
+    metaTitle: 'Failed: the customer’s number or phone',
+    description:
+      'Failed because of the customer’s number or phone: not on WhatsApp, their WhatsApp can’t show the message, or they stopped marketing messages.',
+    topic: 'grow-and-fix',
+    parent: FAILURE_GUIDE_SLUG,
+    keywords: ['not on WhatsApp', 'wrong number', 'customer', 'phone', 'old WhatsApp', 'terms', 'stopped marketing', 'own number', ...failureKeywords('customer')],
+    status: 'published',
+    lastChecked: '2026-12-31',
+    headings: [{ id: 'customer', title: 'The customer’s number or phone' }],
+  },
+  {
+    slug: FAILURE_PAGES['marketing-rules'],
+    title: 'Message failed: Meta’s marketing rules',
+    menuTitle: 'Meta’s marketing rules',
+    metaTitle: 'Failed: Meta’s marketing rules',
+    description:
+      'Meta held a marketing message back: to keep engagement healthy, as part of a test Meta runs, or because some templates were in the wrong category.',
+    topic: 'grow-and-fix',
+    parent: FAILURE_GUIDE_SLUG,
+    keywords: ['marketing', 'marketing limit', 'per-user limit', 'held back', 'experiment', 'test', 'engagement', ...failureKeywords('marketing-rules')],
+    status: 'published',
+    lastChecked: '2026-12-31',
+    headings: [{ id: 'marketing-rules', title: 'Meta’s marketing rules' }],
+  },
+  {
+    slug: FAILURE_PAGES.template,
+    title: 'Message failed: the 24-hour window, the template or the message',
+    menuTitle: 'Template or message',
+    metaTitle: 'Failed: 24-hour window, template or message',
+    description:
+      'Failed because the 24-hour window had passed, the template was missing, paused or didn’t fit its values, or Meta didn’t accept part of the message.',
+    topic: 'grow-and-fix',
+    parent: FAILURE_GUIDE_SLUG,
+    keywords: ['24 hours', 'customer service window', 'template', 'template paused', 'template rejected', 'variables', 'parameters', 'media', 'file', ...failureKeywords('template')],
+    status: 'published',
+    lastChecked: '2026-12-31',
+    headings: [{ id: 'template', title: 'The 24-hour window, the template or the message' }],
+  },
+  {
+    slug: FAILURE_PAGES.account,
+    title: 'Message failed: your number, account or payment',
+    menuTitle: 'Number, account or payment',
+    metaTitle: 'Failed: your number, account or payment',
+    description:
+      'Failed because of your side at Meta: your number is limited, restricted or not registered, the connection to UpChatz ended, or Meta couldn’t charge you.',
+    topic: 'grow-and-fix',
+    parent: FAILURE_GUIDE_SLUG,
+    keywords: ['spam', 'blocked', 'restricted', 'account locked', 'not registered', 'connection', 'payment', 'card', 'billing', ...failureKeywords('account')],
+    status: 'published',
+    lastChecked: '2026-12-31',
+    headings: [
+      { id: 'your-account', title: 'Your number or account' },
+      { id: 'payment', title: 'Payment at Meta' },
+    ],
+  },
+  {
+    slug: FAILURE_PAGES['stopped-by-upchatz'],
+    title: 'Not sent: stopped by UpChatz',
+    menuTitle: 'Stopped by UpChatz',
+    description:
+      'Messages that show Not sent and no code: UpChatz stopped them before WhatsApp, for example because the plan ended or the contact opted out.',
+    topic: 'grow-and-fix',
+    parent: FAILURE_GUIDE_SLUG,
+    keywords: ['not sent', 'stopped', 'plan ended', 'opted out', 'no opt-in', 'trial', 'API', 'not connected', 'not confirmed'],
+    status: 'published',
+    lastChecked: '2026-12-31',
+    headings: [{ id: 'stopped-by-upchatz', title: 'Stopped by UpChatz' }],
+  },
+  {
+    slug: FAILURE_PAGES['meta-problem'],
+    title: 'Message failed: a temporary problem at Meta',
+    menuTitle: 'A problem at Meta',
+    metaTitle: 'Failed: a temporary problem at Meta',
+    description:
+      'Failed because of a problem at Meta: an error on its side, your number’s speed limit, too many requests, or Meta working on your account.',
+    topic: 'grow-and-fix',
+    parent: FAILURE_GUIDE_SLUG,
+    keywords: ['Meta down', 'temporary', 'try again', 'speed limit', 'throughput', 'too many requests', 'rate limit', ...failureKeywords('meta-problem')],
+    status: 'published',
+    lastChecked: '2026-12-31',
+    headings: [{ id: 'meta-problem', title: 'A temporary problem at Meta' }],
   },
 ]
 
@@ -497,6 +726,40 @@ export function topicById(id: TopicId): HelpTopic {
 
 export function guidesInTopic(id: TopicId): HelpGuide[] {
   return helpGuides.filter((guide) => guide.topic === id)
+}
+
+/** The guides of a topic the menu and the help home list first: every guide that isn't a page of a split guide. */
+export function mainGuidesInTopic(id: TopicId): HelpGuide[] {
+  return guidesInTopic(id).filter((guide) => !guide.parent)
+}
+
+/** The pages split out of a guide, in reading order (none for a guide that isn't split). */
+export function childGuides(slug: string): HelpGuide[] {
+  return helpGuides.filter((guide) => guide.parent === slug)
+}
+
+/** The main page of the group `guide` belongs to: its parent, or itself. */
+export function groupMain(guide: HelpGuide): HelpGuide {
+  return (guide.parent && guideBySlug(guide.parent)) || guide
+}
+
+/** Every page of the group `guide` belongs to, main page first; a guide that isn't split is a group of one. */
+export function groupOf(guide: HelpGuide): HelpGuide[] {
+  const main = groupMain(guide)
+  return [main, ...childGuides(main.slug)]
+}
+
+/** Where an anchor that moved off `guide` is now, or null: `#send` on the developer guide → api-send-message, `send`. */
+export function movedTarget(guide: HelpGuide, id: string): { slug: string; hash: string } | null {
+  const target = guide.moved?.[id]
+  if (!target) return null
+  const [slug, hash] = target.split('#')
+  return { slug, hash: hash || id }
+}
+
+/** The ids that moved off `guide` to the page `slug`. */
+export function movedTo(guide: HelpGuide, slug: string): string[] {
+  return Object.keys(guide.moved ?? {}).filter((id) => movedTarget(guide, id)?.slug === slug)
 }
 
 /** The menu label of a guide. */

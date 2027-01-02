@@ -19,6 +19,7 @@ export function GuidePage({ guide }: { guide: HelpGuide }) {
     <HelpLayout
       meta={{ ...meta, noindex: guide.status !== 'published', canonicalPath: helpPagePath(guide.slug) }}
       currentSlug={guide.slug}
+      moved={guide.moved}
       onThisPage={headings.length > 0 ? headings : undefined}
     >
       <article aria-labelledby="guide-title" className="max-w-[40rem]">
@@ -30,6 +31,11 @@ export function GuidePage({ guide }: { guide: HelpGuide }) {
           {guide.title}
         </h1>
         <p className="mt-4 text-[17.5px] leading-[1.6] text-ink-2 text-pretty md:text-[19px]">{guide.description}</p>
+        {guide.audience && (
+          <p className="mt-4 text-[15.5px] leading-[1.6] text-ink-2">
+            <strong className="font-semibold text-ink">Written for</strong> {guide.audience}.
+          </p>
+        )}
         {guide.lastChecked && (
           <p className="mt-4 text-[14px] text-muted">
             Last checked <time dateTime={guide.lastChecked}>{formatCheckedDate(guide.lastChecked)}</time>

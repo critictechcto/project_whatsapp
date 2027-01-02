@@ -16,4 +16,8 @@ export const helpNavigation = {
   go(href: string) {
     window.location.assign(href)
   },
+  /** Forwards an old link to its new page without leaving the old address in the history. */
+  replace(href: string) {
+    window.location.replace(href)
+  },
 }

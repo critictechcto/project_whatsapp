@@ -2,12 +2,13 @@ import { Menu, Search, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '../../../components/ui/Button'
 import { Logo } from '../../../components/ui/Logo'
-import { site } from '../../../config/site'
+import { helpHref, site } from '../../../config/site'
 import { cn } from '../../../lib/cn'
 import { Footer } from '../../landing/sections/Footer'
 import { TRIAL_CTA } from '../../landing/lib/trialCopy'
 import { useDocumentMeta } from '../../site-pages/useDocumentMeta'
 import type { GuideHeading } from '../registry'
+import { helpNavigation } from './context'
 import { OnThisPage } from './OnThisPage'
 import { SearchBox } from './SearchBox'
 import { TopicMenu } from './TopicMenu'
@@ -23,14 +24,39 @@ export type HelpPageMeta = {
   canonicalPath: string
 }
 
-/** A full page load with `#heading` lands on it once the lazily loaded guide has rendered it. */
-function useHashTarget() {
+/** The `#id` of the address, decoded; '' when there is none or it can't be decoded. */
+function currentHash() {
+  try {
+    return decodeURIComponent(window.location.hash.slice(1))
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * A full page load with `#heading` lands on it once the lazily loaded guide has rendered it. An anchor
+ * that moved to another page (`moved`, from the registry) forwards there instead, on load and when the
+ * hash changes. It runs in an effect, after hydration, so the prerendered markup never depends on it;
+ * without JavaScript the old anchor still lands on its stub next to a link to the new page.
+ */
+function useHashTarget(moved: Record<string, string> | undefined) {
   useEffect(() => {
-    const id = decodeURIComponent(window.location.hash.slice(1))
-    if (!id) return
-    const target = document.getElementById(id)
-    if (target && Math.abs(target.getBoundingClientRect().top) > 120) target.scrollIntoView()
-  }, [])
+    const forward = () => {
+      const id = currentHash()
+      const target = id ? moved?.[id] : undefined
+      if (!target) return false
+      const [slug, hash] = target.split('#')
+      helpNavigation.replace(helpHref(slug, hash || id))
+      return true
+    }
+    if (!forward()) {
+      const id = currentHash()
+      const target = id ? document.getElementById(id) : null
+      if (target && Math.abs(target.getBoundingClientRect().top) > 120) target.scrollIntoView()
+    }
+    window.addEventListener('hashchange', forward)
+    return () => window.removeEventListener('hashchange', forward)
+  }, [moved])
 }
 
 type Panel = 'menu' | 'search' | null
@@ -147,6 +173,8 @@ type HelpLayoutProps = {
   onThisPage?: GuideHeading[]
   /** The help home: one wide column, and search in the page instead of the header. */
   home?: boolean
+  /** Anchors that moved off this page (the guide's `moved`), forwarded to their new page. */
+  moved?: Record<string, string>
   children: ReactNode
 }
 
@@ -155,9 +183,9 @@ type HelpLayoutProps = {
  * topic menu on the left (behind "Menu" on phones), the page in the middle, "On this page" on the
  * right on wide screens, and the site footer.
  */
-export function HelpLayout({ meta, currentSlug, onThisPage, home = false, children }: HelpLayoutProps) {
+export function HelpLayout({ meta, currentSlug, onThisPage, home = false, moved, children }: HelpLayoutProps) {
   useDocumentMeta(meta.title, meta.description, meta.noindex, meta.canonicalPath)
-  useHashTarget()
+  useHashTarget(moved)
 
   return (
     <>
