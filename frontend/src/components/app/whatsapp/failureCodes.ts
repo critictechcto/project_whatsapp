@@ -7,7 +7,9 @@
  *
  * Keep it small: it is part of the dashboard bundle (never import it from the landing page), and the
  * long help text stays in the help centre's own chunk. Meanings follow Meta's error code reference
- * (developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes/), checked 31 December 2026.
+ * (developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes/), checked 31 December 2026;
+ * 130429 and the request limits again on 2 January 2027, with Meta's throughput page
+ * (developers.facebook.com/documentation/business-messaging/whatsapp/throughput).
  */
 
 /** How the dashboard words the failure. */
@@ -214,11 +216,21 @@ export const failureCodes: readonly FailureCode[] = [
     reason: 'a temporary problem at Meta',
     explanation: "Meta couldn't send it because of a problem on its side. Try again in a little while.",
   },
+  // "Cloud API message throughput has been reached": messages a second per number (Meta's throughput
+  // page: 80 by default, 20 for a number also used in the WhatsApp Business app; incoming messages count).
   {
-    codes: ['130429', '80007', '4', '17', '32', '613'],
+    codes: ['130429'],
     anchor: 'code-130429',
-    reason: 'too many messages were sent at once',
-    explanation: 'UpChatz or your account reached the sending speed Meta allows. Wait a little, then send again.',
+    reason: 'Meta said your number went over its sending speed',
+    explanation: 'It can also happen when another app uses the number. Wait, test one message, then resend only to the failed contacts.',
+  },
+  // Request limits, not sending speed: 80007 the WhatsApp Business Account's, 4 the app's. 17, 32
+  // and 613 are Graph API request limits that aren't on the WhatsApp error page.
+  {
+    codes: ['80007', '4', '17', '32', '613'],
+    anchor: 'code-80007',
+    reason: "Meta limited how many requests your account or UpChatz's app can make",
+    explanation: 'Meta counts requests to its API, not only messages. Wait a while, then try again.',
   },
   {
     codes: ['131057'],

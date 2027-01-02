@@ -6,7 +6,8 @@
 // developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes/, the per-user marketing limit
 // page (…/templates/marketing-templates/per-user-limits), the experiments page
 // (…/whatsapp/support/experiments), the address messages page (…/messages/address-messages/) and the
-// pricing page (…/whatsapp/pricing). UpChatz's own codes: apps.inbox.sending and campaigns.tasks.
+// pricing page (…/whatsapp/pricing); the throughput page (…/business-messaging/whatsapp/throughput), checked
+// 2 January 2027 for 130429. UpChatz's own codes: apps.inbox.sending and campaigns.tasks.
 import { failureCodes, type FailureCode } from '../../components/app/whatsapp/failureCodes'
 import { site } from '../../config/site'
 
@@ -454,10 +455,19 @@ export const failureSections: FailureSection[] = [
   {
     anchor: 'code-130429',
     group: 'meta-problem',
-    means: 'UpChatz or your account sent messages faster than Meta allows.',
-    why: 'Meta limits how fast an app like UpChatz (code 4) and each account (codes 130429, 80007 and others) can send. UpChatz already slows down and tries again a few times before it marks a message as failed.',
-    todo: 'Wait a little, then send again.',
-    resend: { answer: 'wait', text: 'Yes, after a short wait.' },
+    means: 'Meta said your number went over its sending speed, the number of messages it can handle each second.',
+    why: 'Under Meta’s current rules, a number can handle up to 80 messages a second, or 20 if it is also used in the WhatsApp Business app, and messages customers send you count too. It can also happen when another app or tool sends from the same number at the same time. UpChatz tries each message again a few times, over about two and a half minutes, before it marks it as failed.',
+    todo: 'Wait a while and check that no other app is sending from this number. Send one test message, for example from the inbox. If it goes through, send again only to the contacts who didn’t get it: on the campaign page, choose Failed in the recipients list to see who they are, then create a new campaign and add them under Individual contacts.',
+    resend: { answer: 'wait', text: 'Yes, after a wait, and only to the contacts whose message failed.' },
+    who: ['you', 'wait'],
+  },
+  {
+    anchor: 'code-80007',
+    group: 'meta-problem',
+    means: 'Meta limited how many requests your WhatsApp Business Account (code 80007) or UpChatz’s app (code 4) can make to its API.',
+    why: 'Meta counts requests to its API, not only messages, and stops them for a while when there are too many. Codes 17, 32 and 613 are Meta’s general request limits.',
+    todo: 'Wait a while, then send again. If it keeps happening, contact us with the code and the time it happened.',
+    resend: { answer: 'wait', text: 'Yes, after a wait.' },
     who: ['wait'],
   },
   {
