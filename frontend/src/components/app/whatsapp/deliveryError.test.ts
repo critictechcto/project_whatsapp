@@ -36,7 +36,9 @@ describe('describeDeliveryError', () => {
       notSent: true,
       anchor: 'not-confirmed',
     })
-    expect(describeDeliveryError('1', 'Invalid request or possible server error.').summary).toBe("Not confirmed: Meta didn't confirm this message.")
+    expect(describeDeliveryError('meta_unconfirmed', '(code=1) Possible server error').summary).toBe("Not confirmed: Meta didn't confirm this message.")
+    // Code 1 reported by a status webhook after Meta accepted the message: a definite failure.
+    expect(describeDeliveryError('1', 'Possible server error').summary).toBe('Not delivered: a temporary problem at Meta.')
   })
 
   it("falls back to Meta's message, then to a generic line, and links to the other-code section", () => {

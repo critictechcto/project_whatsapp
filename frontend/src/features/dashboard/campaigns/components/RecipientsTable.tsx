@@ -5,6 +5,7 @@ import { errorMessage } from '../../../../api/errors'
 import { useCursorQuery } from '../../../../api/pagination'
 import { EmptyState, StatusBadge, statusInfo, Table, Tabs, type Column, type TabOption } from '../../../../components/app'
 import { describeDeliveryError } from '../../../../components/app/whatsapp/deliveryError'
+import { failureCodeInfo, failureCodeLabel, isNotConfirmedCode } from '../../../../components/app/whatsapp/failureCodes'
 import { formatDateTime } from '../../../../lib/datetime'
 import { useWorkspace } from '../../../../lib/workspace'
 import { FailureHelpLink } from '../../help/FailureHelpLink'
@@ -65,7 +66,16 @@ export function RecipientsTable({
         </div>
       ),
     },
-    { id: 'status', header: 'Status', cell: (recipient) => <StatusBadge status={recipient.status} /> },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: (recipient) =>
+        recipient.status === 'failed' && isNotConfirmedCode(recipient.error_code) ? (
+          <StatusBadge tone="amber">Not confirmed</StatusBadge>
+        ) : (
+          <StatusBadge status={recipient.status} />
+        ),
+    },
     {
       id: 'detail',
       header: 'Details',
@@ -114,9 +124,13 @@ export function RecipientsTable({
       />
       {errorCode && (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-2">
-          <span>
-            Failed with code <span className="font-mono text-ink">{errorCode}</span> only.
-          </span>
+          {isNotConfirmedCode(errorCode) ? (
+            <span>Not confirmed ({failureCodeLabel(failureCodeInfo(errorCode), errorCode)}) only.</span>
+          ) : (
+            <span>
+              Failed with code <span className="font-mono text-ink">{errorCode}</span> only.
+            </span>
+          )}
           <button
             type="button"
             onClick={() => {

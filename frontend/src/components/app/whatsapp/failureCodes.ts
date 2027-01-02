@@ -13,8 +13,11 @@
  *
  * "Not confirmed" (docs/contracts/wave-2.md): Meta gave no clear answer, so the message may have
  * arrived. It has its own entry and group, is never counted as delivered, and UpChatz never sends
- * it again by itself. Code 1 reads "Invalid request or possible server error." on Meta's page
- * (checked 2 January 2027), which doesn't say whether Meta accepted the message.
+ * it again by itself. Only messages without a wamid get these codes (apps.inbox.tasks). Meta's code
+ * 1 in the answer to a send is stored as `meta_unconfirmed`: it reads "Invalid request or possible
+ * server error." on Meta's page (checked 2 January 2027), which doesn't say whether Meta accepted
+ * the message. A code 1 from a status webhook (Meta accepted it, then it failed) stays `1`, a
+ * definite failure under Meta's temporary problems.
  */
 
 /** How the dashboard words the failure. */
@@ -218,8 +221,8 @@ export const failureCodes: readonly FailureCode[] = [
   },
   // A temporary problem at Meta.
   {
-    // Code 1 keeps its anchor here for the help guide, but the dashboard shows it as Not confirmed
-    // (NOT_CONFIRMED_META_CODES).
+    // Code 1 here is the one a status webhook reports after Meta accepted the message: a definite
+    // failure. Code 1 in the answer to the send is `meta_unconfirmed` (Not confirmed).
     codes: ['131000', '131016', '133004', '1', '2'],
     anchor: 'code-131000',
     reason: 'a temporary problem at Meta',
@@ -354,10 +357,11 @@ export const failureCodes: readonly FailureCode[] = [
     explanation: "Fix the contact's code or the fallback.",
     outcome: 'not_sent',
   },
-  // No clear answer from Meta (apps.inbox.tasks): no answer or a 5xx page, a success without a
-  // message id, or a Meta error without a code. Meta's code 1 joins them (NOT_CONFIRMED_META_CODES).
+  // No clear answer from Meta (apps.inbox.tasks, never on a message with a wamid): no answer or a 5xx
+  // page, a success without a message id, Meta's code 1 in the answer to the send, or (older rows)
+  // a Meta error without a code.
   {
-    codes: ['network_unknown', 'invalid_response', 'graph_error'],
+    codes: ['network_unknown', 'invalid_response', 'meta_unconfirmed', 'graph_error'],
     anchor: 'not-confirmed',
     reason: "Meta didn't confirm this message",
     explanation: 'It may or may not have arrived. Check before sending again.',
@@ -365,8 +369,8 @@ export const failureCodes: readonly FailureCode[] = [
     codeLabels: {
       network_unknown: 'no answer',
       invalid_response: 'incomplete answer',
+      meta_unconfirmed: 'unclear Meta answer',
       graph_error: 'no error code',
-      '1': 'Meta code 1',
     },
   },
   // The request never left UpChatz (DNS, a refused or timed-out connection): retried, then this.
@@ -374,6 +378,28 @@ export const failureCodes: readonly FailureCode[] = [
     codes: ['not_sent_connection'],
     anchor: OTHER_CODE_ANCHOR,
     reason: "UpChatz couldn't connect to Meta",
+    explanation: "Nothing reached WhatsApp, so it's safe to send it again. If it keeps happening, contact us.",
+    outcome: 'not_sent',
+  },
+  // Definite failures without a Meta code (apps.inbox.tasks): nothing was sent, safe to send again.
+  {
+    codes: ['graph_refused'],
+    anchor: OTHER_CODE_ANCHOR,
+    reason: 'Meta refused it without giving a code',
+    explanation: "Nothing was sent, so it's safe to send it again later. If it keeps happening, contact us.",
+    outcome: 'not_sent',
+  },
+  {
+    codes: ['media_upload_failed'],
+    anchor: OTHER_CODE_ANCHOR,
+    reason: "the file couldn't be uploaded to Meta",
+    explanation: "The message wasn't sent, so it's safe to send it again. If it keeps happening, contact us.",
+    outcome: 'not_sent',
+  },
+  {
+    codes: ['not_sent_error'],
+    anchor: OTHER_CODE_ANCHOR,
+    reason: "UpChatz couldn't send it to Meta",
     explanation: "Nothing reached WhatsApp, so it's safe to send it again. If it keeps happening, contact us.",
     outcome: 'not_sent',
   },
@@ -390,16 +416,7 @@ export const failureCodes: readonly FailureCode[] = [
 /** The anchor of the Not confirmed entry. */
 export const NOT_CONFIRMED_ANCHOR = 'not-confirmed'
 
-/**
- * Meta codes the dashboard shows as Not confirmed, though they keep an anchor under another section
- * of the help guide: 1 ("Invalid request or possible server error") doesn't say whether Meta
- * accepted the message, so UpChatz doesn't send it again (apps.inbox.tasks.UNCLEAR_META_CODES).
- */
-export const NOT_CONFIRMED_META_CODES: readonly string[] = ['1']
-
 const byCode = new Map(failureCodes.flatMap((entry) => entry.codes.map((code) => [code, entry] as const)))
-const notConfirmed = failureCodes.find((entry) => entry.anchor === NOT_CONFIRMED_ANCHOR)
-if (notConfirmed) for (const code of NOT_CONFIRMED_META_CODES) byCode.set(code, notConfirmed)
 
 /** The entry explaining `code`, or undefined for a code not listed. Meta's permission codes 200-299 share code 190's entry. */
 export function failureCodeInfo(code: string | null | undefined): FailureCode | undefined {
@@ -412,7 +429,9 @@ export function failureCodeInfo(code: string | null | undefined): FailureCode | 
 
 /**
  * True when Meta gave no clear answer: the message may have arrived. Shown as "Not confirmed", not
- * delivered, and a manual resend warns that it could arrive twice.
+ * delivered, and a manual resend warns that it could arrive twice. Code-based on purpose: the
+ * backend writes these codes only for messages without a wamid (Message.NOT_CONFIRMED_ERROR_CODES),
+ * so a failure Meta reported later for an accepted message never reads as Not confirmed.
  */
 export function isNotConfirmedCode(code: string | null | undefined): boolean {
   return failureCodeInfo(code)?.outcome === 'unconfirmed'

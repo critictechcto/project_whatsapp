@@ -57,14 +57,28 @@ describe('a Not confirmed message in the inbox', () => {
     )
   })
 
-  it("shows Meta's code 1 as Not confirmed too", async () => {
-    failWith('1', 'Invalid request or possible server error.')
+  it("shows Meta's code 1 in the answer to the send as Not confirmed too", async () => {
+    failWith('meta_unconfirmed', 'Invalid request or possible server error. (code=1)')
     signIn()
     renderDashboard(`${base}/${inboxMockIds.ananya}`)
 
     const row = await failedRow()
     expect(within(row).getByText("Not confirmed: Meta didn't confirm this message.")).toBeInTheDocument()
-    expect(row).not.toHaveTextContent(/temporary problem at Meta/)
+    expect(row).not.toHaveTextContent(/temporary problem at Meta|meta_unconfirmed/)
+  })
+
+  it('shows a code 1 that Meta reported after accepting the message as a plain failure, without the warning', async () => {
+    failWith('1', 'Possible server error')
+    const sent = recordSends()
+    signIn()
+    const { user } = renderDashboard(`${base}/${inboxMockIds.ananya}`)
+
+    const row = await failedRow()
+    expect(within(row).getByText(/^Not delivered: a temporary problem at Meta\./)).toBeInTheDocument()
+    expect(row).not.toHaveTextContent(/Not confirmed/)
+    await user.click(within(row).getByRole('button', { name: 'Retry as a new message' }))
+    expect(screen.queryByText(WARNING)).not.toBeInTheDocument()
+    await waitFor(() => expect(sent).toEqual(['Haan ji, kal shaam tak delivery ho jayegi']), slow)
   })
 
   it('warns before sending it again, and sends only after Send again', async () => {

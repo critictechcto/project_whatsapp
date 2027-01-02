@@ -91,7 +91,7 @@ describe('failure code list', () => {
 
 describe('Not confirmed', () => {
   it('groups every code where Meta gave no clear answer, with the agreed words', () => {
-    for (const code of ['network_unknown', 'invalid_response', 'graph_error', '1']) {
+    for (const code of ['network_unknown', 'invalid_response', 'meta_unconfirmed', 'graph_error']) {
       const entry = failureCodeInfo(code)!
       expect(isNotConfirmedCode(code), code).toBe(true)
       expect(entry.anchor, code).toBe(NOT_CONFIRMED_ANCHOR)
@@ -101,13 +101,19 @@ describe('Not confirmed', () => {
       expect(failureHelpAnchor(code), code).toBe('not-confirmed')
     }
     // One entry, so the campaign's failure reasons show one group of its own, never "delivered".
-    expect(new Set(['network_unknown', 'invalid_response', 'graph_error', '1'].map((code) => failureCodeInfo(code))).size).toBe(1)
+    expect(new Set(['network_unknown', 'invalid_response', 'meta_unconfirmed', 'graph_error'].map((code) => failureCodeInfo(code))).size).toBe(1)
     expect(failureCodeInfo('network_unknown')?.explanation).not.toMatch(/update|will change|later/i)
   })
 
   it('keeps the temporary Meta codes that are retried, and never-sent messages, out of it', () => {
-    for (const code of ['131000', '2', '131016', '133004', 'not_sent_connection', '131026', 'plan_ended']) {
-      expect(isNotConfirmedCode(code), code).toBe(false)
+    const definite = ['131000', '2', '131016', '133004', '1', 'not_sent_connection', 'graph_refused', 'media_upload_failed', 'not_sent_error', '131026', 'plan_ended']
+    for (const code of definite) expect(isNotConfirmedCode(code), code).toBe(false)
+    // Code 1 from a status webhook: Meta accepted the message, then reported it failed.
+    expect(failureSummary(failureCodeInfo('1')!)).toBe('Not delivered: a temporary problem at Meta.')
+    expect(failureHelpAnchor('1')).toBe('code-131000')
+    for (const code of ['graph_refused', 'media_upload_failed', 'not_sent_error']) {
+      expect(failureSummary(failureCodeInfo(code)!), code).toMatch(/^Not sent: /)
+      expect(failureCodeInfo(code)?.explanation, code).toMatch(/safe to send it again/)
     }
     expect(failureSummary(failureCodeInfo('not_sent_connection')!)).toBe("Not sent: UpChatz couldn't connect to Meta")
     expect(failureCodeInfo('not_sent_connection')?.explanation).toMatch(/safe to send it again/)
@@ -119,7 +125,7 @@ describe('Not confirmed', () => {
     const entry = failureCodeInfo('network_unknown')
     expect(failureCodeLabel(entry, 'network_unknown')).toBe('no answer')
     expect(failureCodeLabel(entry, 'invalid_response')).toBe('incomplete answer')
-    expect(failureCodeLabel(entry, '1')).toBe('Meta code 1')
+    expect(failureCodeLabel(entry, 'meta_unconfirmed')).toBe('unclear Meta answer')
     expect(failureCodeLabel(failureCodeInfo('131000'), '131016')).toBe('code 131016')
     expect(failureCodeLabel(undefined, '131999')).toBe('code 131999')
   })

@@ -17,7 +17,9 @@ const items: { key: keyof CampaignStats; label: string; hint: string }[] = [
  * confirmed: Meta gave no clear answer, so they may have arrived. They stay under Failed, never
  * Delivered, with a line of their own.
  */
-export function CampaignStatsGrid({ stats, unconfirmed = 0 }: { stats: CampaignStats; unconfirmed?: number }) {
+export function CampaignStatsGrid({ stats, unconfirmed: reported = 0 }: { stats: CampaignStats; unconfirmed?: number }) {
+  // Two sources (the failure reasons and the stats counter) can be a moment apart: never more than Failed.
+  const unconfirmed = Math.min(reported, stats.failed)
   return (
     <section aria-labelledby="campaign-stats-heading">
       <h2 id="campaign-stats-heading" className="sr-only">
