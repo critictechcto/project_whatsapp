@@ -370,10 +370,13 @@ def campaign(phone, **fields):
     return CampaignFactory(phone_number=phone, **fields)
 
 
-def fail_recipients(campaign, code, count):
+def fail_recipients(campaign, code, count, *, minutes_ago=5):
     for _ in range(count):
         CampaignRecipientFactory(
-            campaign=campaign, status=CampaignRecipient.Status.FAILED, error_code=code
+            campaign=campaign,
+            status=CampaignRecipient.Status.FAILED,
+            error_code=code,
+            failed_at=now() - timedelta(minutes=minutes_ago),
         )
 
 
@@ -426,6 +429,15 @@ def test_an_automatic_pause_is_a_problem(client, phone):
     campaign_services.set_paused(running, rule.pause_reason, code="131048")
 
     assert only(get_alerts(client), "campaign_paused")["code"] == "131048"
+
+
+def test_speed_limit_only_for_failures_of_the_last_hour(client, phone):
+    paused = campaign(phone, status=Campaign.Status.PAUSED, failed_count=5)
+    fail_recipients(paused, "130429", 3, minutes_ago=90)
+    assert "campaign_speed_limit" not in kinds(get_alerts(client))
+
+    fail_recipients(paused, "130429", 2, minutes_ago=10)
+    assert only(get_alerts(client), "campaign_speed_limit")["count"] == 2
 
 
 def test_speed_limit_only_while_a_campaign_is_running_or_paused(client, phone):
@@ -635,6 +647,9 @@ MAX_QUERIES = 22
 
 def test_query_count_is_bounded(client, workspace, django_assert_max_num_queries):
     build(workspace, 1)
+    # The first request of a workspace creates its subscription row (billing.get_subscription):
+    # a one-time cost, so it is left out of the comparison. The cache is off (conftest).
+    get_alerts(client)
     with CaptureQueriesContext(connection) as small:
         small_body = get_alerts(client)
     build(workspace, 4)

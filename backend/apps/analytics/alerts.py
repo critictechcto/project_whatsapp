@@ -70,6 +70,7 @@ MAX_ACTIVE = 20
 MAX_TEMPLATES = 20
 # Meta's code for "Cloud API message throughput has been reached": the number's sending speed.
 SPEED_LIMIT_CODE = "130429"
+SPEED_LIMIT_WINDOW = timedelta(hours=1)
 
 CAMPAIGN_FAILURES_SEEN = "campaign_failures"
 TEMPLATE_REJECTED_SEEN = "template_rejected"
@@ -476,6 +477,8 @@ def campaign_alerts(workspace, *, now: datetime) -> list[Alert]:
     ]
 
     failures: dict[Any, dict[str, int]] = {}
+    # 130429 failures of the last hour only: a campaign stays "affected" while it is being hit.
+    speed_recent: dict[Any, int] = {}
     ids = [row["id"] for row in active if row["failed_count"]] + [row["id"] for row in finished]
     if ids:
         for row in (
@@ -483,10 +486,15 @@ def campaign_alerts(workspace, *, now: datetime) -> list[Alert]:
                 workspace=workspace, campaign_id__in=ids, status=CampaignRecipient.Status.FAILED
             )
             .values("campaign_id", "error_code")
-            .annotate(count=Count("pk"))
+            .annotate(
+                count=Count("pk"),
+                recent=Count("pk", filter=Q(failed_at__gte=now - SPEED_LIMIT_WINDOW)),
+            )
             .order_by()
         ):
             failures.setdefault(row["campaign_id"], {})[row["error_code"]] = row["count"]
+            if row["error_code"] == SPEED_LIMIT_CODE:
+                speed_recent[row["campaign_id"]] = row["recent"]
 
     alerts = []
     for row in active:
@@ -503,7 +511,7 @@ def campaign_alerts(workspace, *, now: datetime) -> list[Alert]:
                     since=row["paused_at"],
                 )
             )
-        speed = failures.get(row["id"], {}).get(SPEED_LIMIT_CODE, 0)
+        speed = speed_recent.get(row["id"], 0)
         if speed:
             alerts.append(
                 Alert(

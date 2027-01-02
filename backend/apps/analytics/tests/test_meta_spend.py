@@ -111,7 +111,11 @@ def test_estimates_per_number_and_category(client, workspace, conversation):
         "estimated_paise": 0,
     }
     assert body["total_estimated_paise"] == 271
-    assert body["payment_issue"] == {"failed_last_7_days": 0, "last_failed_at": None}
+    assert body["payment_issue"] == {
+        "failed_last_7_days": 0,
+        "last_failed_at": None,
+        "active": False,
+    }
 
 
 def test_rounding_is_per_category_row_half_up(client, conversation, settings):
