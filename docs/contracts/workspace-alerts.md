@@ -8,7 +8,7 @@ Dashboard: `features/dashboard/alerts/`.
 
 Every member, any plan. Computed on each request from stored state, so each alert clears itself once
 the state changes. A fixed number of queries (under twenty), whatever the workspace's size. The
-workspace's part is cached for 30 s (`analytics:v1:<workspace>:alerts`); the member's seen state and
+workspace's part is cached for 30 s (`analytics:alerts:v<ALERTS_CACHE_VERSION>:<workspace>`, bumped when `Alert` changes); the member's seen state and
 email are read on every request.
 
 ```json
@@ -87,8 +87,8 @@ One cause, one alert: a campaign paused with 131042, 190/0/102 or `whatsapp_not_
 133010/131045 or `phone_number_not_registered`, or 131037 joins the matching urgent account or number
 alert (`meta_payment`, `access_lost`, `account_restricted`, `number_not_registered`,
 `display_name_not_approved`) for its WABA or number when that alert is showing: it is listed in that
-alert's `campaigns` (subjects) instead of as a `campaign_paused` alert. The dashboard adds "It also
-paused N campaigns." and links them in the alerts list. 131048 and 131064 pauses stay separate
+alert's `campaigns` (subjects) instead of as a `campaign_paused` alert. The dashboard adds "UpChatz
+paused N campaigns because of this: resume them once it's fixed." and links them in the alerts list. 131048 and 131064 pauses stay separate
 (their account alerts are only attention). Single failed messages (131026, 131049 and the
 like) are never alerts. The "rule" clears after one message Meta accepts on the same number
 (number-level codes) or any number of the same account (account-level codes).

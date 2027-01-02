@@ -768,6 +768,9 @@ def _sort_key(alert: Alert):
 # The workspace's own alerts (not the member's email or seen state) are cached this long, like
 # the other analytics reports. ``ANALYTICS_ALERTS_CACHE_SECONDS`` overrides it (0 turns it off).
 CACHE_SECONDS = 30
+# Part of the cache key: bump it whenever ``Alert`` changes, so a deploy never reads pickled alerts
+# of the old shape.
+ALERTS_CACHE_VERSION = 2
 
 
 def _fold_paused_campaigns(alerts: list[Alert]) -> list[Alert]:
@@ -800,7 +803,7 @@ def workspace_alerts(workspace, user, *, now: datetime | None = None) -> dict:
     """Every active alert of ``workspace`` for ``user``, most important first."""
     now = now or timezone.now()
     seconds = getattr(settings, "ANALYTICS_ALERTS_CACHE_SECONDS", CACHE_SECONDS)
-    key = f"analytics:v1:{workspace.pk}:alerts"
+    key = f"analytics:alerts:v{ALERTS_CACHE_VERSION}:{workspace.pk}"
     cached = cache.get(key) if seconds > 0 else None
     if cached is None:
         cached = _workspace_part(workspace, now=now)

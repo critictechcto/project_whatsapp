@@ -69,6 +69,27 @@ describe('alert copy and marks', () => {
     expect(describeAlert(payment, member).action).toMatchObject({ label: 'Fix payment' })
   })
 
+  it('words the billing alerts for who can act, without promising a retry', () => {
+    const member = { accountCount: 1, can: (role: string) => role !== 'owner' }
+    const ended = mockAlert({ kind: 'plan_ended', level: 'urgent', area: 'billing', action_role: 'owner' })
+    expect(describeAlert(ended, owner).title).toBe('Your plan has ended: nothing can be sent until you choose a plan.')
+    expect(describeAlert(ended, member).title).toBe('Your plan has ended: nothing can be sent until a plan is chosen.')
+    const autopay = mockAlert({ kind: 'autopay_failed', level: 'attention', area: 'billing', action_role: 'owner', since: '2027-01-05T10:00:00Z' })
+    const body = describeAlert(autopay, { ...owner, timeZone: 'Asia/Kolkata' }).body
+    expect(body).toMatch(/^The payment isn't confirmed yet\. Check your card or UPI mandate/)
+    expect(body).not.toMatch(/try again|retry/i)
+  })
+
+  it('says one paused campaign in the singular', () => {
+    const payment = mockAlert({
+      kind: 'meta_payment',
+      level: 'urgent',
+      area: 'whatsapp',
+      campaigns: [{ type: 'campaign', id: 'c1', name: 'Pongal wishes' }],
+    })
+    expect(describeAlert(payment, owner).body).toMatch(/UpChatz paused 1 campaign because of this: resume it once it's fixed\.$/)
+  })
+
   it('names why a campaign was paused, and falls back to the generic wording without a code', () => {
     const paused = (code: string) =>
       describeAlert(mockAlert({ kind: 'campaign_paused', level: 'urgent', area: 'campaigns', code, subject: { type: 'campaign', id: 'c1', name: 'Pongal wishes' } }), owner).body
@@ -197,7 +218,7 @@ describe('shell alerts', () => {
     signIn()
     const { user } = renderDashboard(sharma)
     const banner = await screen.findByRole('region', { name: 'Workspace alert' }, slow)
-    expect(banner).toHaveTextContent("Meta can't take payment for your WhatsApp account. Messages may not send until you fix it. It also paused 2 campaigns.")
+    expect(banner).toHaveTextContent("Meta can't take payment for your WhatsApp account. Messages may not send until you fix it. UpChatz paused 2 campaigns because of this: resume them once it's fixed.")
 
     await user.click(screen.getByRole('button', { name: /Workspace alerts/ }))
     const dialog = await findDialog({ name: 'Workspace alerts' })

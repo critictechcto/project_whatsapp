@@ -182,7 +182,9 @@ export function describeAlert(alert: WorkspaceAlert, context: AlertCopyContext):
         }
       case 'plan_ended':
         return {
-          title: 'Your plan has ended: nothing can be sent until you choose a plan.',
+          title: canAct
+            ? 'Your plan has ended: nothing can be sent until you choose a plan.'
+            : 'Your plan has ended: nothing can be sent until a plan is chosen.',
           body: 'Your chats, contacts and history stay here.',
           action: { label: 'See plans', to: 'billing/plans' },
         }
@@ -201,7 +203,7 @@ export function describeAlert(alert: WorkspaceAlert, context: AlertCopyContext):
       case 'autopay_failed':
         return {
           title: 'Auto-pay hasn’t gone through yet',
-          body: `Razorpay will try again, and the plan stays active until ${day(alert.since, context.timeZone).replace(/^on /, '')}. Check your card or UPI mandate if it doesn't go through.`,
+          body: `The payment isn't confirmed yet. Check your card or UPI mandate if it doesn't go through; your plan stays active until ${day(alert.since, context.timeZone).replace(/^on /, '')}.`,
           action: { label: 'Open billing', to: 'billing' },
         }
       case 'trial_ending':
@@ -259,7 +261,9 @@ export function describeAlert(alert: WorkspaceAlert, context: AlertCopyContext):
   })()
   // Campaigns this account or number problem paused, folded into its alert (names in the list).
   const paused = alert.campaigns.length
-  if (paused) copy.body = `${copy.body} It also paused ${count(paused, 'campaign', 'campaigns')}.`
+  if (paused) {
+    copy.body = `${copy.body} UpChatz paused ${count(paused, 'campaign', 'campaigns')} because of this: resume ${paused === 1 ? 'it' : 'them'} once it's fixed.`
+  }
 
   if (canAct) return copy
   // Members who can't act: the same facts, and who can fix it. A help guide still explains it.
