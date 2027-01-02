@@ -70,8 +70,10 @@ def audit_button_consents(workspace_id=None) -> dict[str, WorkspaceAudit]:
     if workspace_id is not None:
         events = events.filter(workspace_id=workspace_id)
     results: dict[str, WorkspaceAudit] = defaultdict(WorkspaceAudit)
-    for event in events.order_by("workspace_id", "created_at", "pk").only(
-        "pk", "workspace_id", "contact_id", "wamid", "created_at"
+    for event in (
+        events.order_by("workspace_id", "created_at", "pk")
+        .only("pk", "workspace_id", "contact_id", "wamid", "created_at")
+        .iterator(chunk_size=500)
     ):
         status = classify(event)
         audit = results[str(event.workspace_id)]

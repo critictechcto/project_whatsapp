@@ -211,7 +211,7 @@ def test_a_tap_without_reply_context_records_nothing(
 def test_a_tap_on_a_template_quick_reply_records_nothing(
     rule, conversation, unknown_contact, opt_in_tap
 ):
-    # A template message whose quick reply carried an opt-in id (sent before the prefix check).
+    # A template message with a quick-reply payload.
     template_message = MessageFactory(
         conversation=conversation,
         type=Message.Type.TEMPLATE,

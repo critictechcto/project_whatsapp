@@ -806,8 +806,9 @@ def _reserved_quick_reply(
     UpChatz's own sender passes ``allow_reserved_reply_ids``."""
     if str(button.get("type", "")).upper() != "QUICK_REPLY":
         return False
-    if index in button_params:
-        return not allowed and is_reserved_reply_id(button_params[index])
+    payload = button_params.get(index)
+    if payload is not None and str(payload).strip():
+        return not allowed and is_reserved_reply_id(payload)
     return is_reserved_reply_id(button.get("text"))
 
 
