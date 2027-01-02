@@ -162,12 +162,14 @@ class TestSendOnce:
         assert (message.status, message.error_code) == (Status.SENT, "")
 
     def test_a_retryable_refusal_on_the_last_try_fails(self, recipient, confirmed, fake_graph):
-        attempts = tasks.MAX_SEND_RETRIES + 1
-        fake_graph.fail("send_message", RateLimitedError("Slow down", code=130429), times=attempts)
+        # Run the last try directly: Celery's eager mode doesn't unwind several nested retries.
+        fake_graph.fail("send_message", RateLimitedError("Slow down", code=130429))
 
-        run(recipient, confirmed)
+        tasks.send_alert.apply(
+            args=args_for(recipient, confirmed), retries=tasks.MAX_SEND_RETRIES, throw=False
+        )
 
-        assert len(fake_graph.calls_to("send_message")) == attempts
+        assert len(fake_graph.calls_to("send_message")) == 1
         assert fake_graph.sent_messages == []
         message = AlertMessage.objects.get()
         assert (message.status, message.error_code) == (Status.FAILED, "130429")
