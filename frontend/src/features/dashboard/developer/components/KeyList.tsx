@@ -98,10 +98,15 @@ function KeyCard({ apiKey, onCancel }: { apiKey: ApiKey; onCancel?: () => void }
                     <time dateTime={apiKey.last_used_at} title={formatDateTime(apiKey.last_used_at, timeZone)}>
                       {formatRelative(apiKey.last_used_at)}
                     </time>
-                    {apiKey.last_used_ip && (
+                    {apiKey.last_used_ip ? (
                       <>
                         {' from '}
                         <span className="font-mono">{apiKey.last_used_ip}</span>
+                      </>
+                    ) : (
+                      <>
+                        {' · IP '}
+                        <span className="text-muted">Unknown</span>
                       </>
                     )}
                   </>

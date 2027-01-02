@@ -4,7 +4,9 @@ Fixed one-minute windows counted in the Django cache (Redis in production). If t
 down, the key and workspace limits fall back to counting the workspace's logged requests of the
 last minute in Postgres (an indexed count), so sending never becomes unlimited. The failed-key
 limit per IP fails open (it has no rows to count; keys are 256-bit random and are still checked
-in Postgres). docs/contracts/developer-api.md, "Rate limits".
+in Postgres). Requests whose address is unknown share one failed-key bucket with its own limit;
+like every failed-key bucket it is met only after the key lookup failed.
+docs/contracts/developer-api.md, "Rate limits".
 """
 
 import contextlib
@@ -23,7 +25,9 @@ from .client_ip import client_ip as real_client_ip
 logger = logging.getLogger(__name__)
 
 WINDOW_SECONDS = 60
-DEFAULT_LIMITS = {"key": 60, "workspace": 120, "ip_failures": 20}
+# ip_failures_unknown: the failed-key limit shared by every request whose address is unknown,
+# higher than one address's limit because it is shared (the same as one key's minute limit).
+DEFAULT_LIMITS = {"key": 60, "workspace": 120, "ip_failures": 20, "ip_failures_unknown": 60}
 
 
 def limit_for(name: str) -> int:
@@ -86,26 +90,37 @@ def _increment(scope: str, ident: str) -> tuple[int, int]:
 # --- Failed keys per IP (fails open) ------------------------------------------------------------
 
 IP_SCOPE = "ip"
+UNKNOWN_IP = "unknown"
 
 
 def client_ip(request) -> str:
-    """The caller's real address (never a client-sent ``X-Forwarded-For``)."""
-    return real_client_ip(request) or "unknown"
+    """The caller's address (``client_ip.client_ip``), or ``"unknown"``."""
+    return real_client_ip(request) or UNKNOWN_IP
+
+
+def _ip_bucket(request) -> tuple[str, int]:
+    """The failed-key bucket and its limit: one per address, one shared when unknown."""
+    ip = client_ip(request)
+    if ip == UNKNOWN_IP:
+        return ip, limit_for("ip_failures_unknown")
+    return ip, limit_for("ip_failures")
 
 
 def check_ip(request) -> None:
-    """Refuse every request from an IP that sent too many bad keys in this window."""
+    """Refuse a failed lookup from an IP that sent too many bad keys in this window. Called
+    only after the key lookup failed, so a valid key never meets this limit."""
+    ip, limit = _ip_bucket(request)
     try:
-        count, retry_after = _read(IP_SCOPE, client_ip(request))
+        count, retry_after = _read(IP_SCOPE, ip)
     except CacheUnavailable:
         return
-    if count >= limit_for("ip_failures"):
+    if count >= limit:
         raise RateLimited(limit=IP_SCOPE, wait=retry_after)
 
 
 def record_failure(request) -> None:
     with contextlib.suppress(CacheUnavailable):
-        _increment(IP_SCOPE, client_ip(request))
+        _increment(IP_SCOPE, _ip_bucket(request)[0])
 
 
 # --- Per key and per workspace (database fallback) ----------------------------------------------

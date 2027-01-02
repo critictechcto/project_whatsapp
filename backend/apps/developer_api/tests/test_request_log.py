@@ -117,7 +117,7 @@ def test_the_trusted_header_is_used_only_when_configured(settings, api, new_key,
     api.post(URL, payload(reference="a"), format="json", HTTP_DO_CONNECTING_IP=" 203.0.113.9 ")
     api.post(URL, payload(reference="b"), format="json", HTTP_DO_CONNECTING_IP="garbage")
     ips = dict(ApiRequest.objects.values_list("reference", "ip"))
-    assert ips == {"a": "203.0.113.9", "b": "127.0.0.1"}
+    assert ips == {"a": "203.0.113.9", "b": ""}  # unknown, never REMOTE_ADDR
     settings.CLIENT_IP_HEADER = ""
     api.post(URL, payload(reference="c"), format="json", HTTP_DO_CONNECTING_IP="203.0.113.10")
     assert ApiRequest.objects.get(reference="c").ip == "127.0.0.1"

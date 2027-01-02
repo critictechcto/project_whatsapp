@@ -10257,7 +10257,7 @@ export interface operations {
             query?: {
                 /** @description The pagination cursor value. */
                 cursor?: string;
-                /** @description Only this IP address (exact). */
+                /** @description Only this IP address (exact), `unknown` for requests whose address couldn't be confirmed, or `other` for folded rows. */
                 ip?: string;
                 /** @description Only this key (id). */
                 key?: string;

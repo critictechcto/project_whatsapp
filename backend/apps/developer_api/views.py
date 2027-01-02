@@ -23,7 +23,7 @@ from common.roles import Role
 from common.routers import UUID_LOOKUP_REGEX
 from common.tenancy import WORKSPACE_HEADER, WorkspaceScopedAPIView, WorkspaceScopedGenericViewSet
 
-from . import keys, request_log, services
+from . import client_ip, keys, request_log, services, throttling
 from .authentication import ApiKeyAuthentication, ApiKeyPrincipal, auth_state
 from .models import DEFAULT_DAILY_LIMIT, MAX_DAILY_LIMIT, ApiKey, ApiRequest
 from .policy import ApiError
@@ -299,6 +299,17 @@ class ApiKeyViewSet(NoStoreMixin, WorkspaceScopedGenericViewSet, mixins.ListMode
         return Response(DeveloperApiKeySerializer(self.get_queryset().get(pk=api_key.pk)).data)
 
 
+def _ip_filter_value(value: str) -> str:
+    """The stored form of an IP filter: ``unknown`` is the empty address, an address is
+    normalised like the logged one (``2001:DB8::1`` finds ``2001:db8::1``)."""
+    text = value.strip()[:45]
+    if text.lower() == throttling.UNKNOWN_IP:
+        return client_ip.UNKNOWN
+    if text.lower() == request_log.OTHER_IP:
+        return request_log.OTHER_IP
+    return client_ip.single_address(text) or text
+
+
 class ApiRequestViewSet(NoStoreMixin, WorkspaceScopedGenericViewSet, mixins.ListModelMixin):
     """The workspace's request log, newest first (admin and owner)."""
 
@@ -315,7 +326,14 @@ class ApiRequestViewSet(NoStoreMixin, WorkspaceScopedGenericViewSet, mixins.List
             ),
             OpenApiParameter("reference", str, description="Only this reference."),
             OpenApiParameter("key", str, description="Only this key (id)."),
-            OpenApiParameter("ip", str, description="Only this IP address (exact)."),
+            OpenApiParameter(
+                "ip",
+                str,
+                description=(
+                    "Only this IP address (exact), `unknown` for requests whose address couldn't "
+                    "be confirmed, or `other` for folded rows."
+                ),
+            ),
         ]
     )
     def list(self, request, *args, **kwargs):
@@ -335,7 +353,7 @@ class ApiRequestViewSet(NoStoreMixin, WorkspaceScopedGenericViewSet, mixins.List
             except ValueError:
                 queryset = queryset.none()
         if ip := params.get("ip"):
-            queryset = queryset.filter(ip=ip.strip()[:45])
+            queryset = queryset.filter(ip=_ip_filter_value(ip))
         return queryset
 
 

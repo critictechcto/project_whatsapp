@@ -102,7 +102,9 @@ export const handlers: AreaMockHandlers = [
     const ctx = authorize(request, 'admin')
     if (ctx instanceof Response) return response.untyped(ctx)
     const outcome = query.get('outcome')
-    const ip = query.get('ip')?.trim()
+    // Like the backend: `unknown` finds rows whose address couldn't be confirmed (stored as '').
+    const ipQuery = query.get('ip')?.trim().toLowerCase()
+    const ip = ipQuery === 'unknown' ? '' : ipQuery
     const reference = query.get('reference')
     const key = query.get('key')
     const rows = developerState()
@@ -110,7 +112,7 @@ export const handlers: AreaMockHandlers = [
         (row) =>
           row.workspaceId === ctx.workspace.id &&
           (!outcome || row.outcome === outcome) &&
-          (!ip || row.ip === ip) &&
+          (!ipQuery || row.ip.toLowerCase() === ip) &&
           (!reference || row.reference === reference) &&
           (!key || row.api_key_id === key),
       )

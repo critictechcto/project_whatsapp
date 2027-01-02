@@ -172,6 +172,8 @@ function build() {
       agency,
     ),
     request(60 * 26, { ...welcome, outcome: 'accepted', status: 'delivered', reference: 'signup-10047', phone_masked: '+9190******18', message_id: 'a9e30000-0000-4000-8000-000000000004', new_ip: true }),
+    // An address that couldn't be confirmed is logged as '' and never marked new.
+    request(60 * 30, { ...welcome, outcome: 'accepted', status: 'delivered', reference: 'signup-10046', phone_masked: '+9193******71', message_id: 'a9e30000-0000-4000-8000-000000000005', ip: '' }),
   ]
 
   return {

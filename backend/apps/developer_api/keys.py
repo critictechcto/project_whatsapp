@@ -141,6 +141,8 @@ def find_active_key(raw: str) -> ApiKey | None:
 
 
 def touch_last_used(api_key: ApiKey, ip: str) -> None:
+    """At most one write a minute while the address stays the same (an unknown address is
+    ``""``, so unknown traffic doesn't write on every request either)."""
     now = timezone.now()
     ApiKey.objects.filter(
         Q(last_used_at__isnull=True)

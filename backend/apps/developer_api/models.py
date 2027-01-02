@@ -27,7 +27,8 @@ class ApiKey(TenantScopedModel):
         related_name="+",
     )
     last_used_at = models.DateTimeField(null=True, blank=True)
-    # The IP of the last request (``client_ip``), shown next to ``last_used_at``.
+    # The IP of the last request (``client_ip``; empty when unknown), shown next to
+    # ``last_used_at``.
     last_used_ip = models.CharField(max_length=45, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
     cancelled_by = models.ForeignKey(
@@ -101,8 +102,9 @@ class ApiRequest(TenantScopedModel):
         "inbox.Message", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
     marketing_permission = models.BooleanField(default=False)
+    # ``client_ip``; empty when the address is unknown.
     ip = models.CharField(max_length=45, blank=True)
-    # The key had never been used from this IP before.
+    # The key had never been used from this IP before (never set for an unknown IP).
     new_ip = models.BooleanField(default=False)
     user_agent = models.CharField(max_length=200, blank=True)
     method = models.CharField(max_length=8, blank=True)

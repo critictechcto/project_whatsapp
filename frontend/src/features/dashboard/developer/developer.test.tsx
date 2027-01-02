@@ -4,7 +4,7 @@ import { db } from '../../../mocks/db'
 import { ids } from '../../../mocks/seed'
 import { findDialog, renderDashboard, signIn } from '../../../test/render'
 import { CREATOR_LEFT_WARNING } from './components/KeyList'
-import { IP_HELP } from './DeveloperActivityPage'
+import { IP_HELP, IP_SOURCE_HELP } from './DeveloperActivityPage'
 import { developerState, keyIds } from './mockState'
 
 const base = `/app/w/${ids.sharmaSweets}/developer`
@@ -68,6 +68,16 @@ describe('API keys page', () => {
     const card = active.getByRole('heading', { name: 'Website' }).closest('li')!
     expect(card).toHaveTextContent('Creator is no longer an admin')
     expect(within(card).getByRole('note')).toHaveTextContent(CREATOR_LEFT_WARNING)
+  })
+
+  it('shows Unknown when the last address couldn’t be confirmed', async () => {
+    const website = developerState().keys.find((key) => key.id === keyIds.website)!
+    website.last_used_ip = ''
+    signIn()
+    renderDashboard(base)
+    const active = within(await screen.findByRole('list', { name: 'Active keys' }))
+    const card = active.getByRole('heading', { name: 'Website' }).closest('li')!
+    expect(card).toHaveTextContent(/Last used.*IP Unknown/)
   })
 
   it('needs a name for a new key', async () => {
@@ -142,6 +152,23 @@ describe('API activity', () => {
 
     const ipv6 = rows.find((row) => row.textContent?.includes('2001:db8::2a'))!
     expect(ipv6).toHaveTextContent('marketing_permission_required')
+  })
+
+  it('shows Unknown for an address that couldn’t be confirmed, never as new, and filters by it', async () => {
+    signIn()
+    const { user } = renderDashboard(`${base}/activity`)
+    const list = within(await screen.findByRole('list', { name: 'API requests' }))
+    expect(screen.getByLabelText('IP address')).toHaveAccessibleDescription(IP_SOURCE_HELP)
+    const unknown = list.getAllByRole('listitem').find((row) => row.textContent?.includes('signup-10046'))!
+    expect(within(unknown).getByRole('button', { name: 'Unknown' })).toBeInTheDocument()
+    expect(unknown).not.toHaveTextContent('New IP address')
+
+    await user.click(within(unknown).getByRole('button', { name: 'Unknown' }))
+    await waitFor(() =>
+      expect(within(screen.getByRole('list', { name: 'API requests' })).getAllByRole('listitem')).toHaveLength(1),
+    )
+    expect(screen.getByRole('list', { name: 'API requests' })).toHaveTextContent('signup-10046')
+    expect(screen.getByLabelText('IP address')).toHaveValue('unknown')
   })
 
   it('links a failed message to the help for its code', async () => {

@@ -3939,7 +3939,8 @@ paths:
         name: ip
         schema:
           type: string
-        description: Only this IP address (exact).
+        description: Only this IP address (exact), `unknown` for requests whose address
+          couldn't be confirmed, or `other` for folded rows.
       - in: query
         name: key
         schema:

@@ -12,6 +12,9 @@ import { useApiActivity, type ActivityFilters } from './queries'
 import type { ApiRequestRow } from './types'
 
 export const IP_HELP = "This is the address of the server that sent the request, usually your website's server."
+export const IP_SOURCE_HELP = "The address as reported by the network. Unknown when it couldn't be confirmed."
+/** The IP filter value for requests whose address couldn't be confirmed. */
+export const UNKNOWN_IP_FILTER = 'unknown'
 
 const outcomeFilters: { value: ActivityFilters['outcome']; label: string }[] = [
   { value: '', label: 'All' },
@@ -66,37 +69,43 @@ export function DeveloperActivityPage() {
               )
             })}
           </div>
-          <form
-            className="flex gap-2"
-            role="search"
-            aria-label="Filter by IP address"
-            onSubmit={(event) => {
-              event.preventDefault()
-              setFilters((current) => ({ ...current, ip: ipInput.trim() }))
-            }}
-          >
-            <Input
-              aria-label="IP address"
-              placeholder="IP address, e.g. 203.0.113.10"
-              value={ipInput}
-              onChange={(event) => setIpInput(event.target.value)}
-              className="w-full sm:w-64"
-            />
-            <Button type="submit" variant="secondary">
-              Filter
-            </Button>
-            {filters.ip && (
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  setIpInput('')
-                  setFilters((current) => ({ ...current, ip: '' }))
-                }}
-              >
-                Clear
+          <div className="flex flex-col gap-1.5">
+            <form
+              className="flex gap-2"
+              role="search"
+              aria-label="Filter by IP address"
+              onSubmit={(event) => {
+                event.preventDefault()
+                setFilters((current) => ({ ...current, ip: ipInput.trim() }))
+              }}
+            >
+              <Input
+                aria-label="IP address"
+                aria-describedby="api-activity-ip-help"
+                placeholder="IP address, e.g. 203.0.113.10"
+                value={ipInput}
+                onChange={(event) => setIpInput(event.target.value)}
+                className="w-full sm:w-64"
+              />
+              <Button type="submit" variant="secondary">
+                Filter
               </Button>
-            )}
-          </form>
+              {filters.ip && (
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setIpInput('')
+                    setFilters((current) => ({ ...current, ip: '' }))
+                  }}
+                >
+                  Clear
+                </Button>
+              )}
+            </form>
+            <p id="api-activity-ip-help" className="text-[12px] text-muted">
+              {IP_SOURCE_HELP}
+            </p>
+          </div>
         </div>
 
         {activity.isPending ? (
@@ -188,9 +197,16 @@ function ActivityRow({ row, onFilterIp }: { row: ApiRequestRow; onFilterIp: (ip:
                 {row.ip === 'other' ? 'Other addresses' : row.ip}
               </button>
             ) : (
-              <span className="text-muted">Unknown</span>
+              <button
+                type="button"
+                onClick={() => onFilterIp(UNKNOWN_IP_FILTER)}
+                title="Show requests whose address couldn't be confirmed"
+                className={cn(choiceHitAreaClasses, 'text-muted underline decoration-line underline-offset-2 hover:decoration-ink')}
+              >
+                Unknown
+              </button>
             )}
-            {row.new_ip && <StatusBadge tone="amber">New IP address</StatusBadge>}
+            {row.new_ip && row.ip !== '' && <StatusBadge tone="amber">New IP address</StatusBadge>}
           </dd>
         </div>
         {row.key_name && (

@@ -36,7 +36,7 @@ class ApiKeyInWrongPlace(ApiError):
 class AuthState:
     """What authentication found, for the request log (never the key itself)."""
 
-    ip: str = ""
+    ip: str = ""  # "" when the address is unknown
     reason: str = ""  # a keys.* reason, "ip_blocked" or "key_in_wrong_place"
     api_key: ApiKey | None = None  # usable, or cancelled (reason keys.CANCELLED)
     extra: dict = field(default_factory=dict)
