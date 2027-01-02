@@ -218,6 +218,8 @@ function createRecord(workspaceId: string, seed: Seed): CampaignRecord {
       estimated_cost: null,
       last_error: seed.lastError ?? '',
       last_error_code: seed.lastErrorCode ?? '',
+      resent_from: null,
+      resend_error_code: '',
       created_by: { id: seed.createdBy.id, full_name: seed.createdBy.full_name, email: seed.createdBy.email },
       created_at: seed.createdAt,
       updated_at: seed.startedAt ?? seed.createdAt,
@@ -506,4 +508,157 @@ export function advanceCampaigns(now = Date.now()): CampaignRecord[] {
     changed.push(record)
   }
   return changed
+}
+
+// --- Resend to failed contacts (apps/campaigns/resend.py) -----------------------------------------
+
+type ResendFix = Schemas['ResendFixEnum']
+type LeftOutReason = Schemas['ResendLeftOutReasonEnum']
+
+const RESENDABLE: readonly CampaignStatus[] = ['completed', 'failed', 'cancelled']
+const UNCONFIRMED = new Set(['network_unknown', 'invalid_response'])
+const CANNOT_HELP = new Set(['131026', '131050', '130472', '131021', '130497', '1026'])
+const FIX_CODES: Record<ResendFix, readonly string[]> = {
+  payment: ['131042'],
+  template: ['132001', '132005', '132007', '132015', '132016', '131066', 'template_not_approved'],
+  values: ['132000', '132012', '131009', '131008', '100', '135000', 'invalid_parameters', 'invalid_offer_code'],
+  account: ['131031', '368', '131064', '131057'],
+  number: ['131048', '133010', '131045', '33', '131037', 'phone_number_not_registered'],
+  connection: ['190', '0', '10', '3', '131005', 'whatsapp_not_connected'],
+  file: ['131053', 'media_unavailable', 'header_file_missing'],
+  plan: ['plan_ended', 'trial_required', 'feature_not_available'],
+}
+const MAX_RESEND_CONTACTS = 5000
+const DAY_MS = 86_400_000
+
+function fixFor(code: string): ResendFix | '' {
+  for (const [fix, codes] of Object.entries(FIX_CODES) as [ResendFix, readonly string[]][]) if (codes.includes(code)) return fix
+  return /^\d+$/.test(code) && Number(code) >= 200 && Number(code) <= 299 ? 'connection' : ''
+}
+
+export function isResendable(record: CampaignRecord) {
+  return RESENDABLE.includes(record.campaign.status)
+}
+
+/** Contacts in the other resends of `record`: launched ones that sent or are sending it, and drafts. */
+function resentContacts(record: CampaignRecord): Set<string> {
+  const contacts = new Set<string>()
+  for (const other of campaignRecords()) {
+    if (other.workspaceId !== record.workspaceId || other.campaign.resent_from?.id !== record.campaign.id) continue
+    if (other.campaign.status === 'draft') (other.campaign.audience.contact_ids ?? []).forEach((id) => contacts.add(id))
+    else
+      other.recipients
+        .filter((recipient) => ['pending', 'queued', 'sent', 'delivered', 'read'].includes(recipient.status))
+        .forEach((recipient) => contacts.add(recipient.contact.id))
+  }
+  return contacts
+}
+
+function classify(record: CampaignRecord, errorCode: string | null) {
+  const contacts = new Map(mockContacts(record.workspaceId).map((contact) => [contact.id, contact]))
+  const resent = resentContacts(record)
+  const marketing = record.campaign.template.category === 'MARKETING'
+  const failedAt = new Date(record.campaign.completed_at ?? record.campaign.updated_at).getTime()
+  return record.recipients
+    .filter((recipient) => recipient.status === 'failed' && (errorCode === null || recipient.error_code === errorCode))
+    .map((recipient) => {
+      const code = recipient.error_code
+      const consent = contacts.get(recipient.contact.id)?.marketing_opt_in_status ?? recipient.contact.marketing_opt_in_status
+      let reason: LeftOutReason | null = null
+      if (consent === 'opted_out') reason = 'opted_out'
+      else if (UNCONFIRMED.has(code)) reason = 'unconfirmed'
+      else if (CANNOT_HELP.has(code)) reason = 'cannot_help'
+      else if (marketing && consent !== 'opted_in') reason = 'not_opted_in'
+      else if (resent.has(recipient.contact.id)) reason = 'already_resent'
+      else if (code === '131049' && Date.now() - failedAt < DAY_MS) reason = 'wait_24_hours'
+      return { recipient, code, reason }
+    })
+}
+
+function openResendDraft(record: CampaignRecord, errorCode: string | null) {
+  return campaignRecords().find(
+    (other) =>
+      other.workspaceId === record.workspaceId &&
+      other.campaign.resent_from?.id === record.campaign.id &&
+      other.campaign.resend_error_code === (errorCode ?? '') &&
+      other.campaign.status === 'draft',
+  )
+}
+
+/** Like `GET /campaigns/{id}/resend-failed/preview/`. */
+export function resendPreview(record: CampaignRecord, errorCode: string | null): Schemas['ResendFailedPreview'] {
+  const rows = classify(record, errorCode)
+  const include = new Map<string, number>()
+  const leaveOut = new Map<string, { reason: LeftOutReason; error_code: string; count: number }>()
+  for (const { code, reason } of rows) {
+    if (!reason) include.set(code, (include.get(code) ?? 0) + 1)
+    else {
+      const key = `${reason}:${code}`
+      const row = leaveOut.get(key) ?? { reason, error_code: code, count: 0 }
+      row.count += 1
+      leaveOut.set(key, row)
+    }
+  }
+  const failedAt = new Date(record.campaign.completed_at ?? record.campaign.updated_at).getTime()
+  const included = Math.min([...include.values()].reduce((sum, count) => sum + count, 0), MAX_RESEND_CONTACTS)
+  const template = mockTemplate(record.workspaceId, record.campaign.template.id)
+  return {
+    campaign_id: record.campaign.id,
+    error_code: errorCode,
+    failed: rows.length,
+    included,
+    left_out: rows.length - included,
+    include: [...include]
+      .map(([error_code, count]) => ({ error_code, count, fix: fixFor(error_code) }))
+      .sort((a, b) => b.count - a.count || a.error_code.localeCompare(b.error_code)),
+    leave_out: [...leaveOut.values()]
+      .map((row) => ({ ...row, available_at: row.reason === 'wait_24_hours' ? new Date(failedAt + DAY_MS).toISOString() : null }))
+      .sort((a, b) => b.count - a.count),
+    template_problem: template?.status === 'APPROVED' ? '' : "The template isn't approved by Meta now. Check its status in Templates.",
+    header_file_missing: false,
+    existing_draft_id: openResendDraft(record, errorCode)?.campaign.id ?? null,
+  }
+}
+
+/** Like `POST /campaigns/{id}/resend-failed/`: the new draft (created) or the open one. */
+export function createResendDraft(
+  record: CampaignRecord,
+  errorCode: string | null,
+  createdBy: Campaign['created_by'],
+): { draft: CampaignRecord; created: boolean } | null {
+  const existing = openResendDraft(record, errorCode)
+  if (existing) return { draft: existing, created: false }
+  const contactIds = classify(record, errorCode)
+    .filter((row) => !row.reason)
+    .map((row) => row.recipient.contact.id)
+    .sort()
+    .slice(0, MAX_RESEND_CONTACTS)
+  if (!contactIds.length) return null
+  const now = new Date().toISOString()
+  const source = record.campaign
+  const draft: CampaignRecord = {
+    workspaceId: record.workspaceId,
+    campaign: {
+      ...structuredClone(source),
+      id: crypto.randomUUID(),
+      name: `Resend: ${source.name}`.slice(0, 120),
+      status: 'draft',
+      audience: { tag_ids: [], match: 'any', contact_ids: contactIds },
+      scheduled_at: null,
+      started_at: null,
+      completed_at: null,
+      consent_attested: false,
+      last_error: '',
+      last_error_code: '',
+      resent_from: { id: source.id, name: source.name },
+      resend_error_code: errorCode ?? '',
+      created_by: createdBy,
+      created_at: now,
+      updated_at: now,
+    },
+    recipients: [],
+  }
+  refreshCampaign(draft)
+  campaignRecords().push(draft)
+  return { draft, created: true }
 }

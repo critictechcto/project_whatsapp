@@ -11,6 +11,7 @@ import { HelpLink } from '../../help/HelpLink'
 import { audienceExceedsRoom, MESSAGING_LIMIT_GUIDE_SLUG, portfolioForNumber, useMessagingLimits } from '../../whatsapp/limits/api'
 import { limitHeadline, LIMIT_SET_BY_META } from '../../whatsapp/limits/copy'
 import { Notice } from '../components/Notice'
+import { ResendNotice } from '../resend/ResendNotice'
 import { useAudiencePreview } from '../useAudiencePreview'
 import { describeSource } from '../variables'
 import type { WizardValues } from '../wizardSchema'
@@ -68,6 +69,7 @@ export function ReviewStep({ campaignId, onEditStep }: ReviewStepProps) {
 
   return (
     <div className="flex max-w-3xl flex-col gap-6">
+      <ResendNotice campaign={campaign.data} />
       <dl className="divide-y divide-line-2 border-y border-line-2">
         <Row label="Name">{name}</Row>
         <Row label="Template">

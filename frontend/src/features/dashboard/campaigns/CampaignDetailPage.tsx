@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { RotateCcw } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { api, unwrap } from '../../../api/client'
@@ -20,6 +21,8 @@ import { ConfirmDialog } from './components/ConfirmDialog'
 import { FailureReasons } from './components/FailureReasons'
 import { Notice } from './components/Notice'
 import { RecipientsTable } from './components/RecipientsTable'
+import { canResend } from './resend/copy'
+import { ResendDialog } from './resend/ResendDialog'
 import { actionCopy, allowedActions, isEditable, type CampaignAction } from './status'
 
 function runAction(id: string, action: CampaignAction): Promise<Campaign> {
@@ -42,6 +45,8 @@ export function CampaignDetailPage() {
   const { blocked, handleRejection } = useEmailVerification()
   const noticeRef = useRef<HTMLDivElement>(null)
   const [failureCode, setFailureCode] = useState<string | null>(null)
+  // "Resend to failed contacts": every failed contact (code null) or one reason's.
+  const [resend, setResend] = useState<{ code: string | null } | null>(null)
   // Only resuming sends messages; pausing and cancelling always work.
   const resumeBlocked = pending === 'resume' && blocked
   const base = `/app/w/${workspaceId}/campaigns`
@@ -86,6 +91,7 @@ export function CampaignDetailPage() {
 
   const data = campaign.data
   const actions = can('admin') ? allowedActions[data.status] : []
+  const resendable = can('admin') && canResend(data.status, data.stats.failed)
   const copy = pending ? actionCopy[pending] : null
   const zone = timeZoneName(timeZone)
   const errorCode = (data.last_error_code && failureCodeInfo(data.last_error_code) ? data.last_error_code : null) ?? lastErrorCode(data.last_error)
@@ -107,7 +113,7 @@ export function CampaignDetailPage() {
         }
         title={data.name}
         actions={
-          (actions.length > 0 || (can('admin') && isEditable(data.status))) && (
+          (actions.length > 0 || resendable || (can('admin') && isEditable(data.status))) && (
             <>
               {can('admin') && isEditable(data.status) && (
                 <Link to={`${base}/${data.id}/edit`} className={buttonClasses('secondary')}>
@@ -126,6 +132,11 @@ export function CampaignDetailPage() {
                   {actionCopy[action].label}
                 </Button>
               ))}
+              {resendable && (
+                <Button icon={<RotateCcw className="size-4" aria-hidden="true" />} onClick={() => setResend({ code: null })}>
+                  Resend to failed contacts
+                </Button>
+              )}
             </>
           )
         }
@@ -137,6 +148,14 @@ export function CampaignDetailPage() {
           <span className="font-mono text-[13px] text-ink">{data.template.name}</span> · {categoryLabels[data.template.category]} template
         </span>
         <span>From {data.phone_number.display_phone_number}</span>
+        {data.resent_from && (
+          <span>
+            Resend of{' '}
+            <Link to={`${base}/${data.resent_from.id}`} className="font-medium text-ink underline underline-offset-2">
+              {data.resent_from.name}
+            </Link>
+          </span>
+        )}
       </div>
 
       {alert && (
@@ -193,8 +212,16 @@ export function CampaignDetailPage() {
 
       <CampaignStatsGrid stats={data.stats} />
       <CampaignFunnel stats={data.stats} />
-      <FailureReasons campaignId={data.id} failed={data.stats.failed} selectedCode={failureCode} onSelectCode={setFailureCode} />
+      <FailureReasons
+        campaignId={data.id}
+        failed={data.stats.failed}
+        selectedCode={failureCode}
+        onSelectCode={setFailureCode}
+        onResend={resendable ? (code) => setResend({ code }) : undefined}
+      />
       <RecipientsTable campaignId={data.id} campaignStatus={data.status} errorCode={failureCode} onErrorCodeChange={setFailureCode} />
+
+      <ResendDialog campaign={data} errorCode={resend?.code ?? null} open={resend !== null} onOpenChange={(open) => !open && setResend(null)} />
 
       <ConfirmDialog
         open={pending !== null}

@@ -16,13 +16,16 @@ import type { AreaMockHandlers } from '../registry/types'
 import {
   advanceCampaigns,
   campaignRecords,
+  createResendDraft,
   evaluateAudience,
   failureReasons,
   findCampaign,
+  isResendable,
   materialise,
   mockTemplate,
   phoneSummary,
   refreshCampaign,
+  resendPreview,
   templateRef,
   toCampaign,
   toRecipient,
@@ -153,6 +156,8 @@ export const handlers: AreaMockHandlers = [
         estimated_cost: null,
         last_error: '',
         last_error_code: '',
+        resent_from: null,
+        resend_error_code: '',
         created_by: { id: ctx.user.id, full_name: ctx.user.full_name ?? "", email: ctx.user.email ?? "" },
         created_at: now,
         updated_at: now,
@@ -300,6 +305,37 @@ export const handlers: AreaMockHandlers = [
     const record = findCampaign(ctx.workspace.id, params.id)
     if (!record) return response.untyped(notFound())
     return response(200).json(failureReasons(record))
+  }),
+
+  http.get('/api/v1/campaigns/{id}/resend-failed/preview/', async ({ request, params, query, response }) => {
+    await mockDelay(150)
+    const ctx = authorize(request, 'admin')
+    if (ctx instanceof Response) return response.untyped(ctx)
+    const record = findCampaign(ctx.workspace.id, params.id)
+    if (!record) return response.untyped(notFound())
+    if (!isResendable(record)) {
+      return response.untyped(errorResponse(409, 'invalid_campaign_transition', 'Only finished or cancelled campaigns can be resent to failed contacts.'))
+    }
+    return response(200).json(resendPreview(record, query.get('error_code') || null))
+  }),
+
+  http.post('/api/v1/campaigns/{id}/resend-failed/', async ({ request, params, response }) => {
+    await mockDelay()
+    const ctx = authorize(request, 'admin')
+    if (ctx instanceof Response) return response.untyped(ctx)
+    const record = findCampaign(ctx.workspace.id, params.id)
+    if (!record) return response.untyped(notFound())
+    if (!isResendable(record)) {
+      return response.untyped(errorResponse(409, 'invalid_campaign_transition', 'Only finished or cancelled campaigns can be resent to failed contacts.'))
+    }
+    const body = (await request.json().catch(() => ({}))) as Partial<Schemas['ResendFailedRequest']>
+    const result = createResendDraft(record, body.error_code || null, {
+      id: ctx.user.id,
+      full_name: ctx.user.full_name ?? '',
+      email: ctx.user.email ?? '',
+    })
+    if (!result) return response.untyped(errorResponse(409, 'nothing_to_resend', 'No failed contact of this campaign can be sent it again right now.'))
+    return result.created ? response(201).json(toCampaign(result.draft)) : response(200).json(toCampaign(result.draft))
   }),
 ]
 

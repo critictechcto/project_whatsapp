@@ -998,6 +998,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/campaigns/{id}/resend-failed/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Make a NEW draft with the same template, number and values for the failed contacts a resend can help (docs/contracts/campaign-resend.md). Nothing is sent: launch the draft as usual. The campaign itself is not changed. A second request for the same campaign and code returns the same draft while it is still a draft. Needs the plan's `campaigns` feature (409 `feature_not_available`, `details: {"feature": "campaigns"}`). */
+        post: operations["campaigns_resend_failed_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/campaigns/{id}/resend-failed/preview/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Who a resend to failed contacts would include and leave out, by code and reason (docs/contracts/campaign-resend.md). Changes nothing. */
+        get: operations["campaigns_resend_failed_preview_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/campaigns/{id}/resume/": {
         parameters: {
             query?: never;
@@ -3390,6 +3424,10 @@ export interface components {
             /** @description Meta's error code when Meta stopped messages; empty otherwise. A problem with the sending number or account (e.g. 131048 a sending limit, 133010 the number isn't registered, 131057 maintenance) paused the campaign; 131049 held some back. See docs/contracts/messaging-limits.md. */
             readonly last_error_code: string;
             readonly created_by: components["schemas"]["UserSummary"];
+            /** @description Set on a draft made by resend-failed: the campaign it resends. Never written. */
+            readonly resent_from: components["schemas"]["CampaignSource"] | null;
+            /** @description The one error code a resend was made for; empty for every failed contact, and on campaigns that aren't resends. */
+            readonly resend_error_code: string;
             /** Format: date-time */
             readonly created_at: string;
             /** Format: date-time */
@@ -3439,6 +3477,12 @@ export interface components {
             readonly message_id: string | null;
             /** Format: date-time */
             readonly updated_at: string;
+        };
+        /** @description The finished campaign a resend draft was made from. */
+        CampaignSource: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly name: string;
         };
         CampaignStats: {
             readonly total: number;
@@ -6512,6 +6556,81 @@ export interface components {
             /** @description The full ordering; positions are rewritten 0..n. */
             ids: string[];
         };
+        ResendFailedPreview: {
+            /** Format: uuid */
+            readonly campaign_id: string;
+            readonly error_code: string | null;
+            /** @description Failed contacts considered. */
+            readonly failed: number;
+            readonly included: number;
+            readonly left_out: number;
+            readonly include: components["schemas"]["ResendIncluded"][];
+            readonly leave_out: components["schemas"]["ResendLeftOut"][];
+            /** @description Why the template can't be sent now; empty when it can. */
+            readonly template_problem: string;
+            readonly header_file_missing: boolean;
+            /**
+             * Format: uuid
+             * @description An open draft already made for this campaign and code: creating returns it.
+             */
+            readonly existing_draft_id: string | null;
+        };
+        ResendFailedRequest: {
+            /** @description Resend only the contacts that failed with this code. Omitted or empty: every failed contact. */
+            error_code?: string;
+        };
+        /**
+         * @description * `payment` - payment
+         *     * `template` - template
+         *     * `values` - values
+         *     * `account` - account
+         *     * `number` - number
+         *     * `connection` - connection
+         *     * `file` - file
+         *     * `plan` - plan
+         * @enum {string}
+         */
+        ResendFixEnum: "payment" | "template" | "values" | "account" | "number" | "connection" | "file" | "plan";
+        ResendIncluded: {
+            readonly error_code: string;
+            readonly count: number;
+            /**
+             * @description What to fix before launching (payment, template, ...); empty when nothing.
+             *
+             *     * `payment` - payment
+             *     * `template` - template
+             *     * `values` - values
+             *     * `account` - account
+             *     * `number` - number
+             *     * `connection` - connection
+             *     * `file` - file
+             *     * `plan` - plan
+             */
+            readonly fix: components["schemas"]["ResendFixEnum"] | components["schemas"]["BlankEnum"];
+        };
+        ResendLeftOut: {
+            readonly reason: components["schemas"]["ResendLeftOutReasonEnum"];
+            /** @description Empty for `over_limit`. */
+            readonly error_code: string;
+            readonly count: number;
+            /**
+             * Format: date-time
+             * @description `wait_24_hours`: when the last of them can be sent again.
+             */
+            readonly available_at: string | null;
+        };
+        /**
+         * @description * `opted_out` - opted_out
+         *     * `unconfirmed` - unconfirmed
+         *     * `cannot_help` - cannot_help
+         *     * `not_opted_in` - not_opted_in
+         *     * `invalid` - invalid
+         *     * `already_resent` - already_resent
+         *     * `wait_24_hours` - wait_24_hours
+         *     * `over_limit` - over_limit
+         * @enum {string}
+         */
+        ResendLeftOutReasonEnum: "opted_out" | "unconfirmed" | "cannot_help" | "not_opted_in" | "invalid" | "already_resent" | "wait_24_hours" | "over_limit";
         /** @description The PIN is write-only: stored encrypted, never returned or logged. */
         RetryRegistrationRequest: {
             /** @description The number's six-digit two-step verification PIN, when Meta refused ours (error 133005). Sent to Meta; kept only if Meta accepts it. */
@@ -8917,6 +9036,86 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PaginatedCampaignRecipientList"];
                 };
+            };
+        };
+    };
+    campaigns_resend_failed_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResendFailedRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ResendFailedRequest"];
+                "multipart/form-data": components["schemas"]["ResendFailedRequest"];
+            };
+        };
+        responses: {
+            /** @description The open draft already made for this campaign and code. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Campaign"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Campaign"];
+                };
+            };
+            /** @description `feature_not_available` (the plan lacks `campaigns`), `invalid_campaign_transition` (not finished or cancelled), `nothing_to_resend`, `template_not_approved` (the template was deleted) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    campaigns_resend_failed_preview_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Only the contacts that failed with this code. Omitted: every failed contact. */
+                error_code?: string;
+            };
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendFailedPreview"];
+                };
+            };
+            /** @description `invalid_campaign_transition`: the campaign isn't finished or cancelled */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

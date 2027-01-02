@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Filter } from 'lucide-react'
+import { Filter, RotateCcw } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useLocation } from 'react-router'
 import { api, unwrap } from '../../../../api/client'
@@ -29,12 +29,15 @@ export function FailureReasons({
   failed,
   selectedCode,
   onSelectCode,
+  onResend,
 }: {
   campaignId: string
   /** The campaign's failed count: the section only loads when there are failures. */
   failed: number
   selectedCode: string | null
   onSelectCode: (code: string | null) => void
+  /** "Resend to these N" for one code; omitted when the campaign can't be resent or the member can't. */
+  onResend?: (code: string) => void
 }) {
   const { workspaceId } = useWorkspace()
   const { hash } = useLocation()
@@ -81,7 +84,13 @@ export function FailureReasons({
       ) : (
         <ul className="flex flex-col divide-y divide-line-2 overflow-hidden rounded-xl border border-line bg-card">
           {groups.map((group) => (
-            <FailureGroupRow key={group.codes[0].error_code} group={group} selectedCode={selectedCode} onSelectCode={onSelectCode} />
+            <FailureGroupRow
+              key={group.codes[0].error_code}
+              group={group}
+              selectedCode={selectedCode}
+              onSelectCode={onSelectCode}
+              onResend={onResend}
+            />
           ))}
         </ul>
       )}
@@ -93,10 +102,12 @@ function FailureGroupRow({
   group,
   selectedCode,
   onSelectCode,
+  onResend,
 }: {
   group: FailureGroup
   selectedCode: string | null
   onSelectCode: (code: string | null) => void
+  onResend?: (code: string) => void
 }) {
   const label = groupLabel(group)
   const showCodes = group.codes.some((reason) => reason.error_code && !isUpchatzCode(reason.error_code))
@@ -148,6 +159,21 @@ function FailureGroupRow({
                 </button>
               )
             })}
+          {onResend &&
+            group.codes
+              .filter((reason) => reason.error_code)
+              .map((reason) => (
+                <button
+                  key={`resend-${reason.error_code}`}
+                  type="button"
+                  onClick={() => onResend(reason.error_code)}
+                  className="touch-target inline-flex items-center gap-1 rounded-md border border-line bg-paper px-2 py-1 text-[12px] font-medium text-ink hover:border-ink/40 pointer-coarse:text-[13px]"
+                >
+                  <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" />
+                  {group.codes.length === 1 ? `Resend to these ${formatNumber(reason.count)}` : `Resend code ${reason.error_code} (${formatNumber(reason.count)})`}
+                  <span className="sr-only">{`: ${label}`}</span>
+                </button>
+              ))}
         </div>
       </div>
     </li>
