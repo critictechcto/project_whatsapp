@@ -814,6 +814,13 @@ def update_campaign(campaign: Campaign, data: Mapping[str, Any], *, changed: set
             ):
                 _require_audience(campaign)
                 template = _check_sendable(campaign)
+                if campaign.resent_from_id:
+                    # A scheduled resend's recipients are made again: check its family again.
+                    from . import resend
+
+                    campaign.resend_dropped = resend.recheck_for_launch(
+                        campaign, now=timezone.now()
+                    )
                 _prepare_recipients(campaign, template)
         campaign.save()
         if campaign.status == CampaignStatus.SCHEDULED:
@@ -1057,6 +1064,14 @@ def start_scheduled(campaign_id) -> bool:
         if header_file_missing(campaign):
             set_paused(campaign, HEADER_FILE_MISSING_PAUSED)
             return False
+        if campaign.resent_from_id:
+            # A resend: drop whoever got it or no longer qualifies since it was scheduled, under
+            # the family root's lock; cancelled without sending when nobody is left.
+            from . import resend
+
+            if not resend.recheck_at_start(campaign, now=timezone.now()):
+                broadcast_progress(campaign.pk, force=True)
+                return False
         campaign.status = CampaignStatus.RUNNING
         campaign.started_at = timezone.now()
         campaign.save(update_fields=["status", "started_at", "updated_at"])

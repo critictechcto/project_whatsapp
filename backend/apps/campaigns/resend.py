@@ -146,13 +146,15 @@ def _root_id(campaign: Campaign):
     return campaign.resent_from_id or campaign.pk
 
 
-def _launched_family(root: Campaign) -> QuerySet:
-    return (
+def _launched_family(root: Campaign, *, exclude_pk=None) -> QuerySet:
+    family = (
         Campaign.objects.filter(workspace_id=root.workspace_id)
         .filter(Q(pk=root.pk) | Q(resent_from_id=root.pk))
         .exclude(status=CampaignStatus.DRAFT)
-        .values("pk")
     )
+    if exclude_pk is not None:
+        family = family.exclude(pk=exclude_pk)
+    return family.values("pk")
 
 
 def _open_draft_contacts(root: Campaign, *, exclude_pk=None) -> RawSQL:
@@ -185,10 +187,12 @@ def _classified(
 ) -> QuerySet:
     """One row per contact of the family whose latest attempt failed (only with ``error_code``
     when given) or went out in a resend, each with its ``bucket``: :data:`INCLUDED` or the reason
-    it is left out. One query when evaluated. ``exclude_pk``: an open draft whose own contacts
-    don't count as in another draft."""
+    it is left out. One query when evaluated. ``exclude_pk``: the resend being checked (a draft,
+    or a scheduled resend with its own pending recipients), whose own contacts and recipients
+    don't count as another resend."""
     attempts = CampaignRecipient.objects.filter(
-        workspace_id=root.workspace_id, campaign_id__in=_launched_family(root)
+        workspace_id=root.workspace_id,
+        campaign_id__in=_launched_family(root, exclude_pk=exclude_pk),
     ).exclude(status=RecipientStatus.SKIPPED)
     latest = (
         attempts.filter(contact_id=OuterRef("contact_id"))
@@ -198,7 +202,10 @@ def _classified(
     # A contact who never failed has only a non-failed row in the root: not a candidate.
     candidates = attempts.filter(
         Q(status=RecipientStatus.FAILED)
-        | Q(status__in=_RESENT_STATUSES, campaign_id__in=_resends_of(root))
+        | Q(
+            status__in=_RESENT_STATUSES,
+            campaign_id__in=_resends_of(root, exclude_pk=exclude_pk),
+        )
     )
     if error_code is not None:
         candidates = candidates.filter(status=RecipientStatus.FAILED, error_code=error_code)
@@ -245,10 +252,11 @@ def _classified(
     )
 
 
-def _resends_of(root: Campaign) -> QuerySet:
-    return Campaign.objects.filter(workspace_id=root.workspace_id, resent_from_id=root.pk).values(
-        "pk"
-    )
+def _resends_of(root: Campaign, *, exclude_pk=None) -> QuerySet:
+    resends = Campaign.objects.filter(workspace_id=root.workspace_id, resent_from_id=root.pk)
+    if exclude_pk is not None:
+        resends = resends.exclude(pk=exclude_pk)
+    return resends.values("pk")
 
 
 def _existing_draft(root: Campaign, error_code: str | None) -> Campaign | None:
@@ -409,16 +417,19 @@ def create_draft(
     return draft, True
 
 
-def recheck_for_launch(draft: Campaign, *, now: datetime) -> dict[str, Any] | None:
-    """Apply the family rules again to a resend draft being launched (inside the launch's
-    transaction, under the root's row lock): keep only its contacts that can still be included,
-    in ``draft.audience`` (not saved). Returns ``{"total", "reasons": [{"reason", "count"}]}`` for
-    the contacts dropped, or None. Raises :class:`NothingToResend` when none is left."""
-    root = _lock_root(draft.workspace_id, draft.resent_from_id)
-    chosen = [str(pk) for pk in (draft.audience or {}).get("contact_ids") or []]
+NOBODY_LEFT = (
+    "None of this resend's contacts can be sent it now: they got it in the meantime, opted out "
+    "or can't be sent it again. Nothing was sent."
+)
+
+
+def _recheck(campaign: Campaign, chosen: list[str], *, now: datetime) -> tuple[list[str], Counter]:
+    """Which of ``chosen`` (contact ids) ``campaign``, a resend, may still send to, under its
+    root's row lock (taken here, after the caller's lock on the campaign): ``(keep, dropped)``."""
+    root = _lock_root(campaign.workspace_id, campaign.resent_from_id)
     buckets = {
         str(contact_id): bucket
-        for contact_id, bucket in _classified(root, None, now=now, exclude_pk=draft.pk)
+        for contact_id, bucket in _classified(root, None, now=now, exclude_pk=campaign.pk)
         .filter(contact_id__in=chosen)
         .values_list("contact_id", "bucket")
     }
@@ -426,21 +437,76 @@ def recheck_for_launch(draft: Campaign, *, now: datetime) -> dict[str, Any] | No
     dropped = Counter(
         buckets.get(pk, LEFT_OUT_NO_LONGER_FAILED) for pk in chosen if buckets.get(pk) != INCLUDED
     )
-    if not keep:
-        raise NothingToResend(
-            "None of this resend's contacts can be sent it now: they got it in the meantime, "
-            "opted out or can't be sent it again. Nothing was sent."
-        )
-    draft.audience = {"tag_ids": [], "match": "any", "contact_ids": keep}
-    if not dropped:
+    return keep, dropped
+
+
+def merge_dropped(current: dict | None, dropped: Counter) -> dict | None:
+    """``resend_dropped`` with ``dropped`` added to what was dropped before (launch, edits,
+    start): ``{"total", "reasons": [{"reason", "count"}]}``, None when nothing was dropped."""
+    counts: Counter = Counter(
+        {row["reason"]: row["count"] for row in (current or {}).get("reasons") or []}
+    )
+    counts.update(dropped)
+    if not counts:
         return None
     return {
-        "total": sum(dropped.values()),
+        "total": sum(counts.values()),
         "reasons": [
             {"reason": reason, "count": count}
-            for reason, count in sorted(dropped.items(), key=lambda item: (-item[1], item[0]))
+            for reason, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
         ],
     }
+
+
+def recheck_for_launch(campaign: Campaign, *, now: datetime) -> dict[str, Any] | None:
+    """Apply the family rules again to a resend being launched, or a scheduled one whose
+    recipients are made again after an edit (inside that transaction): keep only its chosen
+    contacts that can still be included, in ``campaign.audience`` (not saved). Returns the new
+    ``resend_dropped``. Raises :class:`NothingToResend` when none is left."""
+    chosen = [str(pk) for pk in (campaign.audience or {}).get("contact_ids") or []]
+    keep, dropped = _recheck(campaign, chosen, now=now)
+    if not keep:
+        raise NothingToResend(NOBODY_LEFT)
+    campaign.audience = {"tag_ids": [], "match": "any", "contact_ids": keep}
+    return merge_dropped(campaign.resend_dropped, dropped)
+
+
+def recheck_at_start(campaign: Campaign, *, now: datetime) -> bool:
+    """Apply the family rules again when a scheduled resend (locked by the caller) is due: its
+    pending recipients that no longer qualify are removed and counted in ``resend_dropped``.
+    When nobody is left, the campaign is cancelled without sending, with the reasons shown.
+    Returns whether it can start. Saves the campaign when anything changed."""
+    pending = [
+        str(pk)
+        for pk in CampaignRecipient.objects.filter(
+            workspace_id=campaign.workspace_id,
+            campaign_id=campaign.pk,
+            status=RecipientStatus.PENDING,
+        ).values_list("contact_id", flat=True)
+    ]
+    keep, dropped = _recheck(campaign, pending, now=now)
+    if not dropped:
+        return True
+    kept = set(keep)
+    gone = [pk for pk in pending if pk not in kept]
+    removed = set(gone)
+    CampaignRecipient.objects.filter(
+        campaign_id=campaign.pk, status=RecipientStatus.PENDING, contact_id__in=gone
+    ).delete()
+    audience = campaign.audience or {}
+    campaign.audience = {
+        **audience,
+        "contact_ids": [pk for pk in audience.get("contact_ids") or [] if pk not in removed],
+    }
+    campaign.resend_dropped = merge_dropped(campaign.resend_dropped, dropped)
+    fields = ["audience", "resend_dropped", "updated_at"]
+    if not keep:
+        campaign.status = CampaignStatus.CANCELLED
+        campaign.cancelled_at = now
+        fields += ["status", "cancelled_at"]
+    campaign.save(update_fields=fields)
+    services.recompute_stats(campaign.pk)
+    return bool(keep)
 
 
 def _copy(value):

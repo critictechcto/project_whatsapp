@@ -167,8 +167,24 @@ describe('resend to failed contacts', () => {
     renderDashboard(`${base}/${campaignIds.newYear}`)
 
     expect(await screen.findByText(/^3 contacts were left out because they no longer qualify/, {}, slow)).toBeInTheDocument()
-    expect(screen.getByText('Got it in the meantime (2) · Opted out (1)')).toBeInTheDocument()
+    expect(screen.getByText(/^Got it in the meantime \(2\) · Opted out \(1\)/)).toBeInTheDocument()
+    expect(screen.queryByText(/Nobody was left to send it to/)).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Order shipped update' })).toHaveAttribute('href', `${base}/${campaignIds.orderShipped}`)
+  })
+
+  it('says when a scheduled resend was cancelled because nobody was left', async () => {
+    const record = findCampaign(ids.sharmaSweets, campaignIds.newYear)!
+    record.campaign.status = 'cancelled'
+    record.campaign.resent_from = { id: campaignIds.orderShipped, name: 'Order shipped update' }
+    record.campaign.resend_dropped = { total: 2, reasons: [{ reason: 'already_resent', count: 2 }] }
+    record.recipients = []
+    record.campaign.stats = { total: 0, skipped: 0, queued: 0, sent: 0, delivered: 0, read: 0, failed: 0, replied: 0 }
+    signIn()
+    renderDashboard(`${base}/${campaignIds.newYear}`)
+
+    expect(await screen.findByText(/^2 contacts were left out/, {}, slow)).toBeInTheDocument()
+    expect(screen.getByText(/Nobody was left to send it to when it was due/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Resend to failed contacts' })).not.toBeInTheDocument()
   })
 
   it.each<RoleEnum>(['agent', 'viewer'])('is not offered to a %s', async (role) => {

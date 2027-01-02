@@ -132,7 +132,12 @@ it out.
   none was dropped. The launch response and the campaign page show it.
 - When no contact is left, the launch is refused with 409 `nothing_to_resend`, and the draft stays
   a draft, unchanged.
-- A scheduled resend is checked when it is scheduled, not again when it starts.
+- **Scheduled resends** are checked three times: when scheduled, whenever a PATCH makes their
+  recipients again, and when they start (`services.start_scheduled`: campaign row, then root
+  lock). At the start, pending recipients that no longer qualify are deleted. They are counted in
+  `resend_dropped`, which adds up across launch, edits and the start. If nobody is left, the
+  campaign becomes `cancelled` without sending and the campaign page says why. It doesn't pause or
+  retry.
 
 ## Editing
 

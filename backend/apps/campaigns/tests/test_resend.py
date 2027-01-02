@@ -860,3 +860,126 @@ def test_a_resend_draft_keeps_its_audience_and_template(
     saved = Campaign.objects.get(pk=draft["id"])
     assert saved.template_id == source.template_id
     assert saved.audience == draft["audience"]
+
+
+# --- A scheduled resend is checked again when it starts ---------------------------------------
+
+
+def scheduled_resend(client, source) -> Campaign:
+    """A resend of every failed contact, scheduled for later, then made due."""
+    draft = client.post(create_url(source), {}, format="json").json()
+    later = (timezone.now() + timedelta(hours=2)).isoformat()
+    response = client.post(
+        f"{BASE}/{draft['id']}/launch/",
+        {"consent_attested": True, "scheduled_at": later},
+        format="json",
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()["status"] == "scheduled"
+    Campaign.objects.filter(pk=draft["id"]).update(
+        scheduled_at=timezone.now() - timedelta(minutes=1)
+    )
+    return Campaign.objects.get(pk=draft["id"])
+
+
+def pending_contacts(campaign) -> set:
+    return set(
+        CampaignRecipient.objects.filter(
+            campaign=campaign, status=CampaignRecipient.Status.PENDING
+        ).values_list("contact_id", flat=True)
+    )
+
+
+def test_a_contact_delivered_before_the_start_is_dropped(auth_client, source, fail):
+    late = fail("130429")
+    still_failed = fail("130429")
+    campaign = scheduled_resend(auth_client(), source)
+    assert pending_contacts(campaign) == {late.contact_id, still_failed.contact_id}
+    CampaignRecipient.objects.filter(pk=late.pk).update(
+        status=CampaignRecipient.Status.DELIVERED, error_code="", failed_at=None
+    )
+
+    assert services.start_scheduled(campaign.pk) is True
+
+    campaign.refresh_from_db()
+    assert campaign.status == Campaign.Status.RUNNING
+    assert pending_contacts(campaign) == {still_failed.contact_id}
+    assert campaign.audience["contact_ids"] == [str(still_failed.contact_id)]
+    assert campaign.resend_dropped == {
+        "total": 1,
+        "reasons": [{"reason": "no_longer_failed", "count": 1}],
+    }
+    assert campaign.total_count == 1
+
+
+def test_a_family_resend_sent_meanwhile_is_dropped_at_start(
+    auth_client, source, fail, number, template
+):
+    overlap = fail("130429")
+    other = fail("130429")
+    campaign = scheduled_resend(auth_client(), source)
+    # Meanwhile another resend of the family reached one of them.
+    launched_resend(
+        source, number, template, [(overlap.contact, CampaignRecipient.Status.READ, "", None)]
+    )
+
+    assert services.start_scheduled(campaign.pk) is True
+
+    campaign.refresh_from_db()
+    assert pending_contacts(campaign) == {other.contact_id}
+    assert campaign.resend_dropped == {
+        "total": 1,
+        "reasons": [{"reason": "already_resent", "count": 1}],
+    }
+
+
+def test_nobody_left_at_the_start_cancels_the_resend(auth_client, source, fail):
+    x = fail("130429")
+    campaign = scheduled_resend(auth_client(), source)
+    CampaignRecipient.objects.filter(pk=x.pk).update(
+        status=CampaignRecipient.Status.DELIVERED, error_code="", failed_at=None
+    )
+
+    assert services.start_scheduled(campaign.pk) is False
+    # Due again: nothing happens, no error loop.
+    assert services.start_scheduled(campaign.pk) is False
+
+    campaign.refresh_from_db()
+    assert campaign.status == Campaign.Status.CANCELLED
+    assert campaign.cancelled_at is not None
+    assert not CampaignRecipient.objects.filter(campaign=campaign).exists()
+    assert campaign.total_count == 0
+    assert campaign.resend_dropped == {
+        "total": 1,
+        "reasons": [{"reason": "no_longer_failed", "count": 1}],
+    }
+    data = auth_client().get(f"{BASE}/{campaign.pk}/").json()
+    assert data["status"] == "cancelled"
+    assert data["resend_dropped"]["total"] == 1
+
+
+def test_editing_a_scheduled_resend_checks_its_family_again(auth_client, source, fail):
+    late = fail("130429")
+    still_failed = fail("130429")
+    client = auth_client()
+    campaign = scheduled_resend(client, source)
+    later = (timezone.now() + timedelta(hours=3)).isoformat()
+    Campaign.objects.filter(pk=campaign.pk).update(scheduled_at=later)
+    CampaignRecipient.objects.filter(pk=late.pk).update(
+        status=CampaignRecipient.Status.DELIVERED, error_code="", failed_at=None
+    )
+
+    response = client.patch(
+        f"{BASE}/{campaign.pk}/",
+        {"name": "Second try", "audience": campaign.audience},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    campaign.refresh_from_db()
+    assert campaign.status == Campaign.Status.SCHEDULED
+    assert pending_contacts(campaign) == {still_failed.contact_id}
+    assert campaign.resend_dropped == {
+        "total": 1,
+        "reasons": [{"reason": "no_longer_failed", "count": 1}],
+    }

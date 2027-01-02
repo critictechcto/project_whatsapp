@@ -195,6 +195,9 @@ export function CampaignDetailPage() {
       {data.resend_dropped && data.resend_dropped.total > 0 && (
         <Notice title={resendDroppedText(data.resend_dropped.total)}>
           {data.resend_dropped.reasons.map((row) => `${leftOutCopy[row.reason].label} (${formatNumber(row.count)})`).join(' · ')}
+          {data.status === 'cancelled' && data.stats.total === 0 && (
+            <span className="mt-1 block">Nobody was left to send it to when it was due, so {site.name} cancelled it without sending anything.</span>
+          )}
         </Notice>
       )}
       {data.status === 'draft' && (
