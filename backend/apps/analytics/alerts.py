@@ -18,7 +18,7 @@ number or account (:func:`unresolved_failures`).
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -71,6 +71,22 @@ MAX_TEMPLATES = 20
 # Meta's code for "Cloud API message throughput has been reached": the number's sending speed.
 SPEED_LIMIT_CODE = "130429"
 SPEED_LIMIT_WINDOW = timedelta(hours=1)
+
+# A campaign paused with one of these codes folds into the urgent account or number alert for the
+# same cause, when that alert is showing: code -> (alert kind, "account" or "number").
+FOLD_INTO = {
+    "131042": ("meta_payment", "account"),
+    "190": ("access_lost", "account"),
+    "0": ("access_lost", "account"),
+    "102": ("access_lost", "account"),
+    "whatsapp_not_connected": ("access_lost", "account"),
+    "131031": ("account_restricted", "account"),
+    "368": ("account_restricted", "account"),
+    "133010": ("number_not_registered", "number"),
+    "131045": ("number_not_registered", "number"),
+    "phone_number_not_registered": ("number_not_registered", "number"),
+    "131037": ("display_name_not_approved", "number"),
+}
 
 CAMPAIGN_FAILURES_SEEN = "campaign_failures"
 TEMPLATE_REJECTED_SEEN = "template_rejected"
@@ -279,6 +295,11 @@ class Alert:
     # The lowest role that can act on it; members below it are told to ask an owner or admin.
     action_role: str = Role.ADMIN
     seen_key: str = ""
+    # Campaigns this account or number problem paused ({"type", "id", "name"}), folded in so one
+    # cause gives one alert.
+    campaigns: list = field(default_factory=list)
+    # Where a paused campaign folds in: (account alert kind, account or number id). Not serialized.
+    fold_into: tuple | None = None
 
     @property
     def key(self) -> str:
@@ -456,6 +477,8 @@ def campaign_alerts(workspace, *, now: datetime) -> list[Alert]:
         "total_count",
         "skipped_count",
         "failed_count",
+        "phone_number_id",
+        "phone_number__waba_id",
     )
     active = list(
         Campaign.objects.filter(workspace=workspace, status__in=(Status.RUNNING, Status.PAUSED))
@@ -500,15 +523,26 @@ def campaign_alerts(workspace, *, now: datetime) -> list[Alert]:
     for row in active:
         subject = _subject("campaign", row["id"], row["name"])
         if Campaign.is_paused_by_problem(row["status"], row["last_error"], row["last_error_code"]):
-            # Paused by UpChatz because of a problem, not by a member (notes don't count).
+            # Paused by UpChatz because of a problem, not by a member (notes don't count). The
+            # code names the reason; "" shows the generic wording.
+            code = Campaign.pause_code(row["last_error"], row["last_error_code"])
+            target = FOLD_INTO.get(code)
+            fold_into = None
+            if target is not None:
+                kind, scope = target
+                scope_id = (
+                    row["phone_number__waba_id"] if scope == "account" else row["phone_number_id"]
+                )
+                fold_into = (kind, str(scope_id))
             alerts.append(
                 Alert(
                     "campaign_paused",
                     URGENT,
                     "campaigns",
                     subject,
-                    code=row["last_error_code"],
+                    code=code,
                     since=row["paused_at"],
+                    fold_into=fold_into,
                 )
             )
         speed = speed_recent.get(row["id"], 0)
@@ -736,6 +770,20 @@ def _sort_key(alert: Alert):
 CACHE_SECONDS = 30
 
 
+def _fold_paused_campaigns(alerts: list[Alert]) -> list[Alert]:
+    """A campaign paused by an account or number problem that has its own alert joins that alert
+    (``campaigns``) instead of being a second urgent alert for the same cause."""
+    targets = {(alert.kind, alert.subject["id"]): alert for alert in alerts if alert.subject}
+    kept = []
+    for alert in alerts:
+        target = targets.get(alert.fold_into) if alert.fold_into else None
+        if target is None:
+            kept.append(alert)
+            continue
+        target.campaigns.append(alert.subject)
+    return kept
+
+
 def _workspace_part(workspace, *, now: datetime) -> tuple[list[Alert], int]:
     whatsapp, account_count = whatsapp_alerts(workspace, now=now)
     alerts = (
@@ -745,7 +793,7 @@ def _workspace_part(workspace, *, now: datetime) -> tuple[list[Alert], int]:
         + billing_alerts(workspace, now=now)
         + store_alerts(workspace)
     )
-    return alerts, account_count
+    return _fold_paused_campaigns(alerts), account_count
 
 
 def workspace_alerts(workspace, user, *, now: datetime | None = None) -> dict:

@@ -146,6 +146,13 @@ class Campaign(TenantScopedModel):
 
         return not is_note(last_error, last_error_code)
 
+    @staticmethod
+    def pause_code(last_error: str, last_error_code: str) -> str:
+        """Meta's or UpChatz's code behind an automatic pause, "" when unknown (``services``)."""
+        from .services import pause_code
+
+        return pause_code(last_error, last_error_code)
+
     @property
     def estimated_cost_summary(self) -> dict | None:
         if self.estimated_cost is None:

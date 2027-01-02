@@ -261,6 +261,13 @@ class AlertSerializer(serializers.Serializer):
     seen_key = serializers.CharField(
         help_text="Set on alerts that last until their page is opened: post it to `alerts/seen/`."
     )
+    campaigns = AlertSubjectSerializer(
+        many=True,
+        help_text=(
+            "Campaigns this account or number problem paused: they are listed here instead of as "
+            "separate `campaign_paused` alerts."
+        ),
+    )
 
 
 class AlertsSerializer(serializers.Serializer):

@@ -210,6 +210,23 @@ BLOCKING_ERROR_MESSAGES = {
     "phone_number_not_registered": NOT_REGISTERED_PAUSED,
 }
 
+
+def pause_code(last_error: str, last_error_code: str) -> str:
+    """The code behind an automatic pause, for showing its reason: Meta's code when Meta caused it
+    (``last_error_code``), else UpChatz's own code for a pause UpChatz made with a fixed text (plan,
+    trial, template, connection, number, header file). "" when neither is known, for example a
+    pause after a quality or template event whose text names the details itself."""
+    if last_error_code:
+        return last_error_code
+    known = {
+        PLAN_ENDED_PAUSED: "plan_ended",
+        TRIAL_REQUIRED_PAUSED: "trial_required",
+        HEADER_FILE_MISSING_PAUSED: "header_file_missing",
+        **{message: code for code, message in BLOCKING_ERROR_MESSAGES.items()},
+    }
+    return known.get(last_error, "")
+
+
 UNSET: Any = object()
 
 

@@ -2768,6 +2768,8 @@ export interface components {
             action_role: components["schemas"]["RoleEnum"];
             /** @description Set on alerts that last until their page is opened: post it to `alerts/seen/`. */
             seen_key: string;
+            /** @description Campaigns this account or number problem paused: they are listed here instead of as separate `campaign_paused` alerts. */
+            campaigns: components["schemas"]["AlertSubject"][];
         };
         /**
          * @description * `whatsapp` - whatsapp

@@ -431,6 +431,55 @@ def test_an_automatic_pause_is_a_problem(client, phone):
     assert only(get_alerts(client), "campaign_paused")["code"] == "131048"
 
 
+def test_a_paused_campaign_names_its_reason(client, phone):
+    # UpChatz's own pause, with a fixed text and no Meta code: its UpChatz code names it.
+    campaign(
+        phone,
+        status=Campaign.Status.PAUSED,
+        paused_at=now(),
+        last_error=campaign_services.BLOCKING_ERROR_MESSAGES["template_not_approved"],
+    )
+
+    assert only(get_alerts(client), "campaign_paused")["code"] == "template_not_approved"
+
+
+def test_a_paused_campaign_without_a_known_reason_keeps_the_generic_wording(client, phone):
+    campaign(
+        phone,
+        status=Campaign.Status.PAUSED,
+        paused_at=now(),
+        last_error="Paused automatically because the quality rating Meta reports dropped to Low.",
+    )
+
+    assert only(get_alerts(client), "campaign_paused")["code"] == ""
+
+
+def test_campaigns_paused_by_an_account_problem_fold_into_its_alert(client, workspace, phone):
+    failed(phone, "131042", minutes_ago=30)
+    rule = campaign_services.RESTRICTION_PAUSES["131042"]
+    first = campaign(phone, name="Pongal wishes", status=Campaign.Status.RUNNING)
+    second = campaign(phone, name="Republic Day offer", status=Campaign.Status.RUNNING)
+    for paused in (first, second):
+        campaign_services.set_paused(paused, rule.pause_reason, code="131042")
+    # On another account without a payment alert: it stays an alert of its own.
+    other = campaign(PhoneNumberFactory(waba__workspace=workspace), status=Campaign.Status.RUNNING)
+    campaign_services.set_paused(other, rule.pause_reason, code="131042")
+
+    body = get_alerts(client)
+
+    payment = only(body, "meta_payment")
+    assert {item["name"] for item in payment["campaigns"]} == {
+        "Pongal wishes",
+        "Republic Day offer",
+    }
+    assert all(item["type"] == "campaign" for item in payment["campaigns"])
+    paused = only(body, "campaign_paused")
+    assert paused["subject"]["id"] == str(other.pk)
+    assert paused["code"] == "131042"
+    assert paused["campaigns"] == []
+    assert body["alerts"][0]["kind"] == "meta_payment"  # the account problem first
+
+
 def test_speed_limit_only_for_failures_of_the_last_hour(client, phone):
     paused = campaign(phone, status=Campaign.Status.PAUSED, failed_count=5)
     fail_recipients(paused, "130429", 3, minutes_ago=90)

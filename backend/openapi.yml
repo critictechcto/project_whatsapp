@@ -7293,9 +7293,16 @@ components:
           type: string
           description: 'Set on alerts that last until their page is opened: post it
             to `alerts/seen/`.'
+        campaigns:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlertSubject'
+          description: 'Campaigns this account or number problem paused: they are
+            listed here instead of as separate `campaign_paused` alerts.'
       required:
       - action_role
       - area
+      - campaigns
       - code
       - count
       - key

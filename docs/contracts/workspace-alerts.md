@@ -51,7 +51,7 @@ email are read on every request.
 | `whatsapp_setup_failed` | urgent | account `onboarding_status = failed` |
 | `number_not_registered` | urgent | number `registration_status = failed` (not coexistence), or the rule for 133010/131045 on that number |
 | `display_name_not_approved` | urgent | the rule for 131037 on that number |
-| `campaign_paused` | urgent | campaign `paused` by UpChatz: `Campaign.is_paused_by_problem` (a reason in `last_error` that isn't a note such as the 131049 limit or a restriction note) |
+| `campaign_paused` | urgent | campaign `paused` by UpChatz: `Campaign.is_paused_by_problem` (a reason in `last_error` that isn't a note such as the 131049 limit or a restriction note). `code` = `Campaign.pause_code`: Meta's `last_error_code`, or UpChatz's code for its fixed pause texts (`plan_ended`, `trial_required`, `header_file_missing`, `template_not_approved`, `whatsapp_not_connected`, `phone_number_not_registered`); "" when unknown. The dashboard words it with the failure list's short reason, e.g. "paused: there is a problem with your payment method at Meta (131042)", and the generic wording only for "" |
 | `number_limited` | attention | the rule for 131048 on that number |
 | `template_category_limit` | attention | the rule for 131064 on the account (cleared like `meta_payment`) |
 | `quality_low` | attention | number quality `RED` or Meta status `FLAGGED` |
@@ -81,7 +81,15 @@ business verification, store order-update templates that Meta paused (not campai
 flows), buyer payment links failing one by one, and a Meta catalog product rejected by review (one
 product, not the connection).
 
-Campaign kinds need the plan's `campaigns` feature. Single failed messages (131026, 131049 and the
+Campaign kinds need the plan's `campaigns` feature.
+
+One cause, one alert: a campaign paused with 131042, 190/0/102 or `whatsapp_not_connected`, 131031/368,
+133010/131045 or `phone_number_not_registered`, or 131037 joins the matching urgent account or number
+alert (`meta_payment`, `access_lost`, `account_restricted`, `number_not_registered`,
+`display_name_not_approved`) for its WABA or number when that alert is showing: it is listed in that
+alert's `campaigns` (subjects) instead of as a `campaign_paused` alert. The dashboard adds "It also
+paused N campaigns." and links them in the alerts list. 131048 and 131064 pauses stay separate
+(their account alerts are only attention). Single failed messages (131026, 131049 and the
 like) are never alerts. The "rule" clears after one message Meta accepts on the same number
 (number-level codes) or any number of the same account (account-level codes).
 
