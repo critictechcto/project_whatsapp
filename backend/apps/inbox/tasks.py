@@ -1,21 +1,35 @@
-"""Inbox Celery tasks: dispatching queued messages to Meta and downloading inbound media."""
+"""Inbox Celery tasks: dispatching queued messages to Meta and downloading inbound media.
+
+Meta's 130429 (throughput reached) is the one error after which a message waits instead of
+failing (``retry.py``): Meta did not accept it, so it goes back to ``queued`` with a
+``SendWait`` row and is tried again after a growing wait, until its limit has passed. The state
+lives in the database, not in a long Celery countdown: each retry is a countdown of at most 5
+minutes (far below the broker's one-hour visibility timeout), and ``inbox.dispatch_waiting``, a
+beat sweep every 15 seconds, dispatches any waiting message whose countdown was lost (a worker
+restart leaves its unacknowledged tasks in the broker for an hour). Every run claims the message
+``queued`` -> ``sending`` by a conditional update before calling Meta, so duplicate or
+redelivered tasks send it once.
+"""
 
 import copy
 import logging
 import mimetypes
 from datetime import timedelta
+from functools import partial
 
 from celery import shared_task
+from django.core.exceptions import ObjectDoesNotExist
 from django.core.files.base import ContentFile
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.message_templates import services as template_services
 from apps.whatsapp.client.errors import GraphAPIError, NetworkError
 
-from . import limiter, sending, services
-from .models import MediaAsset, Message
+from . import limiter, retry, sending, services
+from .models import MediaAsset, Message, SendWait
 
 logger = logging.getLogger(__name__)
 
@@ -31,14 +45,44 @@ INVALID_RESPONSE = "invalid_response"
 MEDIA_REUSE_MAX_AGE = timedelta(days=25)
 STUCK_SENDING_AFTER = timedelta(minutes=15)
 ERROR_MESSAGE_MAX_LENGTH = 1000
+# The sweep of waiting messages: rows per run, how late a row must be (its own countdown usually
+# dispatches it on time) and how long a dispatched row is left alone before it is sent again.
+SWEEP_LIMIT = 500
+SWEEP_GRACE = timedelta(seconds=5)
+SWEEP_LEASE = timedelta(seconds=60)
+# Retry countdowns stay far below the broker's visibility timeout (3600 s).
+MAX_RETRY_COUNTDOWN_SECONDS = 300.0
+COUNTDOWN_SLACK_SECONDS = 0.5
 
 
 def _claim(message_id) -> bool:
+    """``queued`` -> ``sending``, unless the message is waiting and not due yet."""
+    now = timezone.now()
+    not_due = SendWait.objects.filter(message_id=OuterRef("pk"), next_attempt_at__gt=now)
     return (
-        Message.objects.filter(pk=message_id, status=Status.QUEUED).update(
-            status=Status.SENDING, updated_at=timezone.now()
-        )
+        Message.objects.filter(pk=message_id, status=Status.QUEUED)
+        .filter(~Exists(not_due))
+        .update(status=Status.SENDING, updated_at=now)
         == 1
+    )
+
+
+def _wait_of(message: Message) -> SendWait | None:
+    try:
+        return message.send_wait
+    except ObjectDoesNotExist:
+        return None
+
+
+def _end_wait(message: Message) -> None:
+    SendWait.objects.filter(message_id=message.pk).delete()
+
+
+def _dispatch_later(message_id, countdown: float) -> None:
+    countdown = min(MAX_RETRY_COUNTDOWN_SECONDS, max(0.0, countdown) + COUNTDOWN_SLACK_SECONDS)
+    transaction.on_commit(
+        partial(dispatch_message.apply_async, args=[str(message_id)], countdown=countdown),
+        robust=True,
     )
 
 
@@ -59,6 +103,7 @@ def _fail(message: Message, code: str, detail: str) -> bool:
         updated_at=now,
     )
     if updated:
+        _end_wait(message)
         message.refresh_from_db()
         services.emit_delivery_updated(message, occurred_at=now)
     return bool(updated)
@@ -68,7 +113,93 @@ def _graph_error_code(exc: GraphAPIError) -> str:
     return str(exc.code) if exc.code is not None else "graph_error"
 
 
+def _gave_up(message: Message, wait: SendWait | None, detail: str = "") -> str:
+    """Fail a waiting message with 130429 once its limit has passed."""
+    minutes = 0
+    if wait is not None:
+        minutes = max(1, round((wait.deadline - wait.first_limited_at).total_seconds() / 60))
+    text = f"Not sent: Meta's speed limit was still reached after {minutes} minutes of retries."
+    _fail(message, retry.WAITING_ERROR_CODE, f"{detail} {text}".strip() if detail else text)
+    return Status.FAILED
+
+
+def _wait_or_fail(message: Message, exc: GraphAPIError) -> str:
+    """Meta refused the message (130429): it did not accept it. Slow the number down and wait,
+    or fail with 130429 once the message's limit (``retry.retry_limit``) has passed."""
+    limiter.slow_down(message.conversation.phone_number.phone_number_id)
+    now = timezone.now()
+    wait = _wait_of(message)
+    if wait is not None and now >= wait.deadline:
+        return _gave_up(message, wait, exc.message)
+    first_limited_at = wait.first_limited_at if wait is not None else now
+    deadline = wait.deadline if wait is not None else now + retry.retry_limit(message)
+    attempts = (wait.attempts if wait is not None else 0) + 1
+    delay = retry.backoff_seconds(attempts, retry_after=exc.retry_after)
+    next_attempt_at = min(now + timedelta(seconds=delay), deadline)
+    with transaction.atomic():
+        SendWait.objects.update_or_create(
+            message=message,
+            defaults={
+                "attempts": attempts,
+                "next_attempt_at": next_attempt_at,
+                "lease_until": None,
+            },
+            create_defaults={
+                "workspace_id": message.workspace_id,
+                "first_limited_at": first_limited_at,
+                "deadline": deadline,
+                "attempts": attempts,
+                "next_attempt_at": next_attempt_at,
+            },
+        )
+        updated = Message.objects.filter(pk=message.pk, status=Status.SENDING).update(
+            status=Status.QUEUED,
+            error_code=retry.WAITING_ERROR_CODE,
+            error_message=retry.WAITING_TEXT,
+            updated_at=now,
+        )
+        if updated and attempts == 1:
+            # Once per wait: the inbox and the campaign recipient show "Waiting".
+            message.status = Status.QUEUED
+            message.error_code = retry.WAITING_ERROR_CODE
+            message.error_message = retry.WAITING_TEXT
+            services.emit_delivery_updated(message, occurred_at=now)
+        if updated:
+            _dispatch_later(message.pk, (next_attempt_at - now).total_seconds())
+    logger.info(
+        "Message %s waits %.1fs after Meta's 130429 (attempt %d)", message.pk, delay, attempts
+    )
+    return Status.QUEUED
+
+
+def _check_waiting(message: Message, wait: SendWait) -> str | None:
+    """Before a waiting message is sent again: too late, held or stopped by its source's retry
+    check (``sending.check_retry``)? Returns the outcome, or None to send now."""
+    now = timezone.now()
+    if now > wait.deadline + retry.TOO_LATE_AFTER:
+        return _gave_up(message, wait)
+    try:
+        sending.check_retry(message)
+    except sending.RetryHeld:
+        if now >= wait.deadline:
+            return _gave_up(message, wait)
+        next_attempt_at = min(now + timedelta(seconds=retry.HOLD_RECHECK_SECONDS), wait.deadline)
+        with transaction.atomic():
+            SendWait.objects.filter(pk=wait.pk).update(
+                next_attempt_at=next_attempt_at, lease_until=None, updated_at=now
+            )
+            _release(message)
+            _dispatch_later(message.pk, (next_attempt_at - now).total_seconds())
+        return Status.QUEUED
+    except sending.SendPolicyError as exc:
+        _fail(message, exc.default_code, str(exc.detail))
+        return Status.FAILED
+    return None
+
+
 def _retry_or_fail(task, message: Message, exc: GraphAPIError) -> str:
+    if retry.is_refused_for_speed(exc):
+        return _wait_or_fail(message, exc)
     if exc.retryable and task.request.retries < task.max_retries:
         _release(message)
         index = min(task.request.retries, len(SEND_RETRY_COUNTDOWNS) - 1)
@@ -90,6 +221,7 @@ def dispatch_message(self, message_id: str) -> str | None:
         "conversation__phone_number__waba",
         "template",
         "media_asset",
+        "send_wait",
     ).get(pk=message_id)
     phone = message.conversation.phone_number
 
@@ -98,6 +230,10 @@ def dispatch_message(self, message_id: str) -> str | None:
     except sending.SendPolicyError as exc:
         _fail(message, exc.default_code, str(exc.detail))
         return Status.FAILED
+
+    send_wait = _wait_of(message)
+    if send_wait is not None and (outcome := _check_waiting(message, send_wait)) is not None:
+        return outcome
 
     wait = limiter.get_limiter().acquire(phone.phone_number_id)
     if wait > 0:
@@ -162,6 +298,7 @@ def dispatch_message(self, message_id: str) -> str | None:
         updated_at=now,
     )
     if updated:
+        _end_wait(message)
         message.refresh_from_db()
         services.emit_delivery_updated(message, occurred_at=now)
     return Status.SENT
@@ -332,3 +469,39 @@ def fail_stuck_messages() -> int:
     if count:
         logger.warning("Marked %d stuck messages as failed", count)
     return count
+
+
+@shared_task(name="inbox.dispatch_waiting")
+def dispatch_waiting() -> int:
+    """Dispatch messages waiting after Meta's 130429 whose own countdown didn't run (a worker
+    restart keeps unacknowledged tasks in the broker for an hour). Every 15 seconds; a constant
+    number of queries per run, at most ``SWEEP_LIMIT`` rows.
+
+    A row is leased (``lease_until``, committed before the dispatch task is queued) so the next
+    runs leave it alone while its task is on the way; if that task is lost too, the lease ends
+    and a later run dispatches it again. ``dispatch_message`` claims the message with a
+    conditional update, so a message dispatched twice is sent once. A row whose message is no
+    longer queued or sending (sent, failed; or sent by older code during a deploy) is deleted
+    without sending. Returns the number of messages dispatched."""
+    now = timezone.now()
+    free = Q(lease_until__isnull=True) | Q(lease_until__lt=now)
+    with transaction.atomic():
+        rows = list(
+            SendWait.objects.select_for_update(skip_locked=True, of=("self",))
+            .filter(free, next_attempt_at__lte=now - SWEEP_GRACE)
+            .order_by("next_attempt_at")
+            .values_list("pk", "message_id", "message__status")[:SWEEP_LIMIT]
+        )
+        finished = [pk for pk, _, status in rows if status not in (Status.QUEUED, Status.SENDING)]
+        due = {pk: message_id for pk, message_id, status in rows if status == Status.QUEUED}
+        if finished:
+            SendWait.objects.filter(pk__in=finished).delete()
+        if due:
+            SendWait.objects.filter(free, pk__in=list(due)).update(
+                lease_until=now + SWEEP_LEASE, updated_at=now
+            )
+            for message_id in due.values():
+                transaction.on_commit(partial(dispatch_message.delay, str(message_id)), robust=True)
+    if due:
+        logger.info("Dispatched %d messages waiting after Meta's speed limit", len(due))
+    return len(due)

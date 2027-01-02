@@ -9,7 +9,7 @@ import { formatDateTime } from '../../../../lib/datetime'
 import { useWorkspace } from '../../../../lib/workspace'
 import { FailureHelpLink } from '../../help/FailureHelpLink'
 import { campaignKeys, recipientStatuses, type CampaignRecipient, type CampaignStatus, type RecipientStatus } from '../api'
-import { recipientDetail } from '../recipientText'
+import { isWaitingForSpeedLimit, recipientDetail } from '../recipientText'
 import { Notice } from './Notice'
 
 type Filter = 'all' | RecipientStatus
@@ -65,7 +65,16 @@ export function RecipientsTable({
         </div>
       ),
     },
-    { id: 'status', header: 'Status', cell: (recipient) => <StatusBadge status={recipient.status} /> },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: (recipient) =>
+        isWaitingForSpeedLimit(recipient) ? (
+          <StatusBadge tone="amber">Waiting</StatusBadge>
+        ) : (
+          <StatusBadge status={recipient.status} />
+        ),
+    },
     {
       id: 'detail',
       header: 'Details',

@@ -181,7 +181,12 @@ def is_note(last_error: str, last_error_code: str) -> bool:
 POLICY_SKIP_CODES = {
     "contact_opted_out": SkipReason.OPTED_OUT,
     "marketing_opt_in_required": SkipReason.NOT_OPTED_IN,
+    # A message waiting after Meta's speed limit when the campaign was cancelled (receivers).
+    "campaign_cancelled": SkipReason.CANCELLED,
 }
+# A queued recipient whose message waits after Meta's 130429 carries this error code: the
+# dashboard shows "Waiting: Meta's speed limit". Not failed and not sent; cleared once sent.
+SPEED_LIMIT_WAITING_CODE = "130429"
 # A running or due campaign when the workspace's access ended (billing-paid-trial.md, "When
 # access ends"): paused, never failed, so it can be resumed on a new plan.
 PLAN_ENDED_PAUSED = (
@@ -1091,7 +1096,11 @@ def _target_status(current: str, new: str) -> str:
 
 def apply_delivery_update(event) -> bool:
     """Apply an inbox ``MessageDeliveryUpdated`` to its campaign recipient (idempotent)."""
-    if event.source != "campaign" or event.status not in _DELIVERY_STATUSES:
+    waiting = (
+        event.status == RecipientStatus.QUEUED
+        and str(event.error_code or "") == SPEED_LIMIT_WAITING_CODE
+    )
+    if event.source != "campaign" or (event.status not in _DELIVERY_STATUSES and not waiting):
         return False
     try:
         campaign_id = uuid.UUID(str(event.source_ref))
@@ -1111,6 +1120,13 @@ def apply_delivery_update(event) -> bool:
         )
         if recipient is None:
             return False
+        if waiting:
+            if recipient.status != RecipientStatus.QUEUED or recipient.error_code == error_code:
+                return False
+            recipient.error_code = error_code
+            recipient.save(update_fields=["error_code", "updated_at"])
+            broadcast_progress(campaign_id)  # the dashboard refetches its recipients
+            return True
         current = recipient.status
         new = event.status
         occurred_at = event.occurred_at
@@ -1133,6 +1149,8 @@ def apply_delivery_update(event) -> bool:
                     updates[name] = occurred_at
 
             set_once("sent_at")
+            if current == RecipientStatus.QUEUED and recipient.error_code:
+                updates["error_code"] = ""  # it was waiting after Meta's speed limit
             if new in (RecipientStatus.DELIVERED, RecipientStatus.READ):
                 set_once("delivered_at")
             if new == RecipientStatus.READ:

@@ -99,14 +99,15 @@ def test_retryable_error_is_retried(conversation, fake_graph, commit):
 
 def test_retry_gives_the_message_back_to_the_queue(conversation, fake_graph):
     message = queue_text(conversation)
-    fake_graph.fail("send_message", RateLimitedError("Too many messages", code=130429), times=2)
+    # 131056 (pair rate limit) keeps the Celery retries; 130429 waits instead (test_speed_limit).
+    fake_graph.fail("send_message", RateLimitedError("Too many messages", code=131056), times=2)
 
     # The last allowed retry: releases, retries once more, then gives up.
     run(message, retries=MAX_SEND_RETRIES - 1)
 
     message.refresh_from_db()
     assert message.status == Message.Status.FAILED
-    assert message.error_code == "130429"
+    assert message.error_code == "131056"
     assert len(fake_graph.calls_to("send_message")) == 2
 
 

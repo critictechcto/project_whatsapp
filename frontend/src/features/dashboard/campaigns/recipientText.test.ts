@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { NOT_SENT_CODES, failureLabel } from '../analytics/format'
-import { recipientDetail } from './recipientText'
+import { isWaitingForSpeedLimit, recipientDetail } from './recipientText'
 
 describe('recipientDetail', () => {
   it('says a recipient stopped because the plan had ended was not sent, not a Meta error', () => {
@@ -54,5 +54,19 @@ describe('offer code errors', () => {
     expect(recipientDetail({ status: 'failed', skip_reason: '', error_code: 'invalid_offer_code' })).toBe(
       "Not sent: this contact's offer code is empty, longer than 20 characters or has spaces. Fix the contact's code or the fallback.",
     )
+  })
+})
+
+describe("waiting after Meta's speed limit", () => {
+  it('shows a queued recipient with 130429 as waiting, not failed', () => {
+    const waiting = { status: 'queued' as const, skip_reason: '', error_code: '130429' }
+    expect(isWaitingForSpeedLimit(waiting)).toBe(true)
+    expect(recipientDetail(waiting)).toMatch(/^Waiting: Meta's speed limit\./)
+  })
+
+  it('still explains 130429 once the recipient failed', () => {
+    const failed = { status: 'failed' as const, skip_reason: '', error_code: '130429' }
+    expect(isWaitingForSpeedLimit(failed)).toBe(false)
+    expect(recipientDetail(failed)).not.toMatch(/^Waiting/)
   })
 })

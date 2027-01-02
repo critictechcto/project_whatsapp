@@ -1,11 +1,14 @@
 """React to inbox and Meta events. Every receiver is idempotent: webhook retries re-emit events."""
 
 import logging
+import uuid
 from collections.abc import Mapping
 from typing import Any
 
 from django.dispatch import receiver
 
+from apps.inbox import sending
+from apps.inbox.models import Message
 from apps.message_templates import services as template_services
 from apps.whatsapp.models import PhoneNumber, WhatsAppBusinessAccount
 from apps.whatsapp.services import DISCONNECT_EVENTS, digits_only, is_irrelevant_disconnect
@@ -163,3 +166,39 @@ def media_in_use_by_campaigns(sender, workspace_id, asset_ids, **kwargs) -> set[
         "variable_mapping", flat=True
     )
     return template_services.ids_mentioned(mappings.iterator(), asset_ids)
+
+
+# --- Messages waiting after Meta's speed limit ----------------------------------------------------
+
+
+class CampaignCancelled(sending.SendPolicyError):
+    """A campaign message waiting after Meta's 130429 when the campaign was cancelled. The
+    recipient becomes skipped (``cancelled``, via ``services.POLICY_SKIP_CODES``)."""
+
+    default_code = "campaign_cancelled"
+    default_detail = "Not sent: the campaign was cancelled."
+
+
+def check_waiting_message(message: Message) -> None:
+    """Before a waiting campaign message is sent again (``sending.register_retry_check``): a
+    paused campaign holds it until it is resumed (or its wait's limit passes), a cancelled one
+    stops it. Its first send is unchanged."""
+    status = (
+        Campaign.objects.filter(workspace_id=message.workspace_id, pk=_uuid(message.source_ref))
+        .values_list("status", flat=True)
+        .first()
+    )
+    if status == Campaign.Status.PAUSED:
+        raise sending.RetryHeld()
+    if status == Campaign.Status.CANCELLED:
+        raise CampaignCancelled()
+
+
+def _uuid(value: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        return None
+
+
+sending.register_retry_check(Message.Source.CAMPAIGN, check_waiting_message)

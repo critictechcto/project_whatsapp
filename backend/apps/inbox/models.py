@@ -234,6 +234,31 @@ class Message(TenantScopedModel):
         return f"{self.get_direction_display()} {self.type} message {self.pk} ({self.status})"
 
 
+class SendWait(TenantScopedModel):
+    """A queued outbound message waiting after Meta's 130429 (throughput reached), which means
+    Meta did not accept it, so sending it again can't make a duplicate.
+
+    One row per message that is waiting right now; it is deleted once the message is sent or
+    fails, so the table stays small. ``inbox.dispatch_message`` won't send the message before
+    ``next_attempt_at``. The retry is a short countdown task, and ``inbox.dispatch_waiting`` (a beat
+    sweep) dispatches any row whose countdown was lost, for example after a worker restart;
+    ``lease_until`` stops the sweep from dispatching the same row again while a run is on its
+    way. After ``deadline`` the message fails with 130429."""
+
+    message = models.OneToOneField(Message, on_delete=models.CASCADE, related_name="send_wait")
+    first_limited_at = models.DateTimeField()
+    deadline = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField()
+    lease_until = models.DateTimeField(null=True, blank=True)
+
+    class Meta(TenantScopedModel.Meta):
+        indexes = [models.Index(fields=["next_attempt_at"], name="inbox_sendwait_next_idx")]
+
+    def __str__(self) -> str:
+        return f"Wait for message {self.message_id} until {self.next_attempt_at}"
+
+
 class ConversationNote(TenantScopedModel):
     """Internal note on a conversation; never sent to the customer."""
 

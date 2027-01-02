@@ -416,6 +416,33 @@ def register_dispatch_check(source: str, check: Callable[[Message], None]) -> No
     _DISPATCH_CHECKS[source] = check
 
 
+class RetryHeld(Exception):
+    """Raised by a retry check: don't send the waiting message now, check again later (for
+    example while its campaign is paused). The wait's deadline still applies."""
+
+
+# Extra checks before a message waiting after Meta's 130429 is sent again, registered by the app
+# that owns the source (campaigns: paused holds, cancelled stops). A check raises RetryHeld to
+# hold the message or a SendPolicyError to stop it (it fails with that error's code). They run
+# only on retries: a message's first dispatch is unchanged. ``check_dispatch_policy`` (consent,
+# 24-hour window, plan, number, template) runs before every attempt, the retries included.
+_RETRY_CHECKS: dict[str, Callable[[Message], None]] = {}
+
+
+def register_retry_check(source: str, check: Callable[[Message], None]) -> None:
+    """Run ``check(message)`` before each retry of a waiting message from ``source``."""
+    if source not in Message.Source.values or source == Message.Source.INBOUND:
+        raise ValueError(f"Invalid outbound message source {source!r}.")
+    _RETRY_CHECKS[source] = check
+
+
+def check_retry(message: Message) -> None:
+    """The source's retry check for a waiting message (see :func:`register_retry_check`)."""
+    check = _RETRY_CHECKS.get(message.source)
+    if check is not None:
+        check(message)
+
+
 def _reengaged(contact: Contact, conversation: Conversation | None) -> bool:
     """The customer wrote to this number after opting out."""
     if conversation is None or conversation.last_inbound_at is None:
