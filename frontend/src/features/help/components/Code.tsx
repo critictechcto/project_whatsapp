@@ -15,7 +15,10 @@ export function Code({ label, children }: { label: string; children: string }) {
   )
 }
 
-/** A field name, header or value inside a sentence: `reference`, `Retry-After`. */
+/**
+ * A field name, header or value inside a sentence: `reference`, `Retry-After`. Long ones, such as the
+ * API's address, may break anywhere, so they never widen the page on a phone.
+ */
 export function Mono({ children }: { children: ReactNode }) {
-  return <code className="rounded bg-paper-2 px-1 py-0.5 font-mono text-[0.9em] text-ink">{children}</code>
+  return <code className="rounded bg-paper-2 px-1 py-0.5 font-mono text-[0.9em] text-ink [overflow-wrap:anywhere]">{children}</code>
 }
