@@ -216,10 +216,13 @@ def _template_category(source: Campaign) -> str:
     return str((source.template_snapshot or {}).get("category") or "")
 
 
-def _classified(source: Campaign, error_code: str | None, *, now: datetime) -> QuerySet:
+def _classified(
+    source: Campaign, error_code: str | None, *, now: datetime, exclude_pk=None
+) -> QuerySet:
     """The source's failed recipients (only ``error_code``'s when given), each with its
-    ``bucket``: :data:`INCLUDED` or the reason it is left out. One query when evaluated."""
-    launched, in_drafts = _resent_contact_ids(source)
+    ``bucket``: :data:`INCLUDED` or the reason it is left out. One query when evaluated.
+    ``exclude_pk``: a resend draft whose contacts don't count as resent (the preview's own)."""
+    launched, in_drafts = _resent_contact_ids(source, exclude_pk=exclude_pk)
     already = Q(contact_id__in=launched)
     if in_drafts:
         already |= Q(contact_id__in=in_drafts)
@@ -295,8 +298,10 @@ def preview(source: Campaign, error_code: str | None = None) -> dict[str, Any]:
     leave out, counted by code and reason. A fixed number of queries, one aggregate."""
     _check_source(source)
     now = timezone.now()
+    # The open draft for the same code: creating returns it, so its contacts count as in it.
+    draft = _existing_draft(source, error_code)
     rows = list(
-        _classified(source, error_code, now=now)
+        _classified(source, error_code, now=now, exclude_pk=draft.pk if draft else None)
         .values("bucket", "error_code")
         .annotate(
             count=Count("pk"), last_failed_at=Max("failed_at"), last_updated=Max("updated_at")
@@ -338,7 +343,6 @@ def preview(source: Campaign, error_code: str | None = None) -> dict[str, Any]:
                 "available_at": None,
             }
         )
-    draft = _existing_draft(source, error_code)
     failed = sum(row["count"] for row in rows)
     included = included_total - over_limit
     return {

@@ -541,10 +541,11 @@ export function isResendable(record: CampaignRecord) {
 }
 
 /** Contacts in the other resends of `record`: launched ones that sent or are sending it, and drafts. */
-function resentContacts(record: CampaignRecord): Set<string> {
+function resentContacts(record: CampaignRecord, excludeId?: string): Set<string> {
   const contacts = new Set<string>()
   for (const other of campaignRecords()) {
     if (other.workspaceId !== record.workspaceId || other.campaign.resent_from?.id !== record.campaign.id) continue
+    if (other.campaign.id === excludeId) continue
     if (other.campaign.status === 'draft') (other.campaign.audience.contact_ids ?? []).forEach((id) => contacts.add(id))
     else
       other.recipients
@@ -554,9 +555,9 @@ function resentContacts(record: CampaignRecord): Set<string> {
   return contacts
 }
 
-function classify(record: CampaignRecord, errorCode: string | null) {
+function classify(record: CampaignRecord, errorCode: string | null, excludeId?: string) {
   const contacts = new Map(mockContacts(record.workspaceId).map((contact) => [contact.id, contact]))
-  const resent = resentContacts(record)
+  const resent = resentContacts(record, excludeId)
   const marketing = record.campaign.template.category === 'MARKETING'
   const failedAt = new Date(record.campaign.completed_at ?? record.campaign.updated_at).getTime()
   return record.recipients
@@ -587,7 +588,9 @@ function openResendDraft(record: CampaignRecord, errorCode: string | null) {
 
 /** Like `GET /campaigns/{id}/resend-failed/preview/`. */
 export function resendPreview(record: CampaignRecord, errorCode: string | null): Schemas['ResendFailedPreview'] {
-  const rows = classify(record, errorCode)
+  // The open draft for the same code opens instead of a new one: its contacts count as in it.
+  const existing = openResendDraft(record, errorCode)
+  const rows = classify(record, errorCode, existing?.campaign.id)
   const include = new Map<string, number>()
   const leaveOut = new Map<string, { reason: LeftOutReason; error_code: string; count: number }>()
   for (const { code, reason } of rows) {
@@ -616,7 +619,7 @@ export function resendPreview(record: CampaignRecord, errorCode: string | null):
       .sort((a, b) => b.count - a.count),
     template_problem: template?.status === 'APPROVED' ? '' : "The template isn't approved by Meta now. Check its status in Templates.",
     header_file_missing: false,
-    existing_draft_id: openResendDraft(record, errorCode)?.campaign.id ?? null,
+    existing_draft_id: existing?.campaign.id ?? null,
   }
 }
 

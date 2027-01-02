@@ -325,6 +325,8 @@ def test_a_second_click_returns_the_same_draft(auth_client, source, fail):
     assert Campaign.objects.filter(resent_from=source).count() == 1
     preview = client.get(preview_url(source)).json()
     assert preview["existing_draft_id"] == first.json()["id"]
+    # Its own contacts count as in it, not as resent elsewhere.
+    assert preview["included"] == 1
 
 
 def test_a_deleted_draft_no_longer_blocks_a_new_one(auth_client, source, fail):

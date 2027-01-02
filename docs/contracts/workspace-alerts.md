@@ -117,3 +117,5 @@ like) are never alerts. The "rule" clears after one message Meta accepts on the 
 `{"total_failed": 37, "reasons": [{"error_code": "130429", "count": 30}, ...]}`: one aggregate over
 every failed recipient of the campaign (the `(campaign, status)` index), largest first. The
 recipients list takes `?error_code=` to show one code's recipients.
+Each reason also offers "Resend to these N" (and the page "Resend to failed contacts"), which makes
+a new draft for the failed contacts a resend can help: `docs/contracts/campaign-resend.md`.
