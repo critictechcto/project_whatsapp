@@ -487,7 +487,7 @@ The beat task `seller_alerts.sweep_alerts` (every 5 min) finishes rows no task c
 - order alerts `queued` for over 10 minutes → sent again through the same claim;
 - order alerts `queued` for over 6 hours, or whose order has left the alerted status → `failed` with `expired`.
 
-A row closed because the number stopped getting the alert, or the order is gone, is `failed` with `not_sent`. Failed alerts are visible only in Django admin (filters on status and error code).
+A row closed because the number stopped getting the alert, or the order is gone, is `failed` with `not_sent`. Failed order alerts show in the dashboard as the workspace alert `order_alert_unsent` (nav mark on Orders, docs/contracts/workspace-alerts.md): those that ended `failed` in the last 48 hours with `network_unknown`, Meta's code, or `expired` after waiting 6 hours; not `not_sent`, nor `expired` because the order moved on. Django admin still lists every row (filters on status and error code).
 
 ### Entitlements
 Feature `commerce` is added to `FEATURES` and enabled on every plan and the trial (data migration). There are no price or limit changes this wave.

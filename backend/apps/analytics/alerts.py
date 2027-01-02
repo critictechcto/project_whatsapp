@@ -35,6 +35,7 @@ from apps.catalog.models import MetaCatalog
 from apps.inbox.models import Message
 from apps.message_templates.models import MessageTemplate
 from apps.payments.models import PaymentAccount
+from apps.seller_alerts.models import AlertMessage
 from apps.whatsapp.models import PhoneNumber, WhatsAppBusinessAccount
 from common.roles import Role
 
@@ -90,8 +91,29 @@ FOLD_INTO = {
 
 CAMPAIGN_FAILURES_SEEN = "campaign_failures"
 TEMPLATE_REJECTED_SEEN = "template_rejected"
+ORDER_ALERT_UNSENT_SEEN = "order_alert_unsent"
 # ``seen_key`` prefixes that ``POST alerts/seen/`` accepts.
-SEEN_PREFIXES = (CAMPAIGN_FAILURES_SEEN, TEMPLATE_REJECTED_SEEN)
+SEEN_PREFIXES = (CAMPAIGN_FAILURES_SEEN, TEMPLATE_REJECTED_SEEN, ORDER_ALERT_UNSENT_SEEN)
+
+# Order alerts to the seller's own WhatsApp (``seller_alerts.AlertMessage``) that ended ``failed``
+# this recently. The codes are seller_alerts' own (``services.NETWORK_UNKNOWN``, ``tasks.NOT_SENT``,
+# ``tasks.EXPIRED``, ``tasks.ALERT_EXPIRES_AFTER``), repeated here so analytics reads only models.
+ORDER_ALERT_WINDOW = timedelta(hours=48)
+ORDER_ALERT_KINDS = (
+    AlertMessage.Kind.NEW_ORDER,
+    AlertMessage.Kind.NEW_BOOKING,
+    AlertMessage.Kind.NEEDS_ATTENTION,
+    AlertMessage.Kind.ORDER_CANCELLED,
+)
+# Meta may or may not have delivered it.
+ORDER_ALERT_UNKNOWN = "network_unknown"
+# The seller turned the alert off for that number, or the order is gone: not a problem.
+ORDER_ALERT_NOT_SENT = "not_sent"
+# Closed unsent by the sweep: after waiting 6 hours (the seller was never told in time, e.g. the
+# workers were down), or sooner because the order moved on or the number or order is gone (the
+# seller or buyer already acted, so only the 6-hour case counts).
+ORDER_ALERT_EXPIRED = "expired"
+ORDER_ALERT_EXPIRES_AFTER = timedelta(hours=6)
 
 # A trial or a plan that ends without renewing by itself is flagged this long before its end.
 ENDING_SOON = timedelta(days=3)
@@ -720,12 +742,61 @@ def template_alerts(workspace, *, now: datetime) -> list[Alert]:
     return alerts
 
 
-def store_alerts(workspace) -> list[Alert]:
-    """The store's payment gateway keys rejected, or the Meta catalog connection broken: only what
-    UpChatz stores (``PaymentAccount.status``, ``MetaCatalog.status``). Needs ``commerce``."""
+def order_alert_unsent(workspace, *, now: datetime) -> Alert | None:
+    """Order alerts to the seller's WhatsApp that failed in the last 48 hours: Meta's refusals,
+    sends with no clear answer (``network_unknown``) and alerts that waited 6 hours unsent. One
+    aggregate query, plus one for the newest row when there are any.
+
+    Lasts until the member opens Orders (``seen_key`` names the newest failure, so a later one
+    brings it back) or the window passes the newest failure."""
+    failures = (
+        AlertMessage.objects.filter(
+            workspace=workspace,
+            kind__in=ORDER_ALERT_KINDS,
+            status=AlertMessage.Status.FAILED,
+            updated_at__gte=now - ORDER_ALERT_WINDOW,
+        )
+        .exclude(error_code=ORDER_ALERT_NOT_SENT)
+        # ``updated_at`` is when it was closed: sooner than 6 hours means the order moved on.
+        .exclude(
+            error_code=ORDER_ALERT_EXPIRED,
+            updated_at__lt=F("created_at") + ORDER_ALERT_EXPIRES_AFTER,
+        )
+    )
+    summary = failures.aggregate(
+        count=Count("pk"),
+        unknown=Count("pk", filter=Q(error_code=ORDER_ALERT_UNKNOWN)),
+        last=Max("updated_at"),
+    )
+    if not summary["count"]:
+        return None
+    newest = failures.order_by("-updated_at", "-pk").values("pk", "error_code").first()
+    if newest is None:  # closed rows don't change, but a row may have been deleted since
+        return None
+    return Alert(
+        "order_alert_unsent",
+        ATTENTION,
+        "orders",
+        # Any alert that may have reached the seller makes the wording "may not have reached".
+        code=ORDER_ALERT_UNKNOWN if summary["unknown"] else newest["error_code"],
+        count=summary["count"],
+        since=summary["last"],
+        action_role=Role.VIEWER,
+        seen_key=f"{ORDER_ALERT_UNSENT_SEEN}:{newest['pk']}",
+    )
+
+
+def store_alerts(workspace, *, now: datetime) -> list[Alert]:
+    """The store's payment gateway keys rejected, the Meta catalog connection broken, or order
+    alerts that didn't reach the seller's WhatsApp: only what UpChatz stores
+    (``PaymentAccount.status``, ``MetaCatalog.status``, ``AlertMessage.status``). Needs
+    ``commerce``."""
     if not entitlements.has_feature(workspace, entitlements.COMMERCE):
         return []
     alerts = []
+    unsent = order_alert_unsent(workspace, now=now)
+    if unsent is not None:
+        alerts.append(unsent)
     account = (
         PaymentAccount.objects.filter(workspace=workspace, status=PaymentAccount.Status.INVALID)
         .values("provider", "updated_at")
@@ -768,9 +839,9 @@ def _sort_key(alert: Alert):
 # The workspace's own alerts (not the member's email or seen state) are cached this long, like
 # the other analytics reports. ``ANALYTICS_ALERTS_CACHE_SECONDS`` overrides it (0 turns it off).
 CACHE_SECONDS = 30
-# Part of the cache key: bump it whenever ``Alert`` changes, so a deploy never reads pickled alerts
-# of the old shape.
-ALERTS_CACHE_VERSION = 2
+# Part of the cache key: bump it whenever ``Alert`` or the set of rules changes, so a deploy never
+# reads pickled alerts of the old shape or serves the old rules' result for 30 s (3: order alerts).
+ALERTS_CACHE_VERSION = 3
 
 
 def _fold_paused_campaigns(alerts: list[Alert]) -> list[Alert]:
@@ -794,7 +865,7 @@ def _workspace_part(workspace, *, now: datetime) -> tuple[list[Alert], int]:
         + campaign_alerts(workspace, now=now)
         + template_alerts(workspace, now=now)
         + billing_alerts(workspace, now=now)
-        + store_alerts(workspace)
+        + store_alerts(workspace, now=now)
     )
     return _fold_paused_campaigns(alerts), account_count
 
@@ -840,14 +911,19 @@ def is_seen_key(value: str) -> bool:
 
 
 def mark_seen(workspace, user, key: str) -> bool:
-    """Records that ``user`` opened the alert's page. False (nothing stored) unless the campaign or
-    template it names is in ``workspace``, so the table only holds real subjects."""
+    """Records that ``user`` opened the alert's page. False (nothing stored) unless the campaign,
+    template or order alert it names is in ``workspace``, so the table only holds real subjects."""
     parsed = _seen_subject(key)
     if parsed is None:
         return False
     prefix, pk = parsed
-    model = Campaign if prefix == CAMPAIGN_FAILURES_SEEN else MessageTemplate
-    if not model.objects.filter(workspace=workspace, pk=pk).exists():
+    if prefix == CAMPAIGN_FAILURES_SEEN:
+        subjects = Campaign.objects.all()
+    elif prefix == TEMPLATE_REJECTED_SEEN:
+        subjects = MessageTemplate.objects.all()
+    else:
+        subjects = AlertMessage.objects.filter(kind__in=ORDER_ALERT_KINDS)
+    if not subjects.filter(workspace=workspace, pk=pk).exists():
         return False
     AlertSeen.objects.get_or_create(workspace=workspace, user=user, key=f"{prefix}:{pk}")
     return True

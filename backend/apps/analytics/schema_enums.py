@@ -22,7 +22,16 @@ REPORTS = ("messages", "templates", "campaigns", "team", "commerce")
 
 # Workspace alerts (alerts.py).
 ALERT_LEVELS = ("urgent", "attention", "info")
-ALERT_AREAS = ("whatsapp", "campaigns", "templates", "billing", "store", "catalog", "account")
+ALERT_AREAS = (
+    "whatsapp",
+    "campaigns",
+    "templates",
+    "billing",
+    "store",
+    "catalog",
+    "orders",
+    "account",
+)
 ALERT_SUBJECT_TYPES = ("waba", "phone_number", "campaign", "template", "catalog")
 # Every kind, in the order alerts of one level are listed (most important first).
 ALERT_KINDS = (
@@ -43,6 +52,7 @@ ALERT_KINDS = (
     "template_paused",
     "store_payment_invalid",
     "catalog_problem",
+    "order_alert_unsent",
     "quality_low",
     "display_name_declined",
     "trial_ending",

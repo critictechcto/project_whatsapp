@@ -20,6 +20,8 @@ from apps.inbox.factories import ConversationFactory, MessageFactory
 from apps.message_templates.factories import MessageTemplateFactory
 from apps.message_templates.models import MessageTemplate
 from apps.payments.models import PaymentAccount
+from apps.seller_alerts.factories import AlertMessageFactory, AlertRecipientFactory
+from apps.seller_alerts.models import AlertMessage
 from apps.whatsapp.factories import PhoneNumberFactory, WhatsAppBusinessAccountFactory
 from apps.whatsapp.models import PhoneNumber, WhatsAppBusinessAccount
 from common.roles import Role
@@ -682,6 +684,11 @@ def build(workspace, size: int) -> None:
         )
         MessageTemplateFactory(waba=number.waba, status=MessageTemplate.Status.REJECTED)
         MetaCatalogFactory(waba=number.waba, status=MetaCatalog.Status.ERROR)
+        recipient = AlertRecipientFactory(workspace=workspace)
+        for code in ("network_unknown", "131026"):
+            AlertMessageFactory(
+                recipient=recipient, status=AlertMessage.Status.FAILED, error_code=code, wamid=None
+            )
     PaymentAccount.objects.get_or_create(
         workspace=workspace, defaults={"status": PaymentAccount.Status.INVALID}
     )
@@ -689,9 +696,9 @@ def build(workspace, size: int) -> None:
 
 # User, membership and workspace lookups, then: failed messages, accepted messages, accounts,
 # numbers, the plan, active campaigns, finished campaigns, their failed recipients, problem
-# templates, the campaigns, rules and flows using them, the subscription, the payment account,
-# Meta catalogs and seen keys.
-MAX_QUERIES = 22
+# templates, the campaigns, rules and flows using them, the subscription, the failed order alerts
+# and the newest of them, the payment account, Meta catalogs and seen keys.
+MAX_QUERIES = 24
 
 
 def test_query_count_is_bounded(client, workspace, django_assert_max_num_queries):

@@ -233,7 +233,8 @@ class AlertsView(AnalyticsView):
         description=(
             "Problems UpChatz already knows about, most important first: computed on each request "
             "from stored state, with no Meta calls, so each one clears itself once resolved. "
-            "Readable by every member on any plan; campaign alerts need the `campaigns` feature. "
+            "Readable by every member on any plan; campaign alerts need the `campaigns` feature, "
+            "store, catalog and order-alert alerts the `commerce` feature. "
             "Alerts with a `seen_key` last until the member opens their page."
         ),
         responses={200: AlertsSerializer},

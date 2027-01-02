@@ -10,8 +10,8 @@ paths:
       description: 'Problems UpChatz already knows about, most important first: computed
         on each request from stored state, with no Meta calls, so each one clears
         itself once resolved. Readable by every member on any plan; campaign alerts
-        need the `campaigns` feature. Alerts with a `seen_key` last until the member
-        opens their page.'
+        need the `campaigns` feature, store, catalog and order-alert alerts the `commerce`
+        feature. Alerts with a `seen_key` last until the member opens their page.'
       summary: Active workspace alerts
       parameters:
       - in: header
@@ -7261,6 +7261,7 @@ components:
             * `billing` - billing
             * `store` - store
             * `catalog` - catalog
+            * `orders` - orders
             * `account` - account
         setup:
           type: boolean
@@ -7320,6 +7321,7 @@ components:
       - billing
       - store
       - catalog
+      - orders
       - account
       type: string
       description: |-
@@ -7329,6 +7331,7 @@ components:
         * `billing` - billing
         * `store` - store
         * `catalog` - catalog
+        * `orders` - orders
         * `account` - account
     AlertEventEnum:
       enum:
@@ -7361,6 +7364,7 @@ components:
       - template_paused
       - store_payment_invalid
       - catalog_problem
+      - order_alert_unsent
       - quality_low
       - display_name_declined
       - trial_ending
@@ -7389,6 +7393,7 @@ components:
         * `template_paused` - template_paused
         * `store_payment_invalid` - store_payment_invalid
         * `catalog_problem` - catalog_problem
+        * `order_alert_unsent` - order_alert_unsent
         * `quality_low` - quality_low
         * `display_name_declined` - display_name_declined
         * `trial_ending` - trial_ending
