@@ -71,9 +71,9 @@ if MEDIA_STORAGE == "s3":  # noqa: F405
             "MEDIA_STORAGE=s3 requires " + ", ".join(_missing_storage) + " to be set."
         )
 
-# App Platform's ingress puts the client's address in do-connecting-ip (X-Forwarded-For holds the
-# ingress server's). Used by the developer API's limits and request log (client_ip).
-CLIENT_IP_HEADER = env("CLIENT_IP_HEADER", default="do-connecting-ip").strip()
+# App Platform's connecting-IP header: the only address source trusted in production. Used by the
+# developer API's limits and request log (client_ip). An empty value keeps the default.
+CLIENT_IP_HEADER = env("CLIENT_IP_HEADER", default="do-connecting-ip").strip() or "do-connecting-ip"
 
 # Required explicitly: base.py would otherwise fall back to the local dev origin.
 WS_ALLOWED_ORIGINS = [origin for origin in env.list("WS_ALLOWED_ORIGINS", default=[]) if origin]
