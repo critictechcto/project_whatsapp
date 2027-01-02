@@ -222,7 +222,7 @@ export function describeAlert(alert: WorkspaceAlert, context: AlertCopyContext):
       case 'store_payment_invalid':
         return {
           title: 'Store payments need new keys',
-          body: 'Your payment gateway rejected the store's API keys, so buyers can't pay online. Check the keys in store payments.',
+          body: "Your payment gateway rejected the store's API keys, so buyers can't pay online. Check the keys in store payments.",
           action: { label: 'Open payments', to: 'store/payments' },
         }
       case 'catalog_problem':
