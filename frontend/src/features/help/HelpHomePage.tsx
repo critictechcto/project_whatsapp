@@ -3,7 +3,7 @@ import { helpHref } from '../../config/site'
 import { StillStuck } from './components/GuideFooter'
 import { helpContainer, HelpLayout } from './components/HelpLayout'
 import { SearchBox } from './components/SearchBox'
-import { guideLabel, guidesInTopic, helpGuides, helpTopics } from './registry'
+import { childGuides, guideLabel, helpGuides, helpTopics, mainGuidesInTopic } from './registry'
 import { HELP_CENTRE_NAME, helpHomeMeta, helpPagePath } from './seo'
 
 /** The first guide of the setup path: "New here? Start with step 1". */
@@ -64,16 +64,34 @@ export function HelpHomePage() {
                 {topic.title}
               </h2>
               <ul className="mt-2 divide-y divide-line-2">
-                {guidesInTopic(topic.id).map((guide) => (
-                  <li key={guide.slug}>
-                    <a href={helpHref(guide.slug)} className="group block py-3.5">
-                      <span className="block text-[16px] font-medium leading-snug text-ink underline decoration-transparent underline-offset-[3px] group-hover:decoration-ink/40">
-                        {guideLabel(guide)}
-                      </span>
-                      <span className="mt-1 hidden text-[14.5px] leading-[1.55] text-muted md:block">{guide.description}</span>
-                    </a>
-                  </li>
-                ))}
+                {mainGuidesInTopic(topic.id).map((guide) => {
+                  const pages = childGuides(guide.slug)
+                  return (
+                    <li key={guide.slug} className={pages.length > 0 ? 'pb-3' : undefined}>
+                      <a href={helpHref(guide.slug)} className="group block py-3.5">
+                        <span className="block text-[16px] font-medium leading-snug text-ink underline decoration-transparent underline-offset-[3px] group-hover:decoration-ink/40">
+                          {guideLabel(guide)}
+                        </span>
+                        <span className="mt-1 hidden text-[14.5px] leading-[1.55] text-muted md:block">{guide.description}</span>
+                      </a>
+                      {pages.length > 0 && (
+                        // A split guide's pages, as a short list under it.
+                        <ul aria-label={`${guideLabel(guide)}: pages`} className="-mt-1 space-y-0.5 border-l border-line pl-3.5">
+                          {pages.map((page) => (
+                            <li key={page.slug}>
+                              <a
+                                href={helpHref(page.slug)}
+                                className="flex min-h-8 items-center text-[14.5px] leading-snug text-ink-2 underline decoration-transparent underline-offset-[3px] hover:text-ink hover:decoration-ink/40 touch:min-h-11"
+                              >
+                                {guideLabel(page)}
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  )
+                })}
               </ul>
             </section>
           ))}

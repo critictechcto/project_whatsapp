@@ -451,7 +451,7 @@ export const helpGuides: HelpGuide[] = [
     title: 'Create an API key and keep it on your server',
     menuTitle: 'Create a key',
     description:
-      'Create an API key on the UpChatz API page, save it once in your server’s settings, and replace a key later without a gap.',
+      'Create an API key on the UpChatz API page, save it in your server’s settings (it’s shown only once), and replace a key later without a gap.',
     topic: 'developer-api',
     parent: 'developer-api',
     audience: 'the business owner: an owner or admin of the workspace',
@@ -676,7 +676,7 @@ export const helpGuides: HelpGuide[] = [
       'Failed because of your side at Meta: your number is limited, restricted or not registered, the connection to UpChatz ended, or Meta couldn’t charge you.',
     topic: 'grow-and-fix',
     parent: FAILURE_GUIDE_SLUG,
-    keywords: ['spam', 'blocked', 'restricted', 'account locked', 'not registered', 'connection', 'payment', 'card', 'billing', ...failureKeywords('account')],
+    keywords: ['spam', 'blocked', 'restricted', 'account locked', 'not registered', 'connection', 'payment', 'charge', ...failureKeywords('account')],
     status: 'published',
     lastChecked: '2026-12-31',
     headings: [

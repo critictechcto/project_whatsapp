@@ -2,7 +2,7 @@
 // <head> at build time (through entry-server.tsx's `extraPages`); useDocumentMeta sets the same title,
 // description and canonical link in the browser. Structured data must match what visitors see.
 import { HELP_SLUG, site } from '../../config/site'
-import { guideLabel, helpGuides, topicById, type HelpGuide } from './registry'
+import { groupMain, guideLabel, helpGuides, topicById, type HelpGuide } from './registry'
 import { setupProblems } from './setupProblems'
 
 /** Path of the help home or a guide on the site, without the deploy base: `help/` or `help/<slug>/`. */
@@ -54,16 +54,19 @@ export function helpHomeJsonLd(siteUrl: string) {
 }
 
 /**
- * A guide's structured data: its breadcrumb (as shown above the title), and for a written guide a
+ * A guide's structured data: its breadcrumb (as shown above the title, with the main page of a split
+ * guide for its other pages), and for a written guide a
  * TechArticle with the date its steps were last checked (drafts get none), and for the problems guide
  * its questions as FAQ data.
  */
 export function guideJsonLd(guide: HelpGuide, siteUrl: string) {
   const url = `${siteUrl}${helpPagePath(guide.slug)}`
   const topic = topicById(guide.topic)
+  const main = groupMain(guide)
   const crumbs = breadcrumb([
     { name: 'Help Centre', url: `${siteUrl}${helpPagePath()}` },
     { name: topic.title, url: `${siteUrl}${helpPagePath()}#${topic.id}` },
+    ...(main !== guide ? [{ name: guideLabel(main), url: `${siteUrl}${helpPagePath(main.slug)}` }] : []),
     { name: guideLabel(guide) },
   ])
   if (guide.status !== 'published') return [crumbs]
