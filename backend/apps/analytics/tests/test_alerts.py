@@ -9,10 +9,16 @@ from django.utils import timezone
 
 from apps.analytics import alerts
 from apps.analytics.models import AlertSeen
+from apps.automations.factories import AutomationRuleFactory
 from apps.billing import entitlements
 from apps.campaigns.factories import CampaignFactory, CampaignRecipientFactory
 from apps.campaigns.models import Campaign, CampaignRecipient
+from apps.catalog.factories import MetaCatalogFactory
+from apps.catalog.models import MetaCatalog
 from apps.inbox.factories import ConversationFactory, MessageFactory
+from apps.message_templates.factories import MessageTemplateFactory
+from apps.message_templates.models import MessageTemplate
+from apps.payments.models import PaymentAccount
 from apps.whatsapp.factories import PhoneNumberFactory, WhatsAppBusinessAccountFactory
 from apps.whatsapp.models import PhoneNumber, WhatsAppBusinessAccount
 from common.roles import Role
@@ -303,7 +309,9 @@ def test_no_number_is_a_setup_step(client, workspace):
 
 
 def campaign(phone, **fields):
-    return CampaignFactory(phone_number=phone, template__waba=phone.waba, **fields)
+    if "template" not in fields:
+        fields["template__waba"] = phone.waba
+    return CampaignFactory(phone_number=phone, **fields)
 
 
 def fail_recipients(campaign, code, count):
@@ -493,11 +501,24 @@ def build(workspace, size: int) -> None:
         running = campaign(number, status=Campaign.Status.RUNNING, failed_count=2)
         fail_recipients(running, "130429", 2)
         finished(number, name=f"Finished {index}")
+        paused = MessageTemplateFactory(waba=number.waba, status=MessageTemplate.Status.PAUSED)
+        campaign(number, template=paused, status=Campaign.Status.SCHEDULED)
+        AutomationRuleFactory(
+            workspace=workspace,
+            actions=[{"type": "send_template", "config": {"template_id": str(paused.pk)}}],
+        )
+        MessageTemplateFactory(waba=number.waba, status=MessageTemplate.Status.REJECTED)
+        MetaCatalogFactory(waba=number.waba, status=MetaCatalog.Status.ERROR)
+    PaymentAccount.objects.get_or_create(
+        workspace=workspace, defaults={"status": PaymentAccount.Status.INVALID}
+    )
 
 
 # User, membership and workspace lookups, then: failed messages, accepted messages, accounts,
-# numbers, the plan, active campaigns, finished campaigns, their failed recipients, seen keys.
-MAX_QUERIES = 14
+# numbers, the plan, active campaigns, finished campaigns, their failed recipients, problem
+# templates, the campaigns, rules and flows using them, the subscription, the payment account,
+# Meta catalogs and seen keys.
+MAX_QUERIES = 22
 
 
 def test_query_count_is_bounded(client, workspace, django_assert_max_num_queries):

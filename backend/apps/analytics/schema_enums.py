@@ -22,23 +22,34 @@ REPORTS = ("messages", "templates", "campaigns", "team", "commerce")
 
 # Workspace alerts (alerts.py).
 ALERT_LEVELS = ("urgent", "attention", "info")
-ALERT_AREAS = ("whatsapp", "campaigns", "templates", "billing", "store", "account")
-ALERT_SUBJECT_TYPES = ("waba", "phone_number", "campaign", "template")
+ALERT_AREAS = ("whatsapp", "campaigns", "templates", "billing", "store", "catalog", "account")
+ALERT_SUBJECT_TYPES = ("waba", "phone_number", "campaign", "template", "catalog")
 # Every kind, in the order alerts of one level are listed (most important first).
 ALERT_KINDS = (
     "meta_payment",
     "access_lost",
+    "plan_ended",
     "account_restricted",
     "whatsapp_setup_failed",
     "number_not_registered",
     "display_name_not_approved",
     "campaign_paused",
+    "trial_not_started",
+    "email_not_verified",
+    "autopay_failed",
     "number_limited",
     "template_category_limit",
+    "template_disabled",
+    "template_paused",
+    "store_payment_invalid",
+    "catalog_problem",
     "quality_low",
     "display_name_declined",
+    "trial_ending",
+    "plan_ending",
     "campaign_speed_limit",
     "campaign_failures",
+    "template_rejected",
     "quality_medium",
     "whatsapp_not_connected",
 )

@@ -21,12 +21,17 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from django.db.models import Count, F, Max
+from django.db.models import Count, F, Max, Q
 from django.utils import timezone
 
+from apps.automations.models import AutomationRule, Flow
 from apps.billing import entitlements
+from apps.billing.models import Subscription
 from apps.campaigns.models import Campaign, CampaignRecipient
+from apps.catalog.models import MetaCatalog
 from apps.inbox.models import Message
+from apps.message_templates.models import MessageTemplate
+from apps.payments.models import PaymentAccount
 from apps.whatsapp.models import PhoneNumber, WhatsAppBusinessAccount
 from common.roles import Role
 
@@ -55,12 +60,28 @@ FINISHED_WINDOW = timedelta(days=14)
 # The newest finished campaigns checked for many failures, and the active ones read at most.
 MAX_FINISHED = 5
 MAX_ACTIVE = 20
+# Problem templates read at most (newest first).
+MAX_TEMPLATES = 20
 # Meta's code for "Cloud API message throughput has been reached": the number's sending speed.
 SPEED_LIMIT_CODE = "130429"
 
 CAMPAIGN_FAILURES_SEEN = "campaign_failures"
+TEMPLATE_REJECTED_SEEN = "template_rejected"
 # ``seen_key`` prefixes that ``POST alerts/seen/`` accepts.
-SEEN_PREFIXES = (CAMPAIGN_FAILURES_SEEN,)
+SEEN_PREFIXES = (CAMPAIGN_FAILURES_SEEN, TEMPLATE_REJECTED_SEEN)
+
+# A trial or a plan that ends without renewing by itself is flagged this long before its end.
+ENDING_SOON = timedelta(days=3)
+# Templates Meta rejected this recently are flagged until the member opens them.
+REJECTED_WINDOW = timedelta(days=14)
+# Campaigns that will still send their template: a paused or disabled one stops them.
+CAMPAIGN_USING_STATUSES = (
+    Campaign.Status.DRAFT,
+    Campaign.Status.SCHEDULED,
+    Campaign.Status.RUNNING,
+    Campaign.Status.PAUSED,
+)
+SEND_TEMPLATE = "send_template"
 
 
 @dataclass(frozen=True)
@@ -345,9 +366,9 @@ def whatsapp_alerts(workspace, *, now: datetime) -> tuple[list[Alert], int]:
     return list(alerts.values()), len(connected)
 
 
-def campaign_alerts(workspace, user, *, now: datetime) -> list[Alert]:
+def campaign_alerts(workspace, *, now: datetime) -> list[Alert]:
     """Paused campaigns, running or paused ones hit by Meta's speed limit, and recently finished
-    ones with many failures that ``user`` hasn't opened since."""
+    ones with many failures (``workspace_alerts`` drops those the member has opened since)."""
     if not entitlements.has_feature(workspace, entitlements.CAMPAIGNS):
         return []
     Status = Campaign.Status
@@ -440,13 +461,174 @@ def campaign_alerts(workspace, user, *, now: datetime) -> list[Alert]:
                 seen_key=f"{CAMPAIGN_FAILURES_SEEN}:{row['id']}",
             )
         )
-    if candidates:
-        seen = set(
-            AlertSeen.objects.filter(
-                workspace=workspace, user=user, key__in=[alert.seen_key for alert in candidates]
-            ).values_list("key", flat=True)
+    # Filtered by what the member has seen in ``workspace_alerts``, with the template alerts.
+    return alerts + candidates
+
+
+def billing_alerts(workspace, *, now: datetime) -> list[Alert]:
+    """The trial not started, a plan that has ended, a failed auto-pay charge being retried, and a
+    trial or plan that ends soon without renewing by itself (billing-paid-trial.md)."""
+    status = entitlements.get_entitlements(workspace).status
+    Status = Subscription.Status
+    if status == Status.AWAITING_PAYMENT:
+        return [
+            Alert("trial_not_started", ATTENTION, "billing", setup=True, action_role=Role.OWNER)
+        ]
+    if status in entitlements.ACCESS_ENDED_STATUSES:
+        return [Alert("plan_ended", URGENT, "billing")]
+    subscription = (
+        Subscription.objects.filter(workspace=workspace)
+        .only(
+            "status",
+            "trial_ends_at",
+            "current_period_end",
+            "cancel_at_period_end",
+            "prepaid",
+            "payment_grace_ends_at",
         )
-        alerts.extend(alert for alert in candidates if alert.seen_key not in seen)
+        .first()
+    )
+    if subscription is None:
+        return []
+    soon = now + ENDING_SOON
+    if subscription.status == Status.PENDING and subscription.payment_grace_ends_at:
+        # Razorpay couldn't take the charge and retries it; access lasts until the deadline.
+        return [
+            Alert("autopay_failed", ATTENTION, "billing", since=subscription.payment_grace_ends_at)
+        ]
+    if subscription.status == Status.TRIALING:
+        ends = subscription.trial_ends_at
+        if ends and now < ends <= soon:
+            return [Alert("trial_ending", ATTENTION, "billing", since=ends)]
+        return []
+    ends = subscription.current_period_end
+    not_renewing = subscription.prepaid or subscription.cancel_at_period_end
+    if subscription.status == Status.ACTIVE and not_renewing and ends and now < ends <= soon:
+        return [Alert("plan_ending", ATTENTION, "billing", since=ends)]
+    return []
+
+
+def account_alerts(user) -> list[Alert]:
+    """The member's own email, not confirmed yet (some actions need it when the API requires it)."""
+    if getattr(user, "email_verified_at", None) is None:
+        return [
+            Alert("email_not_verified", ATTENTION, "account", setup=True, action_role=Role.VIEWER)
+        ]
+    return []
+
+
+def _template_ids_in(actions, ids: set[str]) -> set[str]:
+    """Template ids of ``send_template`` steps among ``actions`` (rule actions or flow nodes)."""
+    found = set()
+    for action in actions if isinstance(actions, list) else []:
+        if not isinstance(action, dict) or action.get("type") != SEND_TEMPLATE:
+            continue
+        template_id = str((action.get("config") or {}).get("template_id") or "")
+        if template_id in ids:
+            found.add(template_id)
+    return found
+
+
+def template_alerts(workspace, *, now: datetime) -> list[Alert]:
+    """Templates Meta paused or disabled that a campaign, an active automation rule or an active
+    flow still sends, and templates Meta rejected recently (until the member opens them)."""
+    TStatus = MessageTemplate.Status
+    rows = list(
+        MessageTemplate.objects.filter(workspace=workspace)
+        .filter(
+            Q(status__in=(TStatus.PAUSED, TStatus.DISABLED))
+            | Q(status=TStatus.REJECTED, updated_at__gte=now - REJECTED_WINDOW)
+        )
+        .order_by("-updated_at")
+        .values("id", "name", "language", "status", "updated_at")[:MAX_TEMPLATES]
+    )
+    stopped = {str(row["id"]) for row in rows if row["status"] != TStatus.REJECTED}
+    used: dict[str, int] = {}
+    if stopped:
+        for template_id in Campaign.objects.filter(
+            workspace=workspace, template_id__in=stopped, status__in=CAMPAIGN_USING_STATUSES
+        ).values_list("template_id", flat=True):
+            used[str(template_id)] = used.get(str(template_id), 0) + 1
+        for actions in AutomationRule.objects.filter(
+            workspace=workspace, is_active=True
+        ).values_list("actions", flat=True):
+            for template_id in _template_ids_in(actions, stopped):
+                used[template_id] = used.get(template_id, 0) + 1
+        for graph in Flow.objects.filter(
+            workspace=workspace, status=Flow.Status.ACTIVE, published_version__isnull=False
+        ).values_list("published_version__graph", flat=True):
+            nodes = graph.get("nodes") if isinstance(graph, dict) else None
+            for template_id in _template_ids_in(nodes, stopped):
+                used[template_id] = used.get(template_id, 0) + 1
+
+    alerts = []
+    for row in rows:
+        template_id = str(row["id"])
+        subject = _subject("template", template_id, f"{row['name']} ({row['language']})")
+        if row["status"] == TStatus.REJECTED:
+            alerts.append(
+                Alert(
+                    "template_rejected",
+                    ATTENTION,
+                    "templates",
+                    subject,
+                    since=row["updated_at"],
+                    action_role=Role.VIEWER,
+                    seen_key=f"{TEMPLATE_REJECTED_SEEN}:{template_id}",
+                )
+            )
+        elif used.get(template_id):
+            kind = "template_disabled" if row["status"] == TStatus.DISABLED else "template_paused"
+            alerts.append(
+                Alert(
+                    kind,
+                    ATTENTION,
+                    "templates",
+                    subject,
+                    count=used[template_id],
+                    since=row["updated_at"],
+                )
+            )
+    return alerts
+
+
+def store_alerts(workspace) -> list[Alert]:
+    """The store's payment gateway keys rejected, or the Meta catalog connection broken: only what
+    UpChatz stores (``PaymentAccount.status``, ``MetaCatalog.status``). Needs ``commerce``."""
+    if not entitlements.has_feature(workspace, entitlements.COMMERCE):
+        return []
+    alerts = []
+    account = (
+        PaymentAccount.objects.filter(workspace=workspace, status=PaymentAccount.Status.INVALID)
+        .values("provider", "updated_at")
+        .first()
+    )
+    if account is not None:
+        alerts.append(
+            Alert(
+                "store_payment_invalid",
+                ATTENTION,
+                "store",
+                since=account["updated_at"],
+                code=account["provider"],
+            )
+        )
+    for catalog in MetaCatalog.objects.filter(
+        workspace=workspace,
+        status__in=(MetaCatalog.Status.PERMISSIONS_MISSING, MetaCatalog.Status.ERROR),
+    ).values("id", "catalog_name", "catalog_id", "status", "updated_at"):
+        alerts.append(
+            Alert(
+                "catalog_problem",
+                ATTENTION,
+                "catalog",
+                _subject(
+                    "catalog", catalog["id"], catalog["catalog_name"] or catalog["catalog_id"]
+                ),
+                code=catalog["status"],
+                since=catalog["updated_at"],
+            )
+        )
     return alerts
 
 
@@ -459,7 +641,23 @@ def workspace_alerts(workspace, user, *, now: datetime | None = None) -> dict:
     """Every active alert of ``workspace`` for ``user``, most important first."""
     now = now or timezone.now()
     whatsapp, account_count = whatsapp_alerts(workspace, now=now)
-    alerts = whatsapp + campaign_alerts(workspace, user, now=now)
+    alerts = (
+        whatsapp
+        + campaign_alerts(workspace, now=now)
+        + template_alerts(workspace, now=now)
+        + billing_alerts(workspace, now=now)
+        + store_alerts(workspace)
+        + account_alerts(user)
+    )
+    # Alerts that last until seen: one query for all of them.
+    seen_keys = [alert.seen_key for alert in alerts if alert.seen_key]
+    if seen_keys:
+        seen = set(
+            AlertSeen.objects.filter(workspace=workspace, user=user, key__in=seen_keys).values_list(
+                "key", flat=True
+            )
+        )
+        alerts = [alert for alert in alerts if alert.seen_key not in seen]
     alerts.sort(key=_sort_key)
     return {"alerts": alerts, "whatsapp_account_count": account_count}
 
