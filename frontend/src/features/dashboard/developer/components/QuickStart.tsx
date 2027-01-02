@@ -1,7 +1,7 @@
 import { sampleCurl } from '../../../../config/developerApi'
 import { helpUrl } from '../../../../config/site'
 import { SectionCard } from '../../settings/ui/SectionCard'
-import { API_GUIDE_PAGES } from './DeveloperFrame'
+import { API_GUIDE_PAGES } from './guidePages'
 
 const example = sampleCurl()
 

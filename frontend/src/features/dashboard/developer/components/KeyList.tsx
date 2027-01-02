@@ -7,7 +7,7 @@ import { useWorkspace } from '../../../../lib/workspace'
 import { actionErrorMessage } from '../../settings/ui/hooks'
 import { HelpLink } from '../../help/HelpLink'
 import { cancelApiKey, developerKeys, useApiKeys } from '../queries'
-import { API_GUIDE_PAGES } from './DeveloperFrame'
+import { API_GUIDE_PAGES } from './guidePages'
 import type { ApiKey } from '../types'
 
 export const CREATOR_LEFT_WARNING =

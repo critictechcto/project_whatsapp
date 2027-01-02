@@ -6,7 +6,7 @@ import { actionErrorMessage } from '../../settings/ui/hooks'
 import { SectionCard } from '../../settings/ui/SectionCard'
 import { HelpLink } from '../../help/HelpLink'
 import { developerKeys, updateDailyLimit, useApiSettings } from '../queries'
-import { API_GUIDE_PAGES } from './DeveloperFrame'
+import { API_GUIDE_PAGES } from './guidePages'
 
 const number = new Intl.NumberFormat('en-IN')
 
