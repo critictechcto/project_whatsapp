@@ -109,15 +109,18 @@ def test_recipients_filter_by_error_code(auth_client, campaign):
 def test_not_confirmed_recipients_are_counted_on_their_own(auth_client, campaign):
     fail(campaign, "network_unknown", 3)
     fail(campaign, "invalid_response", 1)
-    fail(campaign, "1", 2)
+    fail(campaign, "meta_unconfirmed", 2)  # Meta's code 1 on the send
     fail(campaign, "graph_error", 1)
     fail(campaign, "131026", 4)
     fail(campaign, "not_sent_connection", 2)  # never left UpChatz: not "Not confirmed"
+    fail(campaign, "1", 1)  # code 1 from a status webhook: Meta accepted it, then it failed
+    fail(campaign, "media_upload_failed", 1)
+    fail(campaign, "graph_refused", 1)
     fail(campaign, "network_unknown", 5, status=CampaignRecipient.Status.DELIVERED)  # not failed
 
     body = auth_client(Role.VIEWER).get(url(campaign)).json()
 
-    assert body["total_failed"] == 13
+    assert body["total_failed"] == 16
     assert body["total_unconfirmed"] == 7
     assert {"error_code": "network_unknown", "count": 3} in body["reasons"]
     assert {"error_code": "not_sent_connection", "count": 2} in body["reasons"]

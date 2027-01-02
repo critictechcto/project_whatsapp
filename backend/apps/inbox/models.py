@@ -141,12 +141,13 @@ class Message(TenantScopedModel):
 
     MEDIA_TYPES = frozenset({Type.IMAGE, Type.VIDEO, Type.AUDIO, Type.DOCUMENT, Type.STICKER})
     # Failed with no clear answer from Meta, so it may have arrived ("Not confirmed",
-    # docs/contracts/wave-2.md): never sent again by itself. ``network_unknown`` and
-    # ``invalid_response`` come from ``inbox.dispatch_message``, ``1`` is Meta's "Invalid request
-    # or possible server error", and ``graph_error`` is a Meta error without a code (before
-    # ``UnknownOutcomeError``, a 5xx page retried until it failed).
+    # docs/contracts/wave-2.md): never sent again by itself. ``network_unknown``,
+    # ``invalid_response`` and ``meta_unconfirmed`` (Meta's code 1 on the send) come from
+    # ``inbox.dispatch_message``, which never writes them for a message with a wamid;
+    # ``graph_error`` is an older Meta error without a code (before ``UnknownOutcomeError``, a 5xx
+    # page retried until it failed). A code 1 from a status webhook stays "1": a plain failure.
     NOT_CONFIRMED_ERROR_CODES = frozenset(
-        {"network_unknown", "invalid_response", "graph_error", "1"}
+        {"network_unknown", "invalid_response", "meta_unconfirmed", "graph_error"}
     )
 
     conversation = models.ForeignKey(

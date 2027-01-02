@@ -8,17 +8,24 @@ from apps.inbox import sending
 from apps.inbox.factories import MediaAssetFactory, MessageFactory
 from apps.inbox.models import Message
 from apps.inbox.tasks import (
+    GRAPH_REFUSED,
     INVALID_RESPONSE,
     MAX_SEND_RETRIES,
+    MEDIA_UPLOAD_FAILED,
+    META_UNCONFIRMED,
     NETWORK_UNKNOWN,
     NOT_SENT_CONNECTION,
+    NOT_SENT_ERROR,
     dispatch_message,
     download_media,
 )
 from apps.whatsapp.client import override_client
 from apps.whatsapp.client.errors import (
+    GraphAPIError,
     NetworkError,
     NeverSentError,
+    RateLimitedError,
+    TokenInvalidError,
     UnknownOutcomeError,
     error_from_response,
 )
@@ -73,7 +80,7 @@ def assert_not_confirmed(message, code):
         (error_from_response(500, {"error": {"message": "no code"}}), NETWORK_UNKNOWN),
         (NetworkError("Read timed out"), NETWORK_UNKNOWN),
         (UnknownOutcomeError("no id", http_status=200), INVALID_RESPONSE),
-        (meta_error(500, 1), "1"),
+        (meta_error(500, 1), "meta_unconfirmed"),
     ],
 )
 def test_no_clear_answer_is_not_confirmed_and_not_resent(
@@ -292,3 +299,147 @@ def test_a_media_download_with_no_clear_answer_is_retried(conversation, fake_gra
     message.refresh_from_db()
     assert message.file
     assert len(fake_graph.calls_to("get_media")) == 2
+
+
+# --- Definite failures are not "Not confirmed" -------------------------------------------------
+
+
+def test_a_code_1_status_webhook_after_sending_stays_a_plain_failure(conversation, fake_graph):
+    from apps.inbox import receivers
+    from common.events import MessageStatus, MetaError
+
+    message = queue_text(conversation)
+    run(message)
+    message.refresh_from_db()
+    assert message.wamid
+    error = MetaError(code=1, title="Unknown error", message="Possible server error")
+    event = MessageStatus(
+        workspace_id=message.workspace_id,
+        waba_id=conversation.phone_number.waba.waba_id,
+        phone_number_id=conversation.phone_number.phone_number_id,
+        wamid=message.wamid,
+        recipient_wa_id=conversation.contact.wa_id,
+        status="failed",
+        timestamp=message.sent_at,
+        errors=(error,),
+    )
+
+    receivers.on_message_status(sender=None, event=event)
+
+    message.refresh_from_db()
+    assert (message.status, message.error_code) == (Message.Status.FAILED, "1")
+    assert "1" not in Message.NOT_CONFIRMED_ERROR_CODES
+    assert META_UNCONFIRMED in Message.NOT_CONFIRMED_ERROR_CODES
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (GraphAPIError("Forbidden", http_status=403), GRAPH_REFUSED),
+        (RateLimitedError("Too many requests", http_status=429), GRAPH_REFUSED),
+        (
+            TokenInvalidError("No access token is configured for this Graph API call."),
+            NOT_SENT_ERROR,
+        ),
+    ],
+)
+def test_a_refusal_without_a_code_is_a_definite_failure(conversation, fake_graph, error, code):
+    message = queue_text(conversation)
+    fake_graph.fail("send_message", error, times=2)
+
+    run(message, retries=MAX_SEND_RETRIES - 1)
+
+    message.refresh_from_db()
+    assert (message.status, message.error_code) == (Message.Status.FAILED, code)
+    assert code not in Message.NOT_CONFIRMED_ERROR_CODES
+
+
+def queue_media(workspace, conversation):
+    return sending.send_message(
+        workspace=workspace,
+        contact=conversation.contact,
+        content=sending.MediaContent(MediaAssetFactory(workspace=workspace)),
+        source=Message.Source.INBOX,
+        dispatch=False,
+    )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [unknown_5xx(), NetworkError("Read timed out"), meta_error(500, 1)],
+)
+def test_an_upload_with_no_clear_answer_fails_as_media_upload_failed(
+    workspace, conversation, fake_graph, error
+):
+    message = queue_media(workspace, conversation)
+    fake_graph.fail("upload_media", error, times=2)
+
+    run(message, retries=MAX_SEND_RETRIES - 1)
+
+    message.refresh_from_db()
+    assert (message.status, message.error_code) == (Message.Status.FAILED, MEDIA_UPLOAD_FAILED)
+    assert MEDIA_UPLOAD_FAILED not in Message.NOT_CONFIRMED_ERROR_CODES
+    assert fake_graph.calls_to("send_message") == []
+
+
+def test_an_upload_refused_with_a_meta_code_keeps_the_code(workspace, conversation, fake_graph):
+    message = queue_media(workspace, conversation)
+    fake_graph.fail("upload_media", meta_error(400, 131053))
+
+    run(message)
+
+    message.refresh_from_db()
+    assert (message.status, message.error_code) == (Message.Status.FAILED, "131053")
+
+
+def test_an_upload_that_never_left_fails_as_not_sent_connection(
+    workspace, conversation, fake_graph
+):
+    message = queue_media(workspace, conversation)
+    fake_graph.fail("upload_media", NeverSentError("Connection refused"), times=2)
+
+    run(message, retries=MAX_SEND_RETRIES - 1)
+
+    message.refresh_from_db()
+    assert (message.status, message.error_code) == (Message.Status.FAILED, NOT_SENT_CONNECTION)
+
+
+# --- Failures after the claim, before any request ----------------------------------------------
+
+
+def test_an_account_disconnected_after_the_checks_fails_instead_of_staying_sending(
+    conversation, fake_graph, monkeypatch
+):
+    from apps.whatsapp.models import WhatsAppBusinessAccount
+
+    message = queue_text(conversation)
+    WhatsAppBusinessAccount.objects.filter(pk=conversation.phone_number.waba_id).update(
+        status=WhatsAppBusinessAccount.Status.DISCONNECTED
+    )
+    # Disconnected between the dispatch checks and building the client.
+    monkeypatch.setattr(sending, "check_dispatch_policy", lambda message: None)
+
+    run(message)
+
+    message.refresh_from_db()
+    assert (message.status, message.error_code) == (Message.Status.FAILED, "whatsapp_not_connected")
+    assert fake_graph.calls_to("send_message") == []
+
+
+def test_an_unreadable_stored_file_fails_as_media_unavailable(
+    workspace, conversation, fake_graph, monkeypatch
+):
+    message = queue_media(workspace, conversation)
+
+    class StorageDown(Exception):
+        pass
+
+    def broken_open(*args, **kwargs):
+        raise StorageDown("S3 said no")
+
+    monkeypatch.setattr(type(message.media_asset.file.storage), "open", broken_open)
+
+    run(message)
+
+    message.refresh_from_db()
+    assert (message.status, message.error_code) == (Message.Status.FAILED, "media_unavailable")

@@ -15,9 +15,11 @@ from apps.orders.models import Order, OrderEvent
 from apps.tenants.models import Workspace
 from apps.whatsapp.client.errors import (
     GraphAPIError,
+    NetworkError,
     NeverSentError,
     OutsideWindowError,
     RecipientUnavailableError,
+    UnknownOutcomeError,
 )
 from common import realtime
 from common.events import OrderStatusChanged
@@ -157,9 +159,9 @@ def _send(client, wa_id: str, outbound: Outbound, *, use_template: bool):
 
 def _record_failure(message: AlertMessage, exc: GraphAPIError, *, final: bool) -> Delivery:
     message.error_code = _error_code(exc)
-    message.error_message = str(exc.message or exc)[:ERROR_MESSAGE_MAX_LENGTH]
+    message.error_message = _error_text(exc)[:ERROR_MESSAGE_MAX_LENGTH]
     fields = ["error_code", "error_message", "updated_at"]
-    if final or not exc.retryable:
+    if final or not exc.retryable or outcome_unknown(exc):
         message.status = AlertMessage.Status.FAILED
         fields.append("status")
     message.save(update_fields=fields)
@@ -174,6 +176,14 @@ def _record_failure(message: AlertMessage, exc: GraphAPIError, *, final: bool) -
 # fails with this code once the retries run out. Unlike inbox and campaign messages, seller alerts
 # also keep retrying Meta's code 1 on purpose: a missed order alert is worse than a duplicate one.
 NOT_SENT_CONNECTION = "not_sent_connection"
+# No clear answer from Meta (a timeout or dropped connection after the request started, a 5xx
+# page, a success without a message id): Meta may have sent the alert, so it fails at once with
+# this code and is never sent again by itself, whatever ``final`` says.
+NETWORK_UNKNOWN = "network_unknown"
+VERIFICATION_NOT_CONFIRMED = (
+    "Meta didn't confirm the confirmation message, so it may have arrived. Ask them to check "
+    "WhatsApp before you send it again; you can send it again in 5 minutes."
+)
 
 
 def never_sent(exc: GraphAPIError) -> bool:
@@ -181,10 +191,24 @@ def never_sent(exc: GraphAPIError) -> bool:
     return isinstance(exc, NeverSentError)
 
 
+def outcome_unknown(exc: GraphAPIError) -> bool:
+    """Whether Meta may have accepted the message despite ``exc`` (no clear answer). A code Meta
+    returned (including 1) or a request that never left is a clear answer."""
+    return not never_sent(exc) and isinstance(exc, NetworkError | UnknownOutcomeError)
+
+
 def _error_code(exc: GraphAPIError) -> str:
     if never_sent(exc):
         return NOT_SENT_CONNECTION
+    if outcome_unknown(exc):
+        return NETWORK_UNKNOWN
     return str(exc.code if exc.code is not None else type(exc).__name__)[:64]
+
+
+def _error_text(exc: GraphAPIError) -> str:
+    if outcome_unknown(exc):
+        return f"No clear answer from Meta; delivery is unknown. {exc}"
+    return str(exc.message or exc)
 
 
 # --- Recipients ---------------------------------------------------------------------------------
@@ -255,8 +279,9 @@ def create_recipient(
 def send_verification(recipient: AlertRecipient) -> Delivery:
     outbound = content.verification(recipient.pk, store_name(recipient.workspace))
     delivery = deliver(recipient, outbound)
-    if delivery.error is not None:
-        # Not throttled: nothing reached the phone.
+    if delivery.error is not None and not outcome_unknown(delivery.error):
+        # Not throttled: nothing reached the phone. With no clear answer it may have, so the
+        # resend cooldown stays.
         AlertRecipient.objects.filter(pk=recipient.pk).update(verification_sent_at=None)
         recipient.verification_sent_at = None
     return delivery
@@ -279,6 +304,8 @@ def resend_verification(recipient: AlertRecipient) -> AlertRecipient:
         recipient.save(update_fields=["verification_sent_at", "updated_at"])
     delivery = send_verification(recipient)
     if delivery.error is not None:
+        if outcome_unknown(delivery.error):
+            raise UpstreamUnavailable(VERIFICATION_NOT_CONFIRMED)
         if delivery.error.retryable:
             raise UpstreamUnavailable()
         raise _verification_error(delivery.error)

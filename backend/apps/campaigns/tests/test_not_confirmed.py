@@ -55,7 +55,7 @@ def test_code_1_fails_the_recipient_as_not_confirmed(queued, fake_graph, commit)
         run(recipient.message)
 
     recipient.refresh_from_db()
-    assert (recipient.status, recipient.error_code) == ("failed", "1")
+    assert (recipient.status, recipient.error_code) == ("failed", "meta_unconfirmed")
     assert services.failure_reasons(campaign)["total_unconfirmed"] == 1
     assert len(fake_graph.calls_to("send_message")) == 1
 

@@ -207,7 +207,8 @@ class CampaignFailureReasonsSerializer(serializers.Serializer):
         help_text=(
             "Of ``total_failed``, the recipients whose message is not confirmed: Meta gave no "
             "clear answer, so it may have arrived (error codes network_unknown, invalid_response, "
-            "graph_error and 1). Never sent again by itself."
+            "meta_unconfirmed and graph_error; never set on a message with a wamid). Never sent "
+            "again by itself."
         ),
     )
     reasons = CampaignFailureReasonSerializer(many=True, read_only=True)

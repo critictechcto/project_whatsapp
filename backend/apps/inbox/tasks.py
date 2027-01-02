@@ -29,18 +29,30 @@ Status = Message.Status
 MAX_SEND_RETRIES = 3
 SEND_RETRY_COUNTDOWNS = (5, 30, 120)
 MAX_MEDIA_RETRIES = 5
-# "Not confirmed" (docs/contracts/wave-2.md, "Not confirmed"): Meta may have accepted the send,
-# so it is never sent again by itself. ``network_unknown``: no answer, or a 5xx without a Graph
-# error code; ``invalid_response``: a success without a message id; Meta's code 1.
+# "Not confirmed" (wave-2.md "Not confirmed", ``Message.NOT_CONFIRMED_ERROR_CODES``):
+# Meta may have accepted the send, so it is never sent again by itself. ``network_unknown``: no
+# answer, or a 5xx without a Graph error code; ``invalid_response``: a success without a message
+# id; ``meta_unconfirmed``: Meta answered the send with a code in ``UNCLEAR_META_CODES``.
 NETWORK_UNKNOWN = "network_unknown"
 MEDIA_UNAVAILABLE = "media_unavailable"
 INVALID_RESPONSE = "invalid_response"
+META_UNCONFIRMED = "meta_unconfirmed"
 # Meta error codes after which a send is "Not confirmed" instead of retried. Code 1 reads
 # "Invalid request or possible server error." in Meta's error code reference (checked 2 January
 # 2027), which doesn't say the message wasn't accepted. 131000, 2, 131016 and 133004 stay retried.
+# Stored as ``meta_unconfirmed`` (Meta's code stays in the error text), so a code 1 that a status
+# webhook reports later, for a message Meta did accept, stays a plain failure with code 1.
 UNCLEAR_META_CODES = frozenset({1})
-# The request never left UpChatz (``NeverSentError``): retried, then failed with this code.
+# Failed, but nothing reached Meta or Meta refused it, so it is safe to send again:
+# ``not_sent_connection``: the request never left UpChatz (``NeverSentError``), after the retries;
+# ``graph_refused``: Meta answered 4xx or 429 without an error code (a refusal);
+# ``not_sent_error``: a Graph error raised before any request (no HTTP status, no code);
+# ``media_upload_failed``: the message's file or header file couldn't be uploaded without a clear
+# code (an unclear upload answer only means the file may be on Meta; the message wasn't sent).
 NOT_SENT_CONNECTION = "not_sent_connection"
+GRAPH_REFUSED = "graph_refused"
+NOT_SENT_ERROR = "not_sent_error"
+MEDIA_UPLOAD_FAILED = "media_upload_failed"
 # Meta keeps uploaded media for 30 days; re-upload a little earlier.
 MEDIA_REUSE_MAX_AGE = timedelta(days=25)
 STUCK_SENDING_AFTER = timedelta(minutes=15)
@@ -81,7 +93,14 @@ def _fail(message: Message, code: str, detail: str) -> bool:
 def _graph_error_code(exc: GraphAPIError) -> str:
     if isinstance(exc, NeverSentError):
         return NOT_SENT_CONNECTION
-    return str(exc.code) if exc.code is not None else "graph_error"
+    if exc.code is not None:
+        return str(exc.code)
+    status = exc.http_status
+    if status is None:
+        return NOT_SENT_ERROR
+    if 400 <= status < 500:
+        return GRAPH_REFUSED
+    return "graph_error"
 
 
 def _outcome_unknown(error: GraphAPIError) -> bool:
@@ -93,10 +112,11 @@ def _outcome_unknown(error: GraphAPIError) -> bool:
 
 
 def _unknown_code(error: GraphAPIError) -> str:
-    """The "Not confirmed" code of ``error``: Meta's own code when it gave one, else whether Meta
-    answered with a success (``invalid_response``) or not at all (``network_unknown``)."""
+    """The "Not confirmed" code of ``error``: ``meta_unconfirmed`` when Meta gave an unclear code,
+    else whether Meta answered with a success (``invalid_response``) or not at all
+    (``network_unknown``)."""
     if error.code is not None:
-        return str(error.code)
+        return META_UNCONFIRMED
     status = error.http_status
     if isinstance(error, UnknownOutcomeError) and status is not None and 200 <= status < 300:
         return INVALID_RESPONSE
@@ -111,6 +131,23 @@ def _retry_or_fail(task, message: Message, exc: GraphAPIError) -> str:
         raise task.retry(exc=exc, countdown=countdown)
     _fail(message, _graph_error_code(exc), exc.message or type(exc).__name__)
     return Status.FAILED
+
+
+def _upload_retry_or_fail(task, message: Message, exc: GraphAPIError) -> str:
+    """A media or header file upload failed before the message was sent. Retried like a send
+    error (``_retry_or_fail``); once the retries run out, an upload with no clear code fails with
+    ``media_upload_failed``, never a "Not confirmed" code: the message itself never left."""
+    unclear = not isinstance(exc, NeverSentError) and (
+        exc.code is None or exc.code in UNCLEAR_META_CODES
+    )
+    if unclear and not (exc.retryable and task.request.retries < task.max_retries):
+        _fail(
+            message,
+            MEDIA_UPLOAD_FAILED,
+            f"The file couldn't be uploaded to Meta, so the message wasn't sent. {exc}",
+        )
+        return Status.FAILED
+    return _retry_or_fail(task, message, exc)
 
 
 @shared_task(bind=True, name="inbox.dispatch_message", max_retries=MAX_SEND_RETRIES)
@@ -140,7 +177,11 @@ def dispatch_message(self, message_id: str) -> str | None:
         dispatch_message.apply_async(args=[message_id], countdown=wait)
         return Status.QUEUED
 
-    client = template_services.client_for(phone.waba)
+    try:
+        client = template_services.client_for(phone.waba)
+    except template_services.WabaNotConnected as exc:
+        _fail(message, exc.default_code, "The WhatsApp account isn't connected; nothing was sent.")
+        return Status.FAILED
     body = copy.deepcopy(message.payload)
     body["to"] = message.conversation.contact.wa_id
 
@@ -151,7 +192,7 @@ def dispatch_message(self, message_id: str) -> str | None:
             _fail(message, MEDIA_UNAVAILABLE, str(exc))
             return Status.FAILED
         except GraphAPIError as exc:  # nothing was sent yet, so network errors are retryable
-            return _retry_or_fail(self, message, exc)
+            return _upload_retry_or_fail(self, message, exc)
         body.setdefault(message.type, {})["id"] = media_id
     elif message.type == Message.Type.TEMPLATE and sending.has_pending_header_media(body):
         # The template's header file: uploaded once per sending number, then reused.
@@ -161,7 +202,7 @@ def dispatch_message(self, message_id: str) -> str | None:
             _fail(message, MEDIA_UNAVAILABLE, f"The header file can't be sent: {exc}")
             return Status.FAILED
         except GraphAPIError as exc:
-            return _retry_or_fail(self, message, exc)
+            return _upload_retry_or_fail(self, message, exc)
         sending.fill_header_media_id(body, media_id)
 
     blocked, error, response = _send_unless_access_ended(message, client, phone, body)
@@ -296,7 +337,8 @@ def _meta_media_id(asset: MediaAsset | None, phone_number_id: str, client) -> st
         try:
             with locked.file.open("rb") as handle:
                 content = handle.read()
-        except OSError as exc:
+        except Exception as exc:  # OSError locally, botocore errors on Spaces: nothing was sent
+            logger.warning("Media file %s could not be read: %s", locked.pk, type(exc).__name__)
             raise MediaUnavailable("The media file could not be read.") from exc
         response = client.upload_media(
             phone_number_id,
