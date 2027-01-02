@@ -357,9 +357,11 @@ def test_setup_never_starts_the_watchdog_in_a_worker(scheduler, watchdog_on, mon
     with caplog.at_level(logging.INFO, logger="common.beat_watchdog"):
         scheduler.setup_schedule()
     assert not beat_watchdog.is_running()
-    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(warnings) == 1
-    assert "enabled but not running (beat runs inside a worker)" in warnings[0].getMessage()
+    # Inside a worker the watchdog is meant to stay off: one info line, no warning.
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    infos = [r.getMessage() for r in caplog.records if r.name == "common.beat_watchdog"]
+    assert len(infos) == 1
+    assert "enabled but not running (beat runs inside a worker)" in infos[0]
 
 
 # --- saving run times -----------------------------------------------------------------------
