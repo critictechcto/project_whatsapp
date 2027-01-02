@@ -505,6 +505,32 @@ def test_campaign_alerts_need_the_campaigns_feature(client, phone, monkeypatch):
     assert kinds(get_alerts(client)) == []
 
 
+def test_seen_needs_a_campaign_of_this_workspace(client, phone, other_workspace):
+    theirs = finished(PhoneNumberFactory(waba__workspace=other_workspace))
+    for key in (
+        f"campaign_failures:{theirs.pk}",
+        "campaign_failures:6b0e2c4a-8d1f-4e3b-9a5c-000000000000",
+    ):
+        response = client.post(url("alerts/seen"), {"key": key}, format="json")
+        assert response.status_code == 400, key
+    assert not AlertSeen.objects.exists()
+
+
+def test_the_workspace_part_is_cached_and_seen_stays_per_member(
+    client, auth_client, phone, settings
+):
+    settings.ANALYTICS_ALERTS_CACHE_SECONDS = 30
+    done = finished(phone)
+    assert "campaign_failures" in kinds(get_alerts(client))
+
+    PhoneNumber.objects.filter(pk=phone.pk).update(quality_rating="RED")
+    assert "quality_low" not in kinds(get_alerts(client))  # served from the cache
+
+    client.post(url("alerts/seen"), {"key": f"campaign_failures:{done.pk}"}, format="json")
+    assert "campaign_failures" not in kinds(get_alerts(client))  # seen is read every time
+    assert "campaign_failures" in kinds(get_alerts(auth_client(Role.VIEWER)))
+
+
 def test_seen_needs_a_known_key(client):
     for key in ("", "meta_payment:abc", "campaign_failures:", "campaign_failures:x y", "x" * 200):
         response = client.post(url("alerts/seen"), {"key": key}, format="json")

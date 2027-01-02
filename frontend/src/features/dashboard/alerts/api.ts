@@ -35,7 +35,7 @@ export function useWorkspaceAlerts() {
 
 /**
  * Refetches alerts when something that changes them happens: a campaign pauses or finishes, or a
- * message fails (Meta's payment or account problems show up as failed messages). Mounted once, in
+ * message fails (the API caches the workspace's alerts for 30 seconds) (Meta's payment or account problems show up as failed messages). Mounted once, in
  * the shell.
  */
 export function useAlertsRefresh() {
@@ -61,8 +61,9 @@ export function useAlertsRefresh() {
   useRealtimeEvent('campaign.progress', ({ status }) => {
     if (status !== 'running') refresh()
   })
+  // Only failures can raise an alert; a cleared one shows on the next minute's refetch.
   useRealtimeEvent('message.status', ({ status }) => {
-    if (status === 'failed' || status === 'sent') refresh()
+    if (status === 'failed') refresh()
   })
 }
 

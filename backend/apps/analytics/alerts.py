@@ -17,10 +17,13 @@ number or account (:func:`unresolved_failures`).
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from django.conf import settings
+from django.core.cache import cache
 from django.db.models import Count, F, Max, Q
 from django.utils import timezone
 
@@ -706,9 +709,12 @@ def _sort_key(alert: Alert):
     return (LEVEL_ORDER[alert.level], KIND_ORDER[alert.kind], -since, alert.key)
 
 
-def workspace_alerts(workspace, user, *, now: datetime | None = None) -> dict:
-    """Every active alert of ``workspace`` for ``user``, most important first."""
-    now = now or timezone.now()
+# The workspace's own alerts (not the member's email or seen state) are cached this long, like
+# the other analytics reports. ``ANALYTICS_ALERTS_CACHE_SECONDS`` overrides it (0 turns it off).
+CACHE_SECONDS = 30
+
+
+def _workspace_part(workspace, *, now: datetime) -> tuple[list[Alert], int]:
     whatsapp, account_count = whatsapp_alerts(workspace, now=now)
     alerts = (
         whatsapp
@@ -716,8 +722,22 @@ def workspace_alerts(workspace, user, *, now: datetime | None = None) -> dict:
         + template_alerts(workspace, now=now)
         + billing_alerts(workspace, now=now)
         + store_alerts(workspace)
-        + account_alerts(user)
     )
+    return alerts, account_count
+
+
+def workspace_alerts(workspace, user, *, now: datetime | None = None) -> dict:
+    """Every active alert of ``workspace`` for ``user``, most important first."""
+    now = now or timezone.now()
+    seconds = getattr(settings, "ANALYTICS_ALERTS_CACHE_SECONDS", CACHE_SECONDS)
+    key = f"analytics:v1:{workspace.pk}:alerts"
+    cached = cache.get(key) if seconds > 0 else None
+    if cached is None:
+        cached = _workspace_part(workspace, now=now)
+        if seconds > 0:
+            cache.set(key, cached, seconds)
+    shared, account_count = cached
+    alerts = [*shared, *account_alerts(user)]
     # Alerts that last until seen: one query for all of them.
     seen_keys = [alert.seen_key for alert in alerts if alert.seen_key]
     if seen_keys:
@@ -731,10 +751,30 @@ def workspace_alerts(workspace, user, *, now: datetime | None = None) -> dict:
     return {"alerts": alerts, "whatsapp_account_count": account_count}
 
 
-def is_seen_key(value: str) -> bool:
+def _seen_subject(value: str):
+    """``(prefix, uuid)`` of a ``seen_key``, or None when it isn't one."""
     prefix, _, rest = value.partition(":")
-    return prefix in SEEN_PREFIXES and 0 < len(rest) <= 64 and rest.replace("-", "").isalnum()
+    if prefix not in SEEN_PREFIXES:
+        return None
+    try:
+        return prefix, uuid.UUID(rest)
+    except ValueError:
+        return None
 
 
-def mark_seen(workspace, user, key: str) -> None:
-    AlertSeen.objects.get_or_create(workspace=workspace, user=user, key=key)
+def is_seen_key(value: str) -> bool:
+    return _seen_subject(value) is not None
+
+
+def mark_seen(workspace, user, key: str) -> bool:
+    """Records that ``user`` opened the alert's page. False (nothing stored) unless the campaign or
+    template it names is in ``workspace``, so the table only holds real subjects."""
+    parsed = _seen_subject(key)
+    if parsed is None:
+        return False
+    prefix, pk = parsed
+    model = Campaign if prefix == CAMPAIGN_FAILURES_SEEN else MessageTemplate
+    if not model.objects.filter(workspace=workspace, pk=pk).exists():
+        return False
+    AlertSeen.objects.get_or_create(workspace=workspace, user=user, key=f"{prefix}:{pk}")
+    return True

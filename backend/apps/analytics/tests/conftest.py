@@ -51,3 +51,9 @@ def _verified_emails():
     post_save.connect(confirm, sender=user_model, weak=False, dispatch_uid="analytics-tests-verify")
     yield
     post_save.disconnect(sender=user_model, dispatch_uid="analytics-tests-verify")
+
+
+@pytest.fixture(autouse=True)
+def _alerts_uncached(settings):
+    """The alert tests change data between requests; ``test_alerts`` checks the cache itself."""
+    settings.ANALYTICS_ALERTS_CACHE_SECONDS = 0

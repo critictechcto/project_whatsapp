@@ -261,9 +261,8 @@ class AlertSeenView(AnalyticsView):
         body = AlertSeenSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         key = body.validated_data["key"]
-        if not alerts.is_seen_key(key):
+        if not alerts.mark_seen(self.workspace, request.user, key):
             raise serializers.ValidationError({"key": ["Use the seen_key of an alert."]})
-        alerts.mark_seen(self.workspace, request.user, key)
         return Response(status=204)
 
 
