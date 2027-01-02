@@ -1,9 +1,8 @@
 import { ChevronRight } from 'lucide-react'
-import { useEffect, useId, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { helpHref, site } from '../../../config/site'
 import { cn } from '../../../lib/cn'
-import { usePrefersReducedMotion } from '../../../lib/motion'
-import { childGuides, guideBySlug, guideLabel, helpTopics, mainGuidesInTopic, type HelpGuide, type HelpTopic } from '../registry'
+import { childGuides, guideBySlug, guideLabel, helpTopics, mainGuidesInTopic, type HelpGuide, type HelpTopic, type TopicId } from '../registry'
 import { isTopicOpen, setTopicOpen, subscribeTopicMenu, topicMenuServerSnapshot, topicMenuSnapshot } from './topicMenuState'
 
 type MenuVariant = 'sidebar' | 'panel'
@@ -34,15 +33,28 @@ export function TopicMenu({ currentSlug, home = false, variant = 'sidebar' }: To
   const guide = currentSlug ? guideBySlug(currentSlug) : undefined
   const current = guide ? { slug: guide.slug, topic: guide.topic } : undefined
   const menu = useSyncExternalStore(subscribeTopicMenu, topicMenuSnapshot, topicMenuServerSnapshot)
-  const reducedMotion = usePrefersReducedMotion()
   const foldable = !home && current !== undefined
 
-  // The phone menu opens scrolled to the current page, so the reader sees where they are.
-  useEffect(() => {
+  // The phone menu opens scrolled to the current page, before it paints, so the reader sees where they
+  // are. When the reader closed that page's section, it scrolls to the section's heading instead.
+  useLayoutEffect(() => {
     if (variant !== 'panel') return
     const link = nav.current?.querySelector<HTMLElement>('[aria-current="page"]')
-    link?.scrollIntoView?.({ block: 'nearest' })
+    const target = link?.closest('details:not([open])')?.querySelector<HTMLElement>('summary') ?? link
+    target?.scrollIntoView?.({ block: 'nearest' })
   }, [variant])
+
+  // A tap on a summary before hydration opens or closes the section with no React listener to hear it.
+  // After hydration, each section that differs from what was rendered (`data-open`) is kept as the
+  // reader's choice.
+  useEffect(() => {
+    const here = currentSlug ? guideBySlug(currentSlug) : undefined
+    for (const details of nav.current?.querySelectorAll<HTMLDetailsElement>('details[data-topic]') ?? []) {
+      if (details.open !== (details.dataset.open === 'true')) {
+        setTopicOpen(details.dataset.topic as TopicId, details.open, here && { slug: here.slug, topic: here.topic })
+      }
+    }
+  }, [currentSlug])
 
   return (
     <nav ref={nav} aria-label="Help topics" className="text-[14.5px] touch:text-[15.5px]">
@@ -56,7 +68,8 @@ export function TopicMenu({ currentSlug, home = false, variant = 'sidebar' }: To
       <ul className={cn(foldable ? 'mt-3 space-y-1' : 'mt-5 space-y-6')}>
         {helpTopics.map((topic) => {
           const headingId = `${id}-${topic.id}`
-          const list = <TopicGuides topic={topic} headingId={headingId} currentSlug={currentSlug} variant={variant} />
+          // The unfolded home menu leaves out the pages of split guides: each main page lists its own.
+          const list = <TopicGuides topic={topic} headingId={headingId} currentSlug={currentSlug} variant={variant} showPages={foldable} />
           if (!foldable) {
             return (
               <li key={topic.id}>
@@ -71,12 +84,12 @@ export function TopicMenu({ currentSlug, home = false, variant = 'sidebar' }: To
           return (
             <li key={topic.id}>
               <TopicSection
+                topic={topic.id}
                 title={topic.title}
                 headingId={headingId}
                 open={open}
                 // A closed section holding the current page is marked, so the page is never "nowhere".
                 marked={topic.id === current?.topic && !open}
-                reducedMotion={reducedMotion}
                 variant={variant}
                 onToggle={(next) => {
                   // The toggle event also fires when React sets `open` itself: only a change made in the
@@ -95,26 +108,32 @@ export function TopicMenu({ currentSlug, home = false, variant = 'sidebar' }: To
 }
 
 function TopicSection({
+  topic,
   title,
   headingId,
   open,
   marked,
-  reducedMotion,
   variant,
   onToggle,
   children,
 }: {
+  topic: TopicId
   title: string
   headingId: string
   open: boolean
   marked: boolean
-  reducedMotion: boolean
   variant: MenuVariant
   onToggle: (open: boolean) => void
   children: ReactNode
 }) {
   return (
-    <details open={open} onToggle={(event) => onToggle(event.currentTarget.open)} className="group/topic" data-topic-section="">
+    <details
+      open={open}
+      onToggle={(event) => onToggle(event.currentTarget.open)}
+      className="group/topic"
+      data-topic={topic}
+      data-open={open ? 'true' : 'false'}
+    >
       <summary
         className={cn(
           '-mx-2 flex cursor-pointer list-none items-center gap-2 rounded-md px-2 py-1 font-semibold text-ink [&::-webkit-details-marker]:hidden',
@@ -127,10 +146,7 @@ function TopicSection({
         </span>
         <ChevronRight
           aria-hidden="true"
-          className={cn(
-            'size-4 shrink-0 text-muted group-open/topic:rotate-90',
-            !reducedMotion && 'motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out',
-          )}
+          className="size-4 shrink-0 text-muted group-open/topic:rotate-90 motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out"
         />
       </summary>
       <div className="mb-3 mt-1">{children}</div>
@@ -143,16 +159,18 @@ function TopicGuides({
   headingId,
   currentSlug,
   variant,
+  showPages,
 }: {
   topic: HelpTopic
   headingId: string
   currentSlug?: string
   variant: MenuVariant
+  showPages: boolean
 }) {
   return (
     <ul aria-labelledby={headingId} className="border-l border-line">
       {mainGuidesInTopic(topic.id).map((guide) => {
-        const pages = childGuides(guide.slug)
+        const pages = showPages ? childGuides(guide.slug) : []
         return (
           <li key={guide.slug}>
             <MenuLink guide={guide} current={guide.slug === currentSlug} variant={variant} />

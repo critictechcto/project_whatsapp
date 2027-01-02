@@ -196,22 +196,23 @@ describe('help centre prerender', () => {
     expect(menu.querySelector('[aria-current="page"]')).toHaveAttribute('href', helpHref('api-error-codes'))
   })
 
-  it('hydrates a help page without mismatches when the reader opened sections earlier, then applies them', async () => {
+  /**
+   * Prerenders a help page, lets `before` change the markup as the reader might before the scripts
+   * run, then hydrates it. Returns console errors (hydration warnings) and recoverable errors apart.
+   */
+  async function hydrateHelpPage(path: string, before: (page: HTMLElement) => void = () => {}) {
     mockReducedMotion(false)
-    const path = `${base}help/api-send-message/`
     const markup = await render(path)
-    resetTopicMenuState()
-    window.sessionStorage.setItem(HELP_MENU_STORAGE_KEY, JSON.stringify({ 'get-started': true, payments: true, 'developer-api': false }))
-
     container = document.createElement('div')
     container.innerHTML = markup
     document.body.append(container)
     const heading = container.querySelector('h1')
-    expect(openSections(container)).toEqual(['Developer API'])
+    before(container)
 
-    const errors: unknown[] = []
+    const warnings: unknown[] = []
+    const recoverable: unknown[] = []
     const consoleError = vi.spyOn(console, 'error').mockImplementation((...args) => {
-      if (!String(args[0]).startsWith('Detected multiple renderers concurrently rendering the same context provider')) errors.push(args)
+      if (!String(args[0]).startsWith('Detected multiple renderers concurrently rendering the same context provider')) warnings.push(args)
     })
     try {
       await act(async () => {
@@ -220,23 +221,60 @@ describe('help centre prerender', () => {
           <StrictMode>
             <App path={path} />
           </StrictMode>,
-          { onRecoverableError: (error) => errors.push(error) },
+          { onRecoverableError: (error) => recoverable.push(error) },
         )
       })
       await vi.waitFor(() => {
         const box = container!.querySelector<HTMLInputElement>('input[role="combobox"]')
         expect(box && Object.keys(box).some((key) => key.startsWith('__reactProps'))).toBe(true)
       })
-      await act(async () => {})
+      // The toggle events of sections React opened fire in a task of their own.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
     } finally {
       consoleError.mockRestore()
+    }
+    expect(container.querySelector('h1')).toBe(heading)
+    return { page: container, warnings, recoverable }
+  }
+
+  function sectionIn(page: ParentNode, title: string) {
+    const menu = page.querySelector('nav[aria-label="Help topics"]')!
+    return [...menu.querySelectorAll('details')].find((details) => details.querySelector('summary')!.textContent === title)!
+  }
+
+  it('hydrates a help page without mismatches when the reader opened sections earlier, then applies them', async () => {
+    resetTopicMenuState()
+    window.sessionStorage.setItem(HELP_MENU_STORAGE_KEY, JSON.stringify({ 'get-started': true, payments: true, 'developer-api': false }))
+    try {
+      const { page, warnings, recoverable } = await hydrateHelpPage(`${base}help/api-send-message/`, (markup) => {
+        expect(openSections(markup)).toEqual(['Developer API'])
+      })
+      expect(warnings).toEqual([])
+      expect(recoverable).toEqual([])
+      // After hydration the saved choices apply; the current page's section opens on arrival, whatever was saved.
+      expect(openSections(page)).toEqual(['Get started', 'Payments', 'Developer API'])
+    } finally {
       window.sessionStorage.removeItem(HELP_MENU_STORAGE_KEY)
       resetTopicMenuState()
     }
+  })
 
-    expect(errors).toEqual([])
-    expect(container.querySelector('h1')).toBe(heading)
-    // After hydration the saved choices apply; the current page's section opens on arrival, whatever was saved.
-    expect(openSections(container)).toEqual(['Get started', 'Payments', 'Developer API'])
+  it('keeps a section the reader opened before the page was interactive', async () => {
+    resetTopicMenuState()
+    try {
+      // A tap on the summary while the scripts load: the browser opens it, with no React listener yet.
+      const { page, recoverable } = await hydrateHelpPage(`${base}help/api-send-message/`, (markup) => {
+        sectionIn(markup, 'Start messaging').open = true
+      })
+      // React may warn in development that `open` differs from the server markup; nothing breaks.
+      expect(recoverable).toEqual([])
+      expect(openSections(page)).toEqual(['Start messaging', 'Developer API'])
+      expect(JSON.parse(window.sessionStorage.getItem(HELP_MENU_STORAGE_KEY) ?? '{}')).toEqual({ 'start-messaging': true })
+    } finally {
+      window.sessionStorage.removeItem(HELP_MENU_STORAGE_KEY)
+      resetTopicMenuState()
+    }
   })
 })

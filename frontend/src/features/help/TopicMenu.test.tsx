@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { helpHref } from '../../config/site'
 import { HELP_MENU_STORAGE_KEY, resetTopicMenuState } from './components/topicMenuState'
 import HelpApp from './HelpApp'
-import { childGuides, guideBySlug, helpTopics } from './registry'
+import { childGuides, guideBySlug, helpGuides, helpTopics } from './registry'
 
 afterEach(() => {
   window.history.replaceState(null, '', '/')
@@ -83,7 +83,7 @@ describe('help menu sections', () => {
     expect(within(section(menu, 'Grow and fix').details).getByRole('list', { name: 'Why a message failed: pages' })).toBeInTheDocument()
   })
 
-  it('folds and unfolds with the keyboard, and marks a closed section that holds the current page', async () => {
+  it('lets Enter and Space through on a topic, toggles it on activation, and marks a closed section holding the current page', async () => {
     const user = userEvent.setup()
     await renderGuide('api-send-message')
     const menu = sidebar()
@@ -182,32 +182,25 @@ describe('help menu sections', () => {
     // Both menus share the reader's choices.
     await user.click(section(menu, 'Get started').summary)
     expect(openSections(sidebar())).toEqual(['Get started', 'Payments', 'Developer API'])
+
+    // With the current page's section closed, the menu opens scrolled to that section's heading.
+    await user.click(section(menu, 'Developer API').summary)
+    await user.click(screen.getByRole('button', { name: 'Menu' }))
+    scrolled.length = 0
+    await user.click(screen.getByRole('button', { name: 'Menu' }))
+    const reopened = within(document.getElementById('help-menu-panel')!).getByRole('navigation', { name: 'Help topics' })
+    expect(section(reopened, 'Developer API').details.open).toBe(false)
+    expect(scrolled).toEqual([section(reopened, 'Developer API').summary])
   })
 
-  it('turns the chevron’s motion off when the reader prefers reduced motion', async () => {
-    const reduce = vi.spyOn(window, 'matchMedia').mockImplementation(
-      (query: string) =>
-        ({
-          matches: query.includes('prefers-reduced-motion: reduce'),
-          media: query,
-          onchange: null,
-          addListener: () => {},
-          removeListener: () => {},
-          addEventListener: () => {},
-          removeEventListener: () => {},
-          dispatchEvent: () => false,
-        }) as MediaQueryList,
-    )
-    let view = await renderGuide('api-send-message')
-    const chevron = () => section(sidebar(), 'Payments').summary.querySelector('svg')!
-    expect(chevron()).toHaveClass('group-open/topic:rotate-90')
-    expect(chevron().getAttribute('class')).not.toMatch(/transition/)
-    view.unmount()
-
-    reduce.mockRestore()
-    view = await renderGuide('api-send-message')
-    expect(chevron()).toHaveClass('motion-safe:transition-transform')
-    view.unmount()
+  it('moves the chevron only when the reader allows motion', async () => {
+    await renderGuide('api-send-message')
+    const chevron = section(sidebar(), 'Payments').summary.querySelector('svg')!
+    expect(chevron).toHaveClass('group-open/topic:rotate-90', 'motion-safe:transition-transform')
+    // Every transition class is behind motion-safe:, so reduced motion gets none; there's no height animation.
+    const motion = chevron.getAttribute('class')!.split(/\s+/).filter((name) => /transition|duration|ease/.test(name))
+    expect(motion.length).toBeGreaterThan(0)
+    for (const name of motion) expect(name).toMatch(/^motion-safe:/)
   })
 
   it('leaves the help home unfolded: the page and its menu list every topic', async () => {
@@ -222,6 +215,9 @@ describe('help menu sections', () => {
     const menu = within(document.getElementById('help-menu-panel')!).getByRole('navigation', { name: 'Help topics' })
     expect(menu.querySelector('details')).toBeNull()
     for (const topic of helpTopics) expect(within(menu).getByText(topic.title)).toBeInTheDocument()
+    // Main guides only: the pages of a split guide are listed on its main page (and on this page's body).
+    const hrefs = [...menu.querySelectorAll('a[href]')].map((link) => link.getAttribute('href'))
+    for (const guide of helpGuides) expect(hrefs.includes(helpHref(guide.slug)), guide.slug).toBe(!guide.parent)
     expect(within(menu).getByRole('link', { name: 'Help Centre home' })).toHaveAttribute('aria-current', 'page')
   })
 })
