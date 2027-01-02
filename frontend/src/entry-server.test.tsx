@@ -129,6 +129,9 @@ describe('help centre prerender', () => {
     [`${base}help/`, 'UpChatz Help Centre', 'New here? Start with step 1'],
     [`${base}help/create-upchatz-account/`, 'Create your UpChatz account and confirm your email', 'What you can do before the trial'],
     [`${base}help/message-not-delivered/`, 'Why a WhatsApp message failed', 'Find your code'],
+    // Pages of the split guides: a nested menu, a longer breadcrumb and shared components, prerendered the same way.
+    [`${base}help/failed-customer-number/`, 'Message failed: the customer’s number or phone', 'What it means'],
+    [`${base}help/api-send-message/`, 'Send a message with the API', 'Retry safely with the same reference'],
   ])('renders %s at build time and hydrates it without mismatches', async (path, title, text) => {
     mockReducedMotion(false)
     const markup = await render(path)

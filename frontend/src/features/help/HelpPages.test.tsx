@@ -5,10 +5,12 @@ import App from '../../App'
 import { helpHref, site } from '../../config/site'
 import { helpNavigation } from './components/context'
 import HelpApp from './HelpApp'
-import { guideBySlug, guideLabel, helpGuides, helpRouteFor, neighbours, type HelpGuide } from './registry'
+import { childGuides, guideBySlug, guideLabel, helpGuides, helpRouteFor, movedTarget, neighbours, type HelpGuide } from './registry'
 import { guideMeta } from './seo'
 import { setupProblems } from './setupProblems'
-import { FAILURE_GUIDE_SLUG, failureCodes, failureHelpAnchor, OTHER_CODE_ANCHOR } from '../../components/app/whatsapp/failureCodes'
+import { FAILURE_GUIDE_SLUG, FAILURE_PAGES, failureCodes, failureHelpAnchor, failureHelpSlug, OTHER_CODE_ANCHOR } from '../../components/app/whatsapp/failureCodes'
+import { DEVELOPER_API_ERRORS } from '../../config/developerApiErrors'
+import { LEGACY_HELP_ANCHORS, linkableAnchors } from './legacyHelpAnchors'
 
 const base = import.meta.env.BASE_URL
 const published = helpGuides.filter((guide) => guide.status === 'published')
@@ -20,9 +22,9 @@ afterEach(() => {
 })
 
 /** Renders a guide and waits for its lazily loaded text. */
-async function renderGuide(guide: HelpGuide) {
+async function renderGuide(guide: HelpGuide, hash?: string) {
   // Links to landing sections depend on the current address, as in the browser.
-  window.history.replaceState(null, '', helpHref(guide.slug))
+  window.history.replaceState(null, '', helpHref(guide.slug, hash))
   const view = render(<HelpApp pathname={helpHref(guide.slug)} />)
   if (guide.status === 'published') {
     await screen.findByRole('heading', { level: 2, name: guide.headings[0].title })
@@ -48,13 +50,25 @@ describe('help pages', () => {
     await renderGuide(guide)
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(guide.title)
     expect(document.title).toBe(guideMeta(guide).title)
+    // The menu lists every main guide, and the pages of a split guide only while one of them is open.
     const menu = screen.getAllByRole('navigation', { name: 'Help topics' })[0]
+    const openGroup = guide.parent ?? guide.slug
     for (const item of helpGuides) {
-      const link = within(menu).getByRole('link', { name: guideLabel(item) })
-      expect(link).toHaveAttribute('href', helpHref(item.slug))
+      const shown = !item.parent || item.parent === openGroup
+      const link = within(menu).queryByRole('link', { name: guideLabel(item) })
+      if (!shown) {
+        expect(link, item.slug).toBeNull()
+        continue
+      }
+      expect(link, item.slug).toHaveAttribute('href', helpHref(item.slug))
       if (item === guide) expect(link).toHaveAttribute('aria-current', 'page')
       else expect(link).not.toHaveAttribute('aria-current')
     }
+    // A page of a split guide names its main page in the breadcrumb, and says who it is for.
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    if (guide.parent) expect(within(crumbs).getByRole('link', { name: guideLabel(guideBySlug(guide.parent)!) })).toHaveAttribute('href', helpHref(guide.parent))
+    else expect(within(crumbs).getAllByRole('link')).toHaveLength(2)
+    if (guide.audience) expect(screen.getByRole('main')).toHaveTextContent(`Written for ${guide.audience}.`)
     // Previous and Next follow the registry.
     const { previous, next } = neighbours(guide.slug)
     const pager = screen.getByRole('navigation', { name: 'Previous and next guides' })
@@ -103,12 +117,9 @@ describe('help pages', () => {
       const route = helpRouteFor(pathname)
       expect(route.kind, href).not.toBe('not-found')
       if (hash) {
-        if (route.kind === 'guide') {
-          // The failure guide also has an anchor for every code (`#code-131048`).
-          const codeAnchors =
-            route.guide.slug === FAILURE_GUIDE_SLUG ? failureCodes.flatMap((entry) => [entry.anchor, ...entry.codes.map((code) => `code-${code}`)]) : []
-          expect([...route.guide.headings.map((heading) => heading.id), ...codeAnchors], href).toContain(hash)
-        }
+        // A link goes straight to the page its anchor is on now (headings, code sections and `#code-368`
+        // on the failed-message pages, `#error-<code>` on the API's error page), never through a moved anchor.
+        if (route.kind === 'guide') expect(linkableAnchors(route.guide.slug), href).toContain(hash)
         else expect(helpGuides.map((item) => item.topic), href).toContain(hash)
       }
     }
@@ -123,33 +134,111 @@ describe('help pages', () => {
     }
   })
 
-  it('gives every code the dashboard links to a section on the failed-message guide', async () => {
-    await renderGuide(guideBySlug(FAILURE_GUIDE_SLUG)!)
-    const main = screen.getByRole('main')
-    for (const entry of failureCodes) {
-      expect(document.getElementById(entry.anchor), entry.anchor).not.toBeNull()
-      for (const code of entry.codes) {
-        // The anchor the dashboard links to, and `#code-<code>` for each of Meta's numbered codes.
-        expect(document.getElementById(failureHelpAnchor(code)), code).not.toBeNull()
-        if (/^\d+$/.test(code)) expect(document.getElementById(`code-${code}`), code).not.toBeNull()
+  it('gives every code the dashboard links to a section on the page it links to', async () => {
+    // Render each of the guide's pages once, then check every code's link target on it.
+    for (const slug of Object.values(FAILURE_PAGES)) {
+      const view = await renderGuide(guideBySlug(slug)!)
+      for (const entry of failureCodes) {
+        for (const code of entry.codes) {
+          if (failureHelpSlug(code) !== slug) continue
+          // The anchor the dashboard links to, and `#code-<code>` for each of Meta's numbered codes.
+          expect(document.getElementById(failureHelpAnchor(code)), code).not.toBeNull()
+          if (/^\d+$/.test(code)) expect(document.getElementById(`code-${code}`), code).not.toBeNull()
+        }
       }
+      view.unmount()
     }
+    const overview = await renderGuide(guideBySlug(FAILURE_GUIDE_SLUG)!)
+    let main = screen.getByRole('main')
     expect(document.getElementById(OTHER_CODE_ANCHOR)?.closest('section')).toHaveTextContent(site.email.support)
-    // The jump list works without JavaScript: plain links to the sections.
-    const jump = within(main).getByRole('navigation', { name: 'Find your code' })
-    expect(within(jump).getByRole('link', { name: '131049' })).toHaveAttribute('href', '#code-131049')
-    expect(within(jump).getByRole('link', { name: 'Plan ended' })).toHaveAttribute('href', '#plan-ended')
+    // The code finder works without JavaScript: plain links to each code on the page of its cause.
+    const finder = within(main).getByRole('navigation', { name: 'Find your code' })
+    expect(within(finder).getByRole('link', { name: '131049' })).toHaveAttribute('href', helpHref(FAILURE_PAGES['marketing-rules'], 'code-131049'))
+    expect(within(finder).getByRole('link', { name: 'Plan ended' })).toHaveAttribute('href', helpHref(FAILURE_PAGES['stopped-by-upchatz'], 'plan-ended'))
+    expect(within(finder).queryByRole('link', { name: '1' })).toBeNull()
     expect(main).toHaveTextContent(/A few failures are normal; most failing means something needs fixing/)
     expect(main).toHaveTextContent(/Under Meta’s current pricing, Meta charges for messages that are delivered/)
-    expect(within(main).getByRole('heading', { level: 3, name: /131026/ })).toHaveTextContent("The number isn't on WhatsApp")
-    // How to send again (there is no resend button for every message), and who acts.
+    // How to send again (there is no resend button for every message).
     expect(main).toHaveTextContent(/press Retry as a new message/)
     expect(main).toHaveTextContent(/For a campaign, make a new campaign for those contacts/)
+    overview.unmount()
+
+    const customer = await renderGuide(guideBySlug(FAILURE_PAGES.customer)!)
+    main = screen.getByRole('main')
+    expect(within(main).getByRole('heading', { level: 3, name: /131026/ })).toHaveTextContent("The number isn't on WhatsApp")
+    customer.unmount()
+    const template = await renderGuide(guideBySlug(FAILURE_PAGES.template)!)
     expect(document.getElementById('code-131009')).toHaveTextContent(/Who can fix itYou and UpChatz/)
+    template.unmount()
+    const marketing = await renderGuide(guideBySlug(FAILURE_PAGES['marketing-rules'])!)
     expect(document.getElementById('code-131049')).toHaveTextContent(/Who can fix itNobody: wait/)
-    // Aliases keep their anchors, but only main codes get a chip on phones.
+    marketing.unmount()
+    // Codes sharing a card keep their own anchors.
+    await renderGuide(guideBySlug(FAILURE_PAGES.account)!)
     expect(document.getElementById('code-368')).not.toBeNull()
-    expect(within(jump).queryByRole('link', { name: '1' })).toBeNull()
+  })
+
+  it('lands every address and anchor from before the split (bd5fe15) on its text, with or without JavaScript', async () => {
+    const replace = vi.spyOn(helpNavigation, 'replace').mockImplementation(() => {})
+    // Without JavaScript: the old page still has an element with each old id, the section itself or a
+    // target beside the link to its new page.
+    const targets = new Map<string, Set<string>>()
+    for (const [slug, ids] of Object.entries(LEGACY_HELP_ANCHORS)) {
+      const guide = guideBySlug(slug)!
+      const view = await renderGuide(guide)
+      for (const id of ids) {
+        expect(document.getElementById(id), `${slug}#${id}`).not.toBeNull()
+        const target = movedTarget(guide, id)
+        if (!target) continue
+        if (!targets.has(target.slug)) targets.set(target.slug, new Set())
+        targets.get(target.slug)!.add(target.hash)
+        // A moved anchor sits next to a link to its new page.
+        const links = [...(document.getElementById(id)!.closest('li')?.querySelectorAll('a[href]') ?? [])].map((link) => link.getAttribute('href'))
+        expect(links, `${slug}#${id}`).toContain(helpHref(target.slug))
+      }
+      view.unmount()
+    }
+    // The new pages have the moved sections under the same ids.
+    for (const [slug, ids] of targets) {
+      const view = await renderGuide(guideBySlug(slug)!)
+      for (const id of ids) expect(document.getElementById(id), `${slug}#${id}`).not.toBeNull()
+      view.unmount()
+    }
+    expect(replace).not.toHaveBeenCalled()
+
+    // With JavaScript: an old anchor forwards to its new page, on load and when the hash changes.
+    const developer = guideBySlug('developer-api')!
+    const view = await renderGuide(developer, 'send')
+    expect(replace).toHaveBeenCalledWith(helpHref('api-send-message', 'send'))
+    window.location.hash = 'key-leaked'
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    expect(replace).toHaveBeenLastCalledWith(helpHref('api-key-security', 'key-leaked'))
+    view.unmount()
+    replace.mockClear()
+    const failed = await renderGuide(guideBySlug(FAILURE_GUIDE_SLUG)!, 'code-368')
+    expect(replace).toHaveBeenCalledWith(helpHref(FAILURE_PAGES.account, 'code-368'))
+    failed.unmount()
+    replace.mockClear()
+    // Anchors that are still on the page don't move.
+    await renderGuide(guideBySlug(FAILURE_GUIDE_SLUG)!, OTHER_CODE_ANCHOR)
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('gives every API error code an entry to link to', async () => {
+    await renderGuide(guideBySlug('api-error-codes')!)
+    for (const error of DEVELOPER_API_ERRORS) {
+      const entry = document.getElementById(`error-${error.code}`)
+      expect(entry, error.code).not.toBeNull()
+      expect(entry, error.code).toHaveTextContent(error.code)
+    }
+  })
+
+  it('lists the pages of the developer guide on its overview, in order', async () => {
+    await renderGuide(guideBySlug('developer-api')!)
+    const section = document.getElementById('pages')!.closest('section')!
+    const pages = childGuides('developer-api').map((page) => helpHref(page.slug))
+    const links = within(section).getAllByRole('link').map((link) => link.getAttribute('href'))
+    expect(links.filter((href) => pages.includes(href!))).toEqual(pages)
   })
 
   it('warns not to pay Meta before connecting, and explains a payment that went missing without promising a refund', async () => {

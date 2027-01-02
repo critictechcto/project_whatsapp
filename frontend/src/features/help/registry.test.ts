@@ -4,20 +4,41 @@ import { describe, expect, it } from 'vitest'
 import { helpHref, isHelpPath, site } from '../../config/site'
 import { extraPages } from '../../entry-server'
 import { articleSlugs } from './articles'
-import { formatCheckedDate, guidesInTopic, helpGuides, helpRouteFor, helpTopics, neighbours } from './registry'
+import {
+  childGuides,
+  formatCheckedDate,
+  guideBySlug,
+  guidesInTopic,
+  helpGuides,
+  helpRouteFor,
+  helpTopics,
+  mainGuidesInTopic,
+  movedTarget,
+  neighbours,
+} from './registry'
 import { searchHelp } from './search'
 import { guideJsonLd, helpHomeJsonLd, helpPrerenderPages } from './seo'
 import { setupProblemGroups, setupProblems } from './setupProblems'
-import { FAILURE_GUIDE_SLUG, failureCodes, failureHelpAnchor, OTHER_CODE_ANCHOR } from '../../components/app/whatsapp/failureCodes'
-import { failureSections } from './failedMessages'
+import {
+  FAILURE_GUIDE_SLUG,
+  FAILURE_PAGES,
+  failureCodes,
+  failureHelpAnchor,
+  failureHelpSlug,
+  OTHER_CODE_ANCHOR,
+} from '../../components/app/whatsapp/failureCodes'
+import { DEVELOPER_API_ERRORS } from '../../config/developerApiErrors'
+import { failureSections, pageOf } from './failedMessages'
+import { LEGACY_HELP_ANCHORS, linkableAnchors } from './legacyHelpAnchors'
 
 const base = import.meta.env.BASE_URL
 const published = helpGuides.filter((guide) => guide.status === 'published')
 const drafts = helpGuides.filter((guide) => guide.status === 'draft')
 
 describe('help registry', () => {
-  it('lists all 18 guides with unique, flat addresses', () => {
-    expect(helpGuides).toHaveLength(18)
+  it('lists all 30 pages with unique, flat addresses', () => {
+    // 16 guides kept whole, the developer guide in 7 pages and the failed-message guide in 7.
+    expect(helpGuides).toHaveLength(30)
     const slugs = helpGuides.map((guide) => guide.slug)
     expect(new Set(slugs).size).toBe(slugs.length)
     for (const slug of slugs) expect(slug).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/)
@@ -58,6 +79,86 @@ describe('help registry', () => {
       expect(previous).toBe(helpGuides[index - 1] ?? null)
       expect(next).toBe(helpGuides[index + 1] ?? null)
     })
+  })
+})
+
+describe('split guides', () => {
+  const mains = helpGuides.filter((guide) => childGuides(guide.slug).length > 0)
+
+  it('has two split guides: the developer API and the failed-message guide', () => {
+    expect(mains.map((guide) => guide.slug)).toEqual(['developer-api', FAILURE_GUIDE_SLUG])
+  })
+
+  it('keeps each group together: its main page first, then its pages in the same topic', () => {
+    for (const guide of helpGuides.filter((item) => item.parent)) {
+      const main = guideBySlug(guide.parent!)
+      expect(main, guide.slug).toBeDefined()
+      expect(main!.parent, guide.slug).toBeUndefined()
+      expect(guide.topic, guide.slug).toBe(main!.topic)
+    }
+    for (const main of mains) {
+      const start = helpGuides.indexOf(main)
+      const pages = childGuides(main.slug)
+      expect(helpGuides.slice(start + 1, start + 1 + pages.length)).toEqual(pages)
+      // So Previous and Next walk through the group in order.
+      pages.forEach((page, index) => expect(neighbours(page.slug).previous).toBe(index === 0 ? main : pages[index - 1]))
+    }
+  })
+
+  it('lists main guides first in every topic, with no group split across topics', () => {
+    for (const topic of helpTopics) {
+      expect(mainGuidesInTopic(topic.id).length, topic.id).toBeGreaterThan(0)
+      for (const guide of guidesInTopic(topic.id)) if (guide.parent) expect(mainGuidesInTopic(topic.id).map((item) => item.slug)).toContain(guide.parent)
+    }
+  })
+
+  it('moves anchors only to pages of the same group, and never an anchor the page still has', () => {
+    for (const guide of helpGuides) {
+      for (const id of Object.keys(guide.moved ?? {})) {
+        const target = movedTarget(guide, id)!
+        expect(childGuides(guide.slug).map((page) => page.slug), `${guide.slug}#${id}`).toContain(target.slug)
+        expect(linkableAnchors(guide.slug), `${guide.slug}#${id}`).not.toContain(id)
+        expect(linkableAnchors(target.slug), `${guide.slug}#${id} → ${target.slug}#${target.hash}`).toContain(target.hash)
+      }
+    }
+  })
+
+  it('still has every address and anchor from before the split (bd5fe15), on its page or where it moved', () => {
+    let count = 0
+    for (const [slug, ids] of Object.entries(LEGACY_HELP_ANCHORS)) {
+      const guide = guideBySlug(slug)
+      expect(guide, slug).toBeDefined()
+      for (const id of ids) {
+        count += 1
+        const target = movedTarget(guide!, id)
+        if (target) expect(linkableAnchors(target.slug), `${slug}#${id} → ${target.slug}#${target.hash}`).toContain(target.hash)
+        else expect(linkableAnchors(slug), `${slug}#${id}`).toContain(id)
+      }
+    }
+    expect(Object.keys(LEGACY_HELP_ANCHORS)).toHaveLength(18)
+    expect(count).toBe(177)
+  })
+
+  it('names the main page in a page’s breadcrumb data', () => {
+    const crumbs = guideJsonLd(guideBySlug('api-send-message')!, 'https://upchatz.com/').find((item) => item['@type'] === 'BreadcrumbList') as {
+      itemListElement: { name: string; item?: string }[]
+    }
+    expect(crumbs.itemListElement.map((item) => item.name)).toEqual(['Help Centre', 'Developer API', 'API overview', 'Send a message'])
+    expect(crumbs.itemListElement[2].item).toBe('https://upchatz.com/help/developer-api/')
+  })
+
+  it('says who each developer API page is for', () => {
+    for (const guide of [guideBySlug('developer-api')!, ...childGuides('developer-api')]) {
+      expect(guide.topic).toBe('developer-api')
+      expect(guide.audience, guide.slug).toMatch(/^(the business owner|your developer)/)
+    }
+  })
+
+  it('knows each API error code once, and finds the error page by a code', () => {
+    const codes = DEVELOPER_API_ERRORS.map((error) => error.code)
+    expect(new Set(codes).size).toBe(codes.length)
+    expect(searchHelp('invalid_phone')[0]?.guide.slug).toBe('api-error-codes')
+    expect(searchHelp('daily_limit_reached').map((result) => result.guide.slug)).toContain('api-error-codes')
   })
 })
 
@@ -193,38 +294,51 @@ describe('help search', () => {
 
 describe('failed message guide', () => {
   const found = (query: string) => searchHelp(query).map((result) => result.guide.slug)
-  const guide = helpGuides.find((item) => item.slug === FAILURE_GUIDE_SLUG)!
-  const headingIds = guide.headings.map((heading) => heading.id)
+  const overview = guideBySlug(FAILURE_GUIDE_SLUG)!
+  const pages = childGuides(FAILURE_GUIDE_SLUG)
   const sectionAnchors = failureSections.map((section) => section.anchor)
 
-  it('is a published guide under Grow and fix', () => {
-    expect(guide.topic).toBe('grow-and-fix')
-    expect(guide.status).toBe('published')
-    expect(headingIds).toContain(OTHER_CODE_ANCHOR)
+  it('is published under Grow and fix: an overview with the code finder, then a page per cause', () => {
+    expect(overview.topic).toBe('grow-and-fix')
+    expect(overview.status).toBe('published')
+    expect(overview.headings.map((heading) => heading.id)).toEqual(expect.arrayContaining(['find-your-code', OTHER_CODE_ANCHOR]))
+    expect(pages.map((page) => page.slug)).toEqual(Object.values(FAILURE_PAGES).filter((slug) => slug !== FAILURE_GUIDE_SLUG))
+    for (const page of pages) {
+      expect(page.topic, page.slug).toBe('grow-and-fix')
+      expect(page.status, page.slug).toBe('published')
+    }
   })
 
-  it('has a section for every code the dashboard knows, and no section without one', () => {
+  it('has a section for every code the dashboard knows, on the page the dashboard links to', () => {
     expect(new Set(sectionAnchors).size).toBe(sectionAnchors.length)
     for (const entry of failureCodes) {
-      if (entry.anchor === OTHER_CODE_ANCHOR) continue // a heading of its own: "Another code, or no code"
-      expect(sectionAnchors, entry.codes.join(',')).toContain(entry.anchor)
+      if (entry.anchor === OTHER_CODE_ANCHOR) continue // a heading of its own on the overview: "Another code, or no code"
+      const section = failureSections.find((item) => item.anchor === entry.anchor)
+      expect(section, entry.codes.join(',')).toBeDefined()
+      expect(pageOf(section!), entry.codes.join(',')).toBe(failureHelpSlug(entry.codes[0]))
     }
     for (const anchor of sectionAnchors) expect(failureCodes.some((entry) => entry.anchor === anchor), anchor).toBe(true)
-    for (const section of failureSections) expect(headingIds).toContain(section.group)
-    // Section ids never clash with the guide's headings.
+    // Each section sits under one of its page's headings.
+    for (const section of failureSections) {
+      expect(guideBySlug(pageOf(section))!.headings.map((heading) => heading.id), section.anchor).toContain(section.group)
+    }
+    // Section ids never clash with the headings of any of the guide's pages.
+    const headingIds = [overview, ...pages].flatMap((page) => page.headings.map((heading) => heading.id))
     for (const anchor of sectionAnchors) expect(headingIds).not.toContain(anchor)
   })
 
-  it('links unknown codes to the other-code heading', () => {
+  it('links unknown codes to the overview’s other-code heading', () => {
     expect(failureHelpAnchor('999999')).toBe(OTHER_CODE_ANCHOR)
+    expect(failureHelpSlug('999999')).toBe(FAILURE_GUIDE_SLUG)
   })
 
   it('is found by a code or a word from the dashboard', () => {
-    expect(found('131049')).toContain(FAILURE_GUIDE_SLUG)
-    expect(found('130472')).toContain(FAILURE_GUIDE_SLUG)
-    expect(found('experiment')).toContain(FAILURE_GUIDE_SLUG)
+    expect(found('131049')).toContain(FAILURE_PAGES['marketing-rules'])
+    expect(found('130472')).toContain(FAILURE_PAGES['marketing-rules'])
+    expect(found('experiment')).toContain(FAILURE_PAGES['marketing-rules'])
     expect(found('not delivered')).toContain(FAILURE_GUIDE_SLUG)
-    expect(searchHelp('131026')[0]?.guide.slug).toBe(FAILURE_GUIDE_SLUG)
+    expect(searchHelp('131026')[0]?.guide.slug).toBe(FAILURE_PAGES.customer)
+    expect(searchHelp('131042')[0]?.guide.slug).toBe(FAILURE_PAGES.account)
   })
 
   it('hedges Meta’s rules and never suggests another category for marketing', () => {

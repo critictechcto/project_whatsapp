@@ -55,15 +55,34 @@ describe('help centre bundle', () => {
     expect(graph).not.toContain('components/app/whatsapp/failureCodes.ts')
     const list = readFileSync(path.join(src, 'components/app/whatsapp/failureCodes.ts'), 'utf8')
     expect(list.match(STATIC_IMPORT) ?? []).toEqual([])
-    // The guide's long text (failedMessages.ts) loads only with its article, not with the help centre.
+    // The guide's long text (failedMessages.ts) and its code cards load only with its pages' articles,
+    // not with the help centre; the old-anchor list is for tests only.
     const helpApp = [...staticGraph(path.join(src, 'features/help/HelpApp.tsx'))].map((file) => path.relative(src, file).replaceAll('\\', '/'))
     expect(helpApp).toContain('components/app/whatsapp/failureCodes.ts')
-    expect(helpApp).not.toContain('features/help/failedMessages.ts')
-    // No dashboard file imports a help centre module, so no help text reaches the dashboard.
-    for (const file of ['components/app/whatsapp/deliveryError.ts', 'features/dashboard/campaigns/recipientText.ts', 'features/dashboard/analytics/format.ts']) {
+    for (const file of ['features/help/failedMessages.ts', 'features/help/components/FailureCodeCards.tsx', 'features/help/legacyHelpAnchors.ts']) {
+      expect(helpApp, file).not.toContain(file)
+    }
+    // No dashboard file imports a help centre module, so no help text reaches the dashboard; the links
+    // to the split guides' pages use the short lists only.
+    for (const file of [
+      'components/app/whatsapp/deliveryError.ts',
+      'features/dashboard/campaigns/recipientText.ts',
+      'features/dashboard/analytics/format.ts',
+      'features/dashboard/help/FailureHelpLink.tsx',
+      'features/dashboard/alerts/copy.ts',
+      'features/dashboard/developer/DeveloperActivityPage.tsx',
+      'features/dashboard/developer/DeveloperKeysPage.tsx',
+    ]) {
       const reached = [...staticGraph(path.join(src, file))].map((item) => path.relative(src, item).replaceAll('\\', '/'))
       expect(reached.filter((item) => item.startsWith('features/help/')), file).toEqual([])
     }
+  })
+
+  it('keeps the API error code list short, import-free and out of the landing bundle', () => {
+    // The dashboard's API activity list links refused requests with it; the explanations stay in the guide.
+    expect(graph).not.toContain('config/developerApiErrors.ts')
+    const list = readFileSync(path.join(src, 'config/developerApiErrors.ts'), 'utf8')
+    expect(list.match(STATIC_IMPORT) ?? []).toEqual([])
   })
 
   it('loads the help centre with a dynamic import, and each guide on its own', () => {
