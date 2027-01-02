@@ -1,11 +1,21 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { RoleEnum } from '../../../api/types'
+import { helpUrl } from '../../../config/site'
+import { db } from '../../../mocks/db'
 import { ids } from '../../../mocks/seed'
 import { renderDashboard, signIn } from '../../../test/render'
 import { visibleNavTree } from '../registry'
 import { NAV_SECTIONS_STORAGE_KEY, resetNavSections } from './navSections'
 
 const home = `/app/w/${ids.sharmaSweets}`
+
+/** Gives the demo user this role in Sharma Sweets (the mock db is reset after each test). */
+function setRole(role: RoleEnum) {
+  const membership = db.memberships.find((m) => m.workspace_id === ids.sharmaSweets && m.user_id === ids.demoUser)
+  if (!membership) throw new Error('membership missing from seed')
+  membership.role = role
+}
 
 async function findNav() {
   return screen.findByRole('navigation', { name: 'Workspace' })
@@ -129,6 +139,47 @@ describe('sidebar navigation', () => {
     expect(labels).toEqual(expect.arrayContaining(['Catalog', 'Orders', 'Offers', 'WhatsApp', 'Team', 'Settings']))
     expect(labels).not.toContain('Store')
     expect(labels).not.toContain('Billing')
+  })
+
+  it.each(['owner', 'admin', 'agent', 'viewer'] as const)('shows Help to a %s, opening the help centre in a new tab', async (role) => {
+    setRole(role)
+    signIn()
+    renderDashboard(home)
+    const nav = await findNav()
+
+    const help = within(nav).getByRole('link', { name: 'Help (opens in a new tab)' })
+    expect(help).toHaveAttribute('href', helpUrl())
+    expect(help).toHaveAttribute('href', 'https://upchatz.com/help/')
+    expect(help).toHaveAttribute('target', '_blank')
+    expect(help).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(within(help).getByText('(opens in a new tab)')).toHaveClass('sr-only')
+    // The last row of the menu, below the sections, and not an area: no tour anchor, no alert mark.
+    expect(nav.lastElementChild).toContainElement(help)
+    expect(help).not.toHaveAttribute('data-tour')
+    expect(help).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('keeps the tour anchors to the nav items only', async () => {
+    signIn()
+    renderDashboard(home)
+    const nav = await findNav()
+
+    const anchors = Array.from(nav.querySelectorAll('[data-tour]')).map((element) => element.getAttribute('data-tour'))
+    const itemIds = visibleNavTree('owner').flatMap((entry) => (entry.kind === 'item' ? [entry.item] : entry.items)).map((item) => item.id)
+    expect(anchors).toEqual(itemIds)
+  })
+
+  it('shows Help in the phone menu too', async () => {
+    signIn()
+    const { user } = renderDashboard(home)
+    await findNav()
+
+    await user.click(screen.getByRole('button', { name: 'Open navigation' }))
+    const drawer = await screen.findByRole('dialog')
+    const help = within(drawer).getByRole('link', { name: 'Help (opens in a new tab)' })
+    expect(help).toHaveAttribute('href', 'https://upchatz.com/help/')
+    expect(help).toHaveAttribute('target', '_blank')
+    expect(help).toHaveAttribute('rel', 'noopener noreferrer')
   })
 
   it('keeps the account menu in the sidebar', async () => {

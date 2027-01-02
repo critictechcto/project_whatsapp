@@ -1,6 +1,7 @@
 import { memo, useEffect, useId, useLayoutEffect, useMemo } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, CircleHelp, ExternalLink } from 'lucide-react'
 import { matchPath, NavLink, useLocation } from 'react-router'
+import { helpUrl } from '../../../config/site'
 import { cn } from '../../../lib/cn'
 import { useWorkspace } from '../../../lib/workspace'
 import { visibleNavTree, type NavSectionDef } from '../registry'
@@ -103,6 +104,32 @@ const NavItemLink = memo(function NavItemLink({
   )
 })
 
+/**
+ * The help centre, for every role. It links out to the public site in a new tab and is not an area:
+ * no route, no prefetch, no tour anchor and no alert mark.
+ */
+function HelpCentreLink({ onNavigate }: { onNavigate?: () => void }) {
+  return (
+    <a
+      href={helpUrl()}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={onNavigate}
+      className={cn(rowClass, 'h-9 text-ink-2 hover:bg-ink/[0.04] hover:text-ink')}
+    >
+      <CircleHelp
+        className="size-4 shrink-0 text-muted transition-colors duration-150 group-hover/row:text-ink-2"
+        aria-hidden="true"
+      />
+      <span className="min-w-0 flex-1 truncate motion-safe:transition-transform motion-safe:duration-150 motion-safe:group-hover/row:translate-x-0.5">
+        Help
+      </span>
+      <ExternalLink className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+      <span className="sr-only"> (opens in a new tab)</span>
+    </a>
+  )
+}
+
 const NavSectionGroup = memo(function NavSectionGroup({
   section,
   items,
@@ -197,8 +224,9 @@ const NavSectionGroup = memo(function NavSectionGroup({
 
 /**
  * The workspace navigation: Home, Inbox and Contacts, then sections by use case (E-commerce,
- * Marketing) that expand to their pages, Analytics, and the Workspace section. A section opens by
- * itself when the current page is inside it, and stays as the person last left it.
+ * Marketing) that expand to their pages, Analytics, and the Workspace section, with Help (the help
+ * centre, in a new tab) at the bottom. A section opens by itself when the current page is inside it,
+ * and stays as the person last left it.
  */
 export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const { workspaceId, role } = useWorkspace()
@@ -230,7 +258,8 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   }, [activeSection])
 
   return (
-    <nav aria-label="Workspace">
+    // Fills the scroller's height, so Help sits at the bottom, just above the account menu.
+    <nav aria-label="Workspace" className="flex min-h-full flex-col">
       <ul className="flex flex-col gap-0.5">
         {entries.map((entry) =>
           entry.kind === 'item' ? (
@@ -252,6 +281,11 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
             />
           ),
         )}
+      </ul>
+      <ul className="mt-auto flex flex-col gap-0.5 pt-2">
+        <li>
+          <HelpCentreLink onNavigate={onNavigate} />
+        </li>
       </ul>
     </nav>
   )
