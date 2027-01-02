@@ -4,6 +4,46 @@
  */
 
 export interface paths {
+    "/api/v1/analytics/alerts/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Active workspace alerts
+         * @description Problems UpChatz already knows about, most important first: computed on each request from stored state, with no Meta calls, so each one clears itself once resolved. Readable by every member on any plan; campaign alerts need the `campaigns` feature. Alerts with a `seen_key` last until the member opens their page.
+         */
+        get: operations["analytics_alerts_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analytics/alerts/seen/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark an alert as seen
+         * @description Idempotent. The alert stops showing for this member only.
+         */
+        post: operations["analytics_alerts_seen_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analytics/campaigns/": {
         parameters: {
             query?: never;
@@ -884,6 +924,23 @@ export interface paths {
         put?: never;
         /** @description Bulk template sends to an audience of opted-in contacts. */
         post: operations["campaigns_cancel_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/campaigns/{id}/failure-reasons/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description How many recipients failed with each error code, over every failed recipient of the campaign, largest first. */
+        get: operations["campaigns_failure_reasons_retrieve"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2667,6 +2724,60 @@ export interface components {
          * @enum {string}
          */
         AdvanceTypeEnum: "amount" | "percent";
+        Alert: {
+            /** @description Stable while the alert lasts: kind and subject id. */
+            key: string;
+            kind: components["schemas"]["AlertKindEnum"];
+            /**
+             * @description `urgent`: sending or selling is stopped; `attention`; `info`.
+             *
+             *     * `urgent` - urgent
+             *     * `attention` - attention
+             *     * `info` - info
+             */
+            level: components["schemas"]["AlertLevelEnum"];
+            /**
+             * @description The dashboard area that holds the fix.
+             *
+             *     * `whatsapp` - whatsapp
+             *     * `campaigns` - campaigns
+             *     * `templates` - templates
+             *     * `billing` - billing
+             *     * `store` - store
+             *     * `account` - account
+             */
+            area: components["schemas"]["AlertAreaEnum"];
+            /** @description A setup step to finish, not an error. */
+            setup: boolean;
+            subject: components["schemas"]["AlertSubject"] | null;
+            /** @description Meta's error code behind it, when there is one. */
+            code: string;
+            /** @description Messages or recipients affected, when counted. */
+            count: number;
+            /** Format: date-time */
+            since: string | null;
+            /**
+             * @description The lowest role that can fix it; others are told to ask an owner or admin.
+             *
+             *     * `owner` - Owner
+             *     * `admin` - Admin
+             *     * `agent` - Agent
+             *     * `viewer` - Viewer
+             */
+            action_role: components["schemas"]["RoleEnum"];
+            /** @description Set on alerts that last until their page is opened: post it to `alerts/seen/`. */
+            seen_key: string;
+        };
+        /**
+         * @description * `whatsapp` - whatsapp
+         *     * `campaigns` - campaigns
+         *     * `templates` - templates
+         *     * `billing` - billing
+         *     * `store` - store
+         *     * `account` - account
+         * @enum {string}
+         */
+        AlertAreaEnum: "whatsapp" | "campaigns" | "templates" | "billing" | "store" | "account";
         /**
          * @description * `new_order` - new_order
          *     * `new_booking` - new_booking
@@ -2675,6 +2786,32 @@ export interface components {
          * @enum {string}
          */
         AlertEventEnum: "new_order" | "new_booking" | "needs_attention" | "order_cancelled";
+        /**
+         * @description * `meta_payment` - meta_payment
+         *     * `access_lost` - access_lost
+         *     * `account_restricted` - account_restricted
+         *     * `whatsapp_setup_failed` - whatsapp_setup_failed
+         *     * `number_not_registered` - number_not_registered
+         *     * `display_name_not_approved` - display_name_not_approved
+         *     * `campaign_paused` - campaign_paused
+         *     * `number_limited` - number_limited
+         *     * `template_category_limit` - template_category_limit
+         *     * `quality_low` - quality_low
+         *     * `display_name_declined` - display_name_declined
+         *     * `campaign_speed_limit` - campaign_speed_limit
+         *     * `campaign_failures` - campaign_failures
+         *     * `quality_medium` - quality_medium
+         *     * `whatsapp_not_connected` - whatsapp_not_connected
+         * @enum {string}
+         */
+        AlertKindEnum: "meta_payment" | "access_lost" | "account_restricted" | "whatsapp_setup_failed" | "number_not_registered" | "display_name_not_approved" | "campaign_paused" | "number_limited" | "template_category_limit" | "quality_low" | "display_name_declined" | "campaign_speed_limit" | "campaign_failures" | "quality_medium" | "whatsapp_not_connected";
+        /**
+         * @description * `urgent` - urgent
+         *     * `attention` - attention
+         *     * `info` - info
+         * @enum {string}
+         */
+        AlertLevelEnum: "urgent" | "attention" | "info";
         AlertRecipient: {
             /** Format: uuid */
             readonly id: string;
@@ -2705,6 +2842,28 @@ export interface components {
          * @enum {string}
          */
         AlertRecipientStatusEnum: "pending" | "verified" | "opted_out";
+        AlertSeenRequest: {
+            key: string;
+        };
+        AlertSubject: {
+            type: components["schemas"]["AlertSubjectTypeEnum"];
+            id: string;
+            /** @description Account or campaign name, or the display number. */
+            name: string;
+        };
+        /**
+         * @description * `waba` - waba
+         *     * `phone_number` - phone_number
+         *     * `campaign` - campaign
+         *     * `template` - template
+         * @enum {string}
+         */
+        AlertSubjectTypeEnum: "waba" | "phone_number" | "campaign" | "template";
+        Alerts: {
+            alerts: components["schemas"]["Alert"][];
+            /** @description Connected WhatsApp Business Accounts: name the account when more than one. */
+            whatsapp_account_count: number;
+        };
         AnalyticsCampaignRow: {
             /** Format: uuid */
             id: string;
@@ -2838,6 +2997,8 @@ export interface components {
             failed_last_7_days: number;
             /** Format: date-time */
             last_failed_at: string | null;
+            /** @description Meta's newest 131042 on one of the workspace's accounts has no outbound message accepted by Meta after it (the `meta_payment` alert). */
+            active: boolean;
         };
         /**
          * @description * `online` - Online payment
@@ -3241,6 +3402,15 @@ export interface components {
              */
             match: components["schemas"]["AudienceMatchEnum"];
             contact_ids?: string[];
+        };
+        CampaignFailureReason: {
+            /** @description The code stored on the recipients; empty when none was given. */
+            readonly error_code: string;
+            readonly count: number;
+        };
+        CampaignFailureReasons: {
+            readonly total_failed: number;
+            readonly reasons: components["schemas"]["CampaignFailureReason"][];
         };
         CampaignRecipient: {
             /** Format: uuid */
@@ -6779,6 +6949,62 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    analytics_alerts_retrieve: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Alerts"];
+                };
+            };
+        };
+    };
+    analytics_alerts_seen_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertSeenRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["AlertSeenRequest"];
+                "multipart/form-data": components["schemas"]["AlertSeenRequest"];
+            };
+        };
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `invalid`: unknown key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     analytics_campaigns_retrieve: {
         parameters: {
             query?: {
@@ -8554,6 +8780,30 @@ export interface operations {
             };
         };
     };
+    campaigns_failure_reasons_retrieve: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace to act in. The caller must be a member. */
+                "X-Workspace-ID": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignFailureReasons"];
+                };
+            };
+        };
+    };
     campaigns_launch_create: {
         parameters: {
             query?: never;
@@ -8627,6 +8877,8 @@ export interface operations {
             query?: {
                 /** @description The pagination cursor value. */
                 cursor?: string;
+                /** @description Only recipients with this error code, such as `130429`. */
+                error_code?: string;
                 /** @description Number of results to return per page. */
                 page_size?: number;
                 status?: "delivered" | "failed" | "pending" | "queued" | "read" | "sent" | "skipped";

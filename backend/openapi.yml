@@ -4,6 +4,68 @@ info:
   version: 1.0.0
   description: Multi-tenant WhatsApp Business Platform (Cloud API) for Indian businesses.
 paths:
+  /api/v1/analytics/alerts/:
+    get:
+      operationId: analytics_alerts_retrieve
+      description: 'Problems UpChatz already knows about, most important first: computed
+        on each request from stored state, with no Meta calls, so each one clears
+        itself once resolved. Readable by every member on any plan; campaign alerts
+        need the `campaigns` feature. Alerts with a `seen_key` last until the member
+        opens their page.'
+      summary: Active workspace alerts
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Alerts'
+          description: ''
+  /api/v1/analytics/alerts/seen/:
+    post:
+      operationId: analytics_alerts_seen_create
+      description: Idempotent. The alert stops showing for this member only.
+      summary: Mark an alert as seen
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      tags:
+      - analytics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlertSeenRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AlertSeenRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AlertSeenRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+        '400':
+          description: '`invalid`: unknown key'
   /api/v1/analytics/campaigns/:
     get:
       operationId: analytics_campaigns_retrieve
@@ -2054,6 +2116,36 @@ paths:
               schema:
                 $ref: '#/components/schemas/Campaign'
           description: ''
+  /api/v1/campaigns/{id}/failure-reasons/:
+    get:
+      operationId: campaigns_failure_reasons_retrieve
+      description: How many recipients failed with each error code, over every failed
+        recipient of the campaign, largest first.
+      parameters:
+      - in: header
+        name: X-Workspace-ID
+        schema:
+          type: string
+          format: uuid
+        description: Workspace to act in. The caller must be a member.
+        required: true
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - campaigns
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignFailureReasons'
+          description: ''
   /api/v1/campaigns/{id}/launch/:
     post:
       operationId: campaigns_launch_create
@@ -2152,6 +2244,11 @@ paths:
         description: The pagination cursor value.
         schema:
           type: string
+      - in: query
+        name: error_code
+        schema:
+          type: string
+        description: Only recipients with this error code, such as `130429`.
       - in: path
         name: id
         schema:
@@ -7135,6 +7232,94 @@ components:
       description: |-
         * `amount` - amount
         * `percent` - percent
+    Alert:
+      type: object
+      properties:
+        key:
+          type: string
+          description: 'Stable while the alert lasts: kind and subject id.'
+        kind:
+          $ref: '#/components/schemas/AlertKindEnum'
+        level:
+          allOf:
+          - $ref: '#/components/schemas/AlertLevelEnum'
+          description: |-
+            `urgent`: sending or selling is stopped; `attention`; `info`.
+
+            * `urgent` - urgent
+            * `attention` - attention
+            * `info` - info
+        area:
+          allOf:
+          - $ref: '#/components/schemas/AlertAreaEnum'
+          description: |-
+            The dashboard area that holds the fix.
+
+            * `whatsapp` - whatsapp
+            * `campaigns` - campaigns
+            * `templates` - templates
+            * `billing` - billing
+            * `store` - store
+            * `account` - account
+        setup:
+          type: boolean
+          description: A setup step to finish, not an error.
+        subject:
+          allOf:
+          - $ref: '#/components/schemas/AlertSubject'
+          nullable: true
+        code:
+          type: string
+          description: Meta's error code behind it, when there is one.
+        count:
+          type: integer
+          description: Messages or recipients affected, when counted.
+        since:
+          type: string
+          format: date-time
+          nullable: true
+        action_role:
+          allOf:
+          - $ref: '#/components/schemas/RoleEnum'
+          description: |-
+            The lowest role that can fix it; others are told to ask an owner or admin.
+
+            * `owner` - Owner
+            * `admin` - Admin
+            * `agent` - Agent
+            * `viewer` - Viewer
+        seen_key:
+          type: string
+          description: 'Set on alerts that last until their page is opened: post it
+            to `alerts/seen/`.'
+      required:
+      - action_role
+      - area
+      - code
+      - count
+      - key
+      - kind
+      - level
+      - seen_key
+      - setup
+      - since
+      - subject
+    AlertAreaEnum:
+      enum:
+      - whatsapp
+      - campaigns
+      - templates
+      - billing
+      - store
+      - account
+      type: string
+      description: |-
+        * `whatsapp` - whatsapp
+        * `campaigns` - campaigns
+        * `templates` - templates
+        * `billing` - billing
+        * `store` - store
+        * `account` - account
     AlertEventEnum:
       enum:
       - new_order
@@ -7147,6 +7332,50 @@ components:
         * `new_booking` - new_booking
         * `needs_attention` - needs_attention
         * `order_cancelled` - order_cancelled
+    AlertKindEnum:
+      enum:
+      - meta_payment
+      - access_lost
+      - account_restricted
+      - whatsapp_setup_failed
+      - number_not_registered
+      - display_name_not_approved
+      - campaign_paused
+      - number_limited
+      - template_category_limit
+      - quality_low
+      - display_name_declined
+      - campaign_speed_limit
+      - campaign_failures
+      - quality_medium
+      - whatsapp_not_connected
+      type: string
+      description: |-
+        * `meta_payment` - meta_payment
+        * `access_lost` - access_lost
+        * `account_restricted` - account_restricted
+        * `whatsapp_setup_failed` - whatsapp_setup_failed
+        * `number_not_registered` - number_not_registered
+        * `display_name_not_approved` - display_name_not_approved
+        * `campaign_paused` - campaign_paused
+        * `number_limited` - number_limited
+        * `template_category_limit` - template_category_limit
+        * `quality_low` - quality_low
+        * `display_name_declined` - display_name_declined
+        * `campaign_speed_limit` - campaign_speed_limit
+        * `campaign_failures` - campaign_failures
+        * `quality_medium` - quality_medium
+        * `whatsapp_not_connected` - whatsapp_not_connected
+    AlertLevelEnum:
+      enum:
+      - urgent
+      - attention
+      - info
+      type: string
+      description: |-
+        * `urgent` - urgent
+        * `attention` - attention
+        * `info` - info
     AlertRecipient:
       type: object
       properties:
@@ -7222,6 +7451,55 @@ components:
         * `pending` - pending
         * `verified` - verified
         * `opted_out` - opted_out
+    AlertSeenRequest:
+      type: object
+      properties:
+        key:
+          type: string
+          minLength: 1
+          maxLength: 128
+      required:
+      - key
+    AlertSubject:
+      type: object
+      properties:
+        type:
+          $ref: '#/components/schemas/AlertSubjectTypeEnum'
+        id:
+          type: string
+        name:
+          type: string
+          description: Account or campaign name, or the display number.
+      required:
+      - id
+      - name
+      - type
+    AlertSubjectTypeEnum:
+      enum:
+      - waba
+      - phone_number
+      - campaign
+      - template
+      type: string
+      description: |-
+        * `waba` - waba
+        * `phone_number` - phone_number
+        * `campaign` - campaign
+        * `template` - template
+    Alerts:
+      type: object
+      properties:
+        alerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Alert'
+        whatsapp_account_count:
+          type: integer
+          description: 'Connected WhatsApp Business Accounts: name the account when
+            more than one.'
+      required:
+      - alerts
+      - whatsapp_account_count
     AnalyticsCampaignRow:
       type: object
       properties:
@@ -7551,7 +7829,12 @@ components:
           type: string
           format: date-time
           nullable: true
+        active:
+          type: boolean
+          description: Meta's newest 131042 on one of the workspace's accounts has
+            no outbound message accepted by Meta after it (the `meta_payment` alert).
       required:
+      - active
       - failed_last_7_days
       - last_failed_at
     AnalyticsPaymentMethodEnum:
@@ -8477,6 +8760,33 @@ components:
             type: string
             format: uuid
           maxItems: 5000
+    CampaignFailureReason:
+      type: object
+      properties:
+        error_code:
+          type: string
+          readOnly: true
+          description: The code stored on the recipients; empty when none was given.
+        count:
+          type: integer
+          readOnly: true
+      required:
+      - count
+      - error_code
+    CampaignFailureReasons:
+      type: object
+      properties:
+        total_failed:
+          type: integer
+          readOnly: true
+        reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/CampaignFailureReason'
+          readOnly: true
+      required:
+      - reasons
+      - total_failed
     CampaignRecipient:
       type: object
       properties:

@@ -16,7 +16,7 @@ from . import alerts, exports, meta_spend, reports
 from .ranges import ReportRange, parse_range
 from .schema_enums import REPORTS
 from .serializers import (
-    AlertSeenRequestSerializer,
+    AlertSeenSerializer,
     AlertsSerializer,
     AnalyticsCampaignsSerializer,
     AnalyticsCommerceSerializer,
@@ -246,7 +246,7 @@ class AlertsView(AnalyticsView):
 class AlertSeenView(AnalyticsView):
     """Records that the member opened the page of an alert with a ``seen_key``."""
 
-    serializer_class = AlertSeenRequestSerializer
+    serializer_class = AlertSeenSerializer
     required_feature = None
     write_role = Role.VIEWER  # only the member's own record
 
@@ -254,11 +254,11 @@ class AlertSeenView(AnalyticsView):
         operation_id="analytics_alerts_seen_create",
         summary="Mark an alert as seen",
         description="Idempotent. The alert stops showing for this member only.",
-        request=AlertSeenRequestSerializer,
+        request=AlertSeenSerializer,
         responses={204: None, 400: OpenApiResponse(description="`invalid`: unknown key")},
     )
     def post(self, request):
-        body = AlertSeenRequestSerializer(data=request.data)
+        body = AlertSeenSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         key = body.validated_data["key"]
         if not alerts.is_seen_key(key):

@@ -270,5 +270,5 @@ class AlertsSerializer(serializers.Serializer):
     )
 
 
-class AlertSeenRequestSerializer(serializers.Serializer):
+class AlertSeenSerializer(serializers.Serializer):
     key = serializers.CharField(max_length=128)
