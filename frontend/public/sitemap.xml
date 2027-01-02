@@ -58,6 +58,24 @@
     <loc>https://upchatz.com/help/developer-api/</loc>
   </url>
   <url>
+    <loc>https://upchatz.com/help/api-create-key/</loc>
+  </url>
+  <url>
+    <loc>https://upchatz.com/help/api-templates-and-permission/</loc>
+  </url>
+  <url>
+    <loc>https://upchatz.com/help/api-send-message/</loc>
+  </url>
+  <url>
+    <loc>https://upchatz.com/help/api-activity-and-limits/</loc>
+  </url>
+  <url>
+    <loc>https://upchatz.com/help/api-error-codes/</loc>
+  </url>
+  <url>
+    <loc>https://upchatz.com/help/api-key-security/</loc>
+  </url>
+  <url>
     <loc>https://upchatz.com/help/meta-business-verification/</loc>
   </url>
   <url>
@@ -65,6 +83,24 @@
   </url>
   <url>
     <loc>https://upchatz.com/help/message-not-delivered/</loc>
+  </url>
+  <url>
+    <loc>https://upchatz.com/help/failed-customer-number/</loc>
+  </url>
+  <url>
+    <loc>https://upchatz.com/help/failed-marketing-rules/</loc>
+  </url>
+  <url>
+    <loc>https://upchatz.com/help/failed-template-or-message/</loc>
+  </url>
+  <url>
+    <loc>https://upchatz.com/help/failed-account-or-payment/</loc>
+  </url>
+  <url>
+    <loc>https://upchatz.com/help/failed-stopped-by-upchatz/</loc>
+  </url>
+  <url>
+    <loc>https://upchatz.com/help/failed-meta-problem/</loc>
   </url>
   <url>
     <loc>https://upchatz.com/contact/</loc>
