@@ -102,7 +102,7 @@ export function MetaSpendReport({ month, onMonthChange }: { month: string; onMon
         <ReportError title="Couldn't load the Meta charges estimate" error={query.error} onRetry={() => void query.refetch()} />
       ) : (
         <>
-          {month === current && <PaymentIssueBanner failedLast7Days={report.payment_issue.failed_last_7_days} />}
+          {month === current && <PaymentIssueBanner active={report.payment_issue.active} failedLast7Days={report.payment_issue.failed_last_7_days} />}
 
           <div className="rounded-xl border border-line bg-card p-5">
             <p className="text-[13px] text-muted">Estimated total for {monthLabel(report.month)}</p>

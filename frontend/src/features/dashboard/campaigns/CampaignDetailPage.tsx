@@ -8,6 +8,7 @@ import { failureCodeInfo } from '../../../components/app/whatsapp/failureCodes'
 import { site } from '../../../config/site'
 import { formatDateTime, timeZoneName } from '../../../lib/datetime'
 import { useWorkspace } from '../../../lib/workspace'
+import { useSeenOnOpen } from '../alerts/api'
 import { useEmailVerification } from '../auth/emailVerification'
 import { FailureHelpLink } from '../help/FailureHelpLink'
 import { EmailVerificationNotice } from '../auth/EmailVerificationNotice'
@@ -16,6 +17,7 @@ import { campaignError, type FriendlyError } from './campaignErrors'
 import { CampaignFunnel } from './components/CampaignFunnel'
 import { CampaignStatsGrid } from './components/CampaignStatsGrid'
 import { ConfirmDialog } from './components/ConfirmDialog'
+import { FailureReasons } from './components/FailureReasons'
 import { Notice } from './components/Notice'
 import { RecipientsTable } from './components/RecipientsTable'
 import { actionCopy, allowedActions, isEditable, type CampaignAction } from './status'
@@ -39,11 +41,14 @@ export function CampaignDetailPage() {
   const [alert, setAlert] = useState<FriendlyError | null>(null)
   const { blocked, handleRejection } = useEmailVerification()
   const noticeRef = useRef<HTMLDivElement>(null)
+  const [failureCode, setFailureCode] = useState<string | null>(null)
   // Only resuming sends messages; pausing and cancelling always work.
   const resumeBlocked = pending === 'resume' && blocked
   const base = `/app/w/${workspaceId}/campaigns`
 
   useCampaignProgress(workspaceId)
+  // Opening the page clears its "many messages failed" alert for this member.
+  useSeenOnOpen(id)
 
   const transition = useMutation({
     mutationFn: (action: CampaignAction) => runAction(id, action),
@@ -188,7 +193,8 @@ export function CampaignDetailPage() {
 
       <CampaignStatsGrid stats={data.stats} />
       <CampaignFunnel stats={data.stats} />
-      <RecipientsTable campaignId={data.id} campaignStatus={data.status} />
+      <FailureReasons campaignId={data.id} failed={data.stats.failed} selectedCode={failureCode} onSelectCode={setFailureCode} />
+      <RecipientsTable campaignId={data.id} campaignStatus={data.status} errorCode={failureCode} onErrorCodeChange={setFailureCode} />
 
       <ConfirmDialog
         open={pending !== null}

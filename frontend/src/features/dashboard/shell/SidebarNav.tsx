@@ -6,6 +6,9 @@ import { useWorkspace } from '../../../lib/workspace'
 import { visibleNavTree, type NavSectionDef } from '../registry'
 import { prefetchArea, prefetchAreasWhenIdle } from '../registry/prefetch'
 import type { NavItem } from '../registry/types'
+import { useNavMarks } from '../alerts/alertsContext'
+import { combineMarks, type NavMark } from '../alerts/marks'
+import { NavMarkDescription, NavMarkIcon } from '../alerts/ShellAlertControls'
 import { setNavSectionOpen, useNavSections } from './navSections'
 
 /** Row sizing shared by links and section buttons: 36 px (32 px nested), 44 px on touch screens. */
@@ -39,72 +42,87 @@ function isActive(item: NavItem, workspaceId: string, pathname: string) {
 const NavItemLink = memo(function NavItemLink({
   item,
   nested,
+  mark,
   onNavigate,
 }: {
   item: NavItem
   nested?: boolean
+  /** The item's alert mark (alerts/marks.ts), if any. */
+  mark?: NavMark
   onNavigate?: () => void
 }) {
   const { workspaceId } = useWorkspace()
+  const markId = useId()
   const Icon = item.icon
   return (
-    <NavLink
-      to={hrefFor(workspaceId, item)}
-      end={item.end}
-      data-tour={item.id}
-      onClick={onNavigate}
-      onPointerEnter={() => prefetchArea(item.to)}
-      onFocus={() => prefetchArea(item.to)}
-      onTouchStart={() => prefetchArea(item.to)}
-      className={({ isActive: active, isPending }) =>
-        cn(
-          rowClass,
-          nested ? 'h-8' : 'h-9',
-          active || isPending ? 'bg-ink/[0.06] font-medium text-ink' : 'text-ink-2 hover:bg-ink/[0.04] hover:text-ink',
-        )
-      }
-    >
-      {({ isActive: active, isPending }) => (
-        <>
-          <ActiveBar on={active} />
-          {/* Nested rows sit on the section's guide line, without an icon. */}
-          {!nested && (
-            <Icon
-              className={cn(
-                'size-4 shrink-0 transition-colors duration-150',
-                isPending ? 'text-accent' : active ? 'text-ink' : 'text-muted group-hover/row:text-ink-2',
-              )}
-              aria-hidden="true"
-            />
-          )}
-          <span className="min-w-0 truncate motion-safe:transition-transform motion-safe:duration-150 motion-safe:group-hover/row:translate-x-0.5">
-            {item.label}
-          </span>
-          {isPending && (
-            <span aria-hidden="true" className="absolute inset-x-2.5 bottom-0 h-0.5 overflow-hidden rounded-full">
-              <span className="route-progress-bar block h-full w-2/5 rounded-full bg-accent" />
+    <>
+      <NavLink
+        to={hrefFor(workspaceId, item)}
+        end={item.end}
+        data-tour={item.id}
+        aria-describedby={mark ? markId : undefined}
+        onClick={onNavigate}
+        onPointerEnter={() => prefetchArea(item.to)}
+        onFocus={() => prefetchArea(item.to)}
+        onTouchStart={() => prefetchArea(item.to)}
+        className={({ isActive: active, isPending }) =>
+          cn(
+            rowClass,
+            nested ? 'h-8' : 'h-9',
+            active || isPending ? 'bg-ink/[0.06] font-medium text-ink' : 'text-ink-2 hover:bg-ink/[0.04] hover:text-ink',
+          )
+        }
+      >
+        {({ isActive: active, isPending }) => (
+          <>
+            <ActiveBar on={active} />
+            {/* Nested rows sit on the section's guide line, without an icon. */}
+            {!nested && (
+              <Icon
+                className={cn(
+                  'size-4 shrink-0 transition-colors duration-150',
+                  isPending ? 'text-accent' : active ? 'text-ink' : 'text-muted group-hover/row:text-ink-2',
+                )}
+                aria-hidden="true"
+              />
+            )}
+            <span className="min-w-0 flex-1 truncate motion-safe:transition-transform motion-safe:duration-150 motion-safe:group-hover/row:translate-x-0.5">
+              {item.label}
             </span>
-          )}
-        </>
-      )}
-    </NavLink>
+            {mark && <NavMarkIcon mark={mark} />}
+            {isPending && (
+              <span aria-hidden="true" className="absolute inset-x-2.5 bottom-0 h-0.5 overflow-hidden rounded-full">
+                <span className="route-progress-bar block h-full w-2/5 rounded-full bg-accent" />
+              </span>
+            )}
+          </>
+        )}
+      </NavLink>
+      {mark && <NavMarkDescription id={markId} mark={mark} />}
+    </>
   )
 })
 
 const NavSectionGroup = memo(function NavSectionGroup({
   section,
   items,
+  marks,
   open,
   containsActive,
   onNavigate,
 }: {
   section: NavSectionDef
   items: NavItem[]
+  /** Alert marks of the nav items, by item id. */
+  marks: ReadonlyMap<string, NavMark>
   open: boolean
   containsActive: boolean
   onNavigate?: () => void
 }) {
   const listId = useId()
+  const markId = useId()
+  // Collapsed, the section carries its pages' marks, so a problem is never hidden in a closed section.
+  const sectionMark = open ? undefined : combineMarks(items.map((item) => marks.get(item.id)))
   const Icon = section.icon
   // A collapsed section holding the current page is marked, so the page is never "nowhere" in the nav.
   const marked = containsActive && !open
@@ -116,6 +134,7 @@ const NavSectionGroup = memo(function NavSectionGroup({
         aria-expanded={open}
         aria-controls={listId}
         data-nav-section={section.id}
+        aria-describedby={sectionMark ? markId : undefined}
         onClick={() => setNavSectionOpen(section.id, !open)}
         onPointerEnter={() => items.forEach((item) => prefetchArea(item.to))}
         className={cn(
@@ -133,6 +152,7 @@ const NavSectionGroup = memo(function NavSectionGroup({
           aria-hidden="true"
         />
         <span className="min-w-0 flex-1 truncate">{section.label}</span>
+        {sectionMark && <NavMarkIcon mark={sectionMark} />}
         <ChevronRight
           className={cn(
             'size-4 shrink-0 text-muted motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out',
@@ -141,6 +161,7 @@ const NavSectionGroup = memo(function NavSectionGroup({
           aria-hidden="true"
         />
       </button>
+      {sectionMark && <NavMarkDescription id={markId} mark={sectionMark} />}
       {/*
         Kept in the DOM while collapsed, so aria-controls resolves and the tour can find its items.
         Opening animates the grid row from 0fr to 1fr (no height measuring) and fades the pages in one
@@ -165,7 +186,7 @@ const NavSectionGroup = memo(function NavSectionGroup({
               )}
               style={{ transitionDelay: open ? `${40 + index * 30}ms` : '0ms' }}
             >
-              <NavItemLink item={item} nested onNavigate={onNavigate} />
+              <NavItemLink item={item} nested mark={marks.get(item.id)} onNavigate={onNavigate} />
             </li>
           ))}
         </ul>
@@ -185,6 +206,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   // The tree only changes with the role; route changes re-render the nav but don't rebuild it.
   const entries = useMemo(() => visibleNavTree(role), [role])
   const sections = useNavSections()
+  const marks = useNavMarks()
   const itemsKey = entries
     .flatMap((entry) => (entry.kind === 'item' ? [entry.item] : entry.items))
     .map((item) => item.to)
@@ -213,13 +235,14 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
         {entries.map((entry) =>
           entry.kind === 'item' ? (
             <li key={entry.item.id}>
-              <NavItemLink item={entry.item} onNavigate={onNavigate} />
+              <NavItemLink item={entry.item} mark={marks.get(entry.item.id)} onNavigate={onNavigate} />
             </li>
           ) : (
             <NavSectionGroup
               key={entry.section.id}
               section={entry.section}
               items={entry.items}
+              marks={marks}
               open={
                 (sections.expanded[entry.section.id] ?? entry.section.id === activeSection) ||
                 sections.revealed === entry.section.id

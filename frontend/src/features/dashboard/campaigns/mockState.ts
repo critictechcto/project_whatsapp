@@ -42,6 +42,7 @@ export const campaignIds = {
   navratri: '6b0e2c4a-8d1f-4e3b-9a5c-7f2d1e0c0004',
   wholesaleDraft: '6b0e2c4a-8d1f-4e3b-9a5c-7f2d1e0c0005',
   weekendCombo: '6b0e2c4a-8d1f-4e3b-9a5c-7f2d1e0c0006',
+  newYear: '6b0e2c4a-8d1f-4e3b-9a5c-7f2d1e0c0007',
 } as const
 
 export const mockTagIds = { regular: seedTags[0].id, diwali: seedTags[1].id, wholesale: seedTags[2].id } as const
@@ -264,6 +265,17 @@ function build(): CampaignRecord[] {
   const read = (replied = false): ProgressStep => ({ status: 'read', replied })
   const step = (status: RecipientStatus, errorCode?: string): ProgressStep => ({ status, errorCode })
 
+  const shippedMapping: Mapping = {
+    header: { source: 'attribute', value: 'order_id', fallback: 'update' },
+    body: [
+      { source: 'contact_field', value: 'name', fallback: 'there' },
+      { source: 'attribute', value: 'last_order', fallback: 'sweets' },
+      { source: 'static', value: '1 Jan', fallback: '' },
+    ],
+    buttons: { '0': { source: 'attribute', value: 'order_id', fallback: 'orders' } },
+  }
+  const times = (count: number, value: ProgressStep): ProgressStep[] => Array.from({ length: count }, () => value)
+
   const seeds: Seed[] = [
     {
       id: campaignIds.diwali,
@@ -350,6 +362,28 @@ function build(): CampaignRecord[] {
         "Meta limited sending from this number (error 131048). UpChatz paused the campaign so the customers not sent yet aren't missed. Check the number's quality rating in WhatsApp Manager and wait for Meta to lift the limit. Then resume the campaign.",
       progress: [read(), read(true), step('delivered'), step('delivered'), step('sent'), step('failed', '131048'), step('failed', '131048')],
     },
+    // Finished with many failures, mostly Meta's sending speed limit: the "Why messages failed"
+    // section and the "many messages failed" alert.
+    {
+      id: campaignIds.newYear,
+      name: 'New year order updates',
+      templateId: templateIds.orderShipped,
+      audience: { tag_ids: [], match: 'any', contact_ids: Array.from({ length: 30 }, (_, i) => contactId(i)) },
+      mapping: shippedMapping,
+      status: 'completed',
+      createdBy: rohan,
+      createdAt: hoursAgo(50),
+      startedAt: hoursAgo(48),
+      completedAt: hoursAgo(47),
+      progress: [
+        ...times(5, read()),
+        ...times(4, step('delivered')),
+        ...times(12, step('failed', '130429')),
+        ...times(3, step('failed', '131042')),
+        ...times(2, step('failed', '131026')),
+        step('failed', '131999'),
+      ],
+    },
     {
       id: campaignIds.navratri,
       name: 'Navratri greetings',
@@ -382,6 +416,18 @@ let snapshot: { token: unknown; records: CampaignRecord[] } | null = null
 export function campaignRecords(): CampaignRecord[] {
   if (!snapshot || snapshot.token !== db.generation) snapshot = { token: db.generation, records: build() }
   return snapshot.records
+}
+
+/** Failed recipients by error code, largest first, like `GET /campaigns/{id}/failure-reasons/`. */
+export function failureReasons(record: CampaignRecord): Schemas['CampaignFailureReasons'] {
+  const counts = new Map<string, number>()
+  for (const recipient of record.recipients) {
+    if (recipient.status === 'failed') counts.set(recipient.error_code, (counts.get(recipient.error_code) ?? 0) + 1)
+  }
+  const reasons = [...counts]
+    .map(([error_code, count]) => ({ error_code, count }))
+    .sort((a, b) => b.count - a.count || a.error_code.localeCompare(b.error_code))
+  return { total_failed: reasons.reduce((sum, reason) => sum + reason.count, 0), reasons }
 }
 
 export function findCampaign(workspaceId: string, id: string): CampaignRecord | undefined {

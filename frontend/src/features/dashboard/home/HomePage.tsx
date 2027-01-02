@@ -2,7 +2,6 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import { PageHeader } from '../../../components/app'
 import { metaFees } from '../../../config/site'
 import { useWorkspace } from '../../../lib/workspace'
-import { MetaPaymentIssueBanner } from '../analytics/components/PaymentIssueBanner'
 import { WHATSAPP_MANAGER_URL } from '../analytics/metaSpend'
 import { useMe } from '../auth/session'
 import { useOnboarding, useUpdateOnboarding } from '../onboarding/api'
@@ -110,8 +109,6 @@ export function HomePage() {
         description="Your WhatsApp workspace at a glance."
         actions={<HelpLink className="text-sm">Help: setup guides</HelpLink>}
       />
-
-      <MetaPaymentIssueBanner />
 
       {!onboarding.data?.checklist_dismissed && (
         <SetupChecklist steps={steps} onHide={() => updateOnboarding.mutate({ checklist_dismissed: true })} />

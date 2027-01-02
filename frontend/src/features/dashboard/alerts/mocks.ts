@@ -1,0 +1,141 @@
+import type { Schemas } from '../../../api/types'
+import { db } from '../../../mocks/db'
+import { authorize, http, validationError } from '../../../mocks/utils'
+import { mockMetaPaymentIssue } from '../analytics/mockMetaSpend'
+import { campaignRecords } from '../campaigns/mockState'
+import type { AreaMockHandlers } from '../registry/types'
+import { whatsappState } from '../whatsapp/mockState'
+
+type Alert = Schemas['Alert']
+type Alerts = Schemas['Alerts']
+
+/**
+ * `GET /api/v1/analytics/alerts/`, worked out from the other mocks like the API does from stored
+ * state: WhatsApp accounts and numbers, campaigns, and the payment issue hook of the Meta charges
+ * mock (`setMockMetaPaymentIssue`). Sharma Sweets starts with its two paused campaigns and a
+ * finished one with many failures; Kaveri Dental Clinic has no number connected yet.
+ */
+
+const MANY_FAILURES_MIN = 10
+const MANY_FAILURES_PERCENT = 20
+const FINISHED_WINDOW_MS = 14 * 86_400_000
+const levelOrder = { urgent: 0, attention: 1, info: 2 } as const
+const kindOrder: Alert['kind'][] = [
+  'meta_payment',
+  'access_lost',
+  'account_restricted',
+  'whatsapp_setup_failed',
+  'number_not_registered',
+  'display_name_not_approved',
+  'campaign_paused',
+  'number_limited',
+  'template_category_limit',
+  'quality_low',
+  'display_name_declined',
+  'campaign_speed_limit',
+  'campaign_failures',
+  'quality_medium',
+  'whatsapp_not_connected',
+]
+
+let snapshot: unknown = null
+let seen = new Set<string>()
+
+function seenKeys(): Set<string> {
+  if (snapshot !== db.users) {
+    snapshot = db.users
+    seen = new Set()
+  }
+  return seen
+}
+
+export function mockAlert(fields: Pick<Alert, 'kind' | 'level' | 'area'> & Partial<Alert>): Alert {
+  const subject = fields.subject ?? null
+  return {
+    key: subject ? `${fields.kind}:${subject.id}` : fields.kind,
+    setup: false,
+    subject,
+    code: '',
+    count: 0,
+    since: null,
+    action_role: 'admin',
+    seen_key: '',
+    ...fields,
+  }
+}
+
+export function mockAlerts(workspaceId: string, userId: string): Alerts {
+  const alerts: Alert[] = []
+  const { accounts, numbers } = whatsappState()
+  const wabas = accounts.filter((account) => account.workspace_id === workspaceId && account.status !== 'disconnected')
+  const phones = numbers.filter((number) => number.workspace_id === workspaceId && wabas.some((waba) => waba.id === number.waba))
+
+  const payment = mockMetaPaymentIssue(workspaceId)
+  if (payment > 0 && wabas[0]) {
+    const waba = wabas[0]
+    alerts.push(mockAlert({ kind: 'meta_payment', level: 'urgent', area: 'whatsapp', code: '131042', count: payment, subject: { type: 'waba', id: waba.id, name: waba.name } }))
+  }
+  for (const waba of wabas) {
+    if (waba.status === 'restricted' || waba.status === 'disabled') {
+      alerts.push(mockAlert({ kind: 'account_restricted', level: 'urgent', area: 'whatsapp', subject: { type: 'waba', id: waba.id, name: waba.name } }))
+    }
+  }
+  for (const phone of phones) {
+    const subject = { type: 'phone_number' as const, id: phone.id, name: phone.display_phone_number }
+    if (phone.registration_status === 'failed' && !phone.is_coexistence) alerts.push(mockAlert({ kind: 'number_not_registered', level: 'urgent', area: 'whatsapp', subject }))
+    if (phone.quality_rating === 'RED') alerts.push(mockAlert({ kind: 'quality_low', level: 'attention', area: 'whatsapp', subject }))
+    else if (phone.quality_rating === 'YELLOW') alerts.push(mockAlert({ kind: 'quality_medium', level: 'info', area: 'whatsapp', subject }))
+  }
+  if (phones.length === 0) alerts.push(mockAlert({ kind: 'whatsapp_not_connected', level: 'info', area: 'whatsapp', setup: true }))
+
+  const now = Date.now()
+  for (const { workspaceId: owner, campaign, recipients } of campaignRecords()) {
+    if (owner !== workspaceId) continue
+    const subject = { type: 'campaign' as const, id: campaign.id, name: campaign.name }
+    if (campaign.status === 'paused' && campaign.last_error) {
+      alerts.push(mockAlert({ kind: 'campaign_paused', level: 'urgent', area: 'campaigns', code: campaign.last_error_code, subject, since: campaign.updated_at }))
+    }
+    if (campaign.status === 'running' || campaign.status === 'paused') {
+      const speed = recipients.filter((recipient) => recipient.status === 'failed' && recipient.error_code === '130429').length
+      if (speed) alerts.push(mockAlert({ kind: 'campaign_speed_limit', level: 'attention', area: 'campaigns', code: '130429', count: speed, subject }))
+    }
+    const finishedAt = campaign.completed_at ? new Date(campaign.completed_at).getTime() : 0
+    const { failed, total, skipped } = campaign.stats
+    const seenKey = `campaign_failures:${campaign.id}`
+    if (
+      (campaign.status === 'completed' || campaign.status === 'failed') &&
+      now - finishedAt <= FINISHED_WINDOW_MS &&
+      failed >= MANY_FAILURES_MIN &&
+      failed * 100 >= MANY_FAILURES_PERCENT * Math.max(total - skipped, 1) &&
+      !seenKeys().has(`${workspaceId}:${userId}:${seenKey}`)
+    ) {
+      const codes = new Map<string, number>()
+      for (const recipient of recipients) if (recipient.status === 'failed') codes.set(recipient.error_code, (codes.get(recipient.error_code) ?? 0) + 1)
+      const top = [...codes].sort((a, b) => b[1] - a[1] || b[0].localeCompare(a[0]))[0]?.[0] ?? ''
+      alerts.push(
+        mockAlert({ kind: 'campaign_failures', level: 'attention', area: 'campaigns', code: top, count: failed, subject, since: campaign.completed_at, action_role: 'viewer', seen_key: seenKey }),
+      )
+    }
+  }
+
+  alerts.sort((a, b) => levelOrder[a.level] - levelOrder[b.level] || kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind))
+  return { alerts, whatsapp_account_count: wabas.length }
+}
+
+export const handlers: AreaMockHandlers = [
+  http.get('/api/v1/analytics/alerts/', ({ request, response }) => {
+    const ctx = authorize(request)
+    if (ctx instanceof Response) return response.untyped(ctx)
+    return response(200).json(mockAlerts(ctx.workspace.id, ctx.user.id))
+  }),
+
+  http.post('/api/v1/analytics/alerts/seen/', async ({ request, response }) => {
+    const ctx = authorize(request)
+    if (ctx instanceof Response) return response.untyped(ctx)
+    const body = (await request.json().catch(() => null)) as { key?: unknown } | null
+    const key = typeof body?.key === 'string' ? body.key : ''
+    if (!/^campaign_failures:[0-9a-f-]{1,64}$/.test(key)) return response.untyped(validationError({ key: ['Use the seen_key of an alert.'] }))
+    seenKeys().add(`${ctx.workspace.id}:${ctx.user.id}:${key}`)
+    return response(204).empty()
+  }),
+]

@@ -286,10 +286,11 @@ describe('Meta charges', () => {
     expect(await within(section).findByText(`Estimated total for ${previous.label}`, undefined, slow)).toBeInTheDocument()
   })
 
-  it('shows the payment banner with a WhatsApp Manager link and no dismiss button', async () => {
+  it('shows the payment banner in the Meta charges tab with a WhatsApp Manager link and no dismiss button', async () => {
     setMockMetaPaymentIssue(ids.sharmaSweets, 1)
     signIn()
-    renderDashboard(base)
+    // Other tabs rely on the shell's alert banner (alerts/AlertBanner) instead.
+    renderDashboard(`${base}?tab=meta`)
     const banner = await screen.findByRole('alert', {}, slow)
     expect(banner).toHaveTextContent(
       'Meta stopped delivering some messages because of a payment issue. Add or fix the payment method in WhatsApp Manager.',

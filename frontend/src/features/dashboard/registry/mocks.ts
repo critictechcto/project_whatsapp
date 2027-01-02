@@ -3,6 +3,7 @@
  * builds and tests, so none of this ships in a live build.
  */
 import type { HttpHandler } from 'msw'
+import { handlers as alerts } from '../alerts/mocks'
 import { handlers as analytics } from '../analytics/mocks'
 import { handlers as automations } from '../automations/mocks'
 import { handlers as billing } from '../billing/mocks'
@@ -22,6 +23,7 @@ import { handlers as templates } from '../templates/mocks'
 import { handlers as whatsapp } from '../whatsapp/mocks'
 
 export const areaMockHandlers: HttpHandler[] = [
+  ...alerts,
   ...onboarding,
   ...home,
   ...inbox,

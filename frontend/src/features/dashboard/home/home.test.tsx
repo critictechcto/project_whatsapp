@@ -364,19 +364,17 @@ describe('Meta charges on home', () => {
     expect(screen.queryByText(/Meta stopped delivering some messages/)).not.toBeInTheDocument()
   })
 
-  it('shows a payment banner without a dismiss button when Meta refused messages', async () => {
+  it('shows the payment problem in the shell banner, not a second banner on Home', async () => {
     useHomeMocks({})
     setMockMetaPaymentIssue(ids.sharmaSweets, 4)
     signIn()
     renderDashboard(home)
-    const banner = (await screen.findByText(/Meta stopped delivering some messages because of a payment issue/, undefined, { timeout: 10_000 })).closest(
-      '[role="alert"]',
-    )!
-    expect(within(banner as HTMLElement).getByText(/4 messages failed for this reason in the last 7 days/)).toBeInTheDocument()
-    const link = within(banner as HTMLElement).getByRole('link', { name: /Open WhatsApp Manager/ })
-    expect(link).toHaveAttribute('href', 'https://business.facebook.com/wa/manage/')
+    const banner = await screen.findByRole('region', { name: 'Workspace alert' }, { timeout: 10_000 })
+    expect(banner).toHaveTextContent("Meta can't take payment for your WhatsApp account. Messages may not send until you fix it.")
+    const link = within(banner).getByRole('link', { name: /Fix payment/ })
+    expect(link).toHaveAttribute('href', 'https://upchatz.com/help/meta-payment-method/')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-    expect(within(banner as HTMLElement).queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Meta stopped delivering some messages/)).not.toBeInTheDocument()
   })
 })
 

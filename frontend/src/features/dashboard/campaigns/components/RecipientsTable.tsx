@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { api, unwrap } from '../../../../api/client'
 import { errorMessage } from '../../../../api/errors'
 import { useCursorQuery } from '../../../../api/pagination'
@@ -18,15 +19,39 @@ const filters: readonly TabOption<Filter>[] = [
   ...recipientStatuses.map((status) => ({ value: status, label: statusInfo(status).label })),
 ]
 
-export function RecipientsTable({ campaignId, campaignStatus }: { campaignId: string; campaignStatus: CampaignStatus }) {
+export function RecipientsTable({
+  campaignId,
+  campaignStatus,
+  errorCode = null,
+  onErrorCodeChange,
+}: {
+  campaignId: string
+  campaignStatus: CampaignStatus
+  /** Only failed recipients with this error code (chosen in "Why messages failed"). */
+  errorCode?: string | null
+  onErrorCodeChange?: (code: string | null) => void
+}) {
   const { workspaceId, timeZone } = useWorkspace()
-  const [filter, setFilter] = useState<Filter>('all')
+  const [chosen, setChosen] = useState<Filter>('all')
+  const filter: Filter = errorCode ? 'failed' : chosen
   const status = filter === 'all' ? undefined : filter
+  const code = errorCode ?? undefined
+  const sectionRef = useRef<HTMLElement>(null)
+
+  // A reason chosen above: show the list it filters.
+  useEffect(() => {
+    if (errorCode) sectionRef.current?.scrollIntoView({ block: 'start' })
+  }, [errorCode])
 
   const recipients = useCursorQuery<CampaignRecipient>({
-    queryKey: campaignKeys.custom(workspaceId, 'recipients', campaignId, { status }),
+    queryKey: campaignKeys.custom(workspaceId, 'recipients', campaignId, { status, error_code: code }),
     queryFn: ({ cursor, signal }) =>
-      unwrap(api.GET('/api/v1/campaigns/{id}/recipients/', { params: { path: { id: campaignId }, query: { status, cursor } }, signal })),
+      unwrap(
+        api.GET('/api/v1/campaigns/{id}/recipients/', {
+          params: { path: { id: campaignId }, query: { status, error_code: code, cursor } },
+          signal,
+        }),
+      ),
   })
 
   const columns: Column<CampaignRecipient>[] = [
@@ -74,11 +99,37 @@ export function RecipientsTable({ campaignId, campaignStatus }: { campaignId: st
   const notStarted = campaignStatus === 'draft' || campaignStatus === 'scheduled'
 
   return (
-    <section aria-labelledby="campaign-recipients-heading" className="flex flex-col gap-3">
+    <section ref={sectionRef} aria-labelledby="campaign-recipients-heading" className="flex scroll-mt-20 flex-col gap-3">
       <h2 id="campaign-recipients-heading" className="font-display text-lg font-semibold tracking-[-0.01em] text-ink">
         Recipients
       </h2>
-      <Tabs label="Filter recipients by status" items={filters} value={filter} onValueChange={setFilter} />
+      <Tabs
+        label="Filter recipients by status"
+        items={filters}
+        value={filter}
+        onValueChange={(value) => {
+          onErrorCodeChange?.(null)
+          setChosen(value)
+        }}
+      />
+      {errorCode && (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-2">
+          <span>
+            Failed with code <span className="font-mono text-ink">{errorCode}</span> only.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setChosen('failed')
+              onErrorCodeChange?.(null)
+            }}
+            className="touch-target inline-flex items-center gap-1 font-medium text-accent-2 underline underline-offset-2 hover:text-accent"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+            Show every failed recipient
+          </button>
+        </p>
+      )}
       {recipients.isError ? (
         <Notice tone="error" title="Couldn't load recipients">
           {errorMessage(recipients.error)}

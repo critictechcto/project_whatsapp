@@ -7,7 +7,6 @@ import { CommerceReport } from './components/CommerceReport'
 import { KpiCards } from './components/KpiCards'
 import { MetaSpendReport } from './components/MetaSpendReport'
 import { MessagesReport } from './components/MessagesReport'
-import { MetaPaymentIssueBanner } from './components/PaymentIssueBanner'
 import { RangeControl } from './components/RangeControl'
 import { ReportError } from './components/ReportStates'
 import { CampaignsReport, TeamReport, TemplatesReport } from './components/TableReports'
@@ -99,8 +98,6 @@ export function AnalyticsPage() {
         }
         actions={<RangeControl range={range} today={today} onChange={(next) => update({ range: next })} />}
       />
-
-      {tab !== 'meta' && <MetaPaymentIssueBanner />}
 
       {invalid && (
         <p role="status" className="rounded-lg border border-amber/25 bg-amber-soft/70 px-3.5 py-2.5 text-sm text-ink-2">

@@ -17,6 +17,7 @@ import {
   advanceCampaigns,
   campaignRecords,
   evaluateAudience,
+  failureReasons,
   findCampaign,
   materialise,
   mockTemplate,
@@ -286,8 +287,19 @@ export const handlers: AreaMockHandlers = [
     const record = findCampaign(ctx.workspace.id, params.id)
     if (!record) return response.untyped(notFound())
     const status = query.get('status')
-    const items = record.recipients.filter((recipient) => !status || recipient.status === status).map(toRecipient)
+    const errorCode = query.get('error_code')
+    const items = record.recipients
+      .filter((recipient) => (!status || recipient.status === status) && (!errorCode || recipient.error_code === errorCode))
+      .map(toRecipient)
     return response(200).json(paginate(request, items))
+  }),
+
+  http.get('/api/v1/campaigns/{id}/failure-reasons/', ({ request, params, response }) => {
+    const ctx = authorize(request)
+    if (ctx instanceof Response) return response.untyped(ctx)
+    const record = findCampaign(ctx.workspace.id, params.id)
+    if (!record) return response.untyped(notFound())
+    return response(200).json(failureReasons(record))
   }),
 ]
 

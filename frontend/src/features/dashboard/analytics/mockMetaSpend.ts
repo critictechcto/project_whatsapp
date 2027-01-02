@@ -39,6 +39,11 @@ export function setMockMetaPaymentIssue(workspaceId: string, failedLast7Days: nu
   issues().set(workspaceId, failedLast7Days)
 }
 
+/** The messages set by `setMockMetaPaymentIssue`; above 0, the mock alerts show the payment alert too. */
+export function mockMetaPaymentIssue(workspaceId: string): number {
+  return issues().get(workspaceId) ?? 0
+}
+
 /** Deterministic 0–1 from a string key (FNV-1a). */
 function rand(key: string): number {
   let h = 2166136261
@@ -107,6 +112,8 @@ export function metaSpend(workspaceId: string, month: string, today: string, tim
     payment_issue: {
       failed_last_7_days: failed,
       last_failed_at: failed > 0 ? new Date(Date.now() - 3 * 3_600_000).toISOString() : null,
+      // The mock has no later accepted message, so a failure still counts as unresolved.
+      active: failed > 0,
     },
   }
 }

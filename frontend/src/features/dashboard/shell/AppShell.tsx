@@ -1,10 +1,16 @@
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useId, useState, type ReactNode } from 'react'
 import { Menu } from 'lucide-react'
 import { Drawer } from '../../../components/app'
 import { Logo } from '../../../components/ui/Logo'
 import { cn } from '../../../lib/cn'
 import { site } from '../../../config/site'
 import { useWorkspace } from '../../../lib/workspace'
+import { AlertBanner } from '../alerts/AlertBanner'
+import { AlertIcon } from '../alerts/AlertIcon'
+import { useMenuMark } from '../alerts/alertsContext'
+import { AlertsProvider } from '../alerts/AlertsProvider'
+import { markDescription } from '../alerts/marks'
+import { AlertsButton } from '../alerts/ShellAlertControls'
 import { TrialBanner, TrialCheckoutProvider } from '../billing/TrialGate'
 import { OnboardingGate } from '../onboarding/OnboardingGate'
 import { TourProvider } from '../onboarding/tour/TourProvider'
@@ -23,8 +29,9 @@ import { WorkspaceSwitcher } from './WorkspaceSwitcher'
 function SidebarContent({ onNavigate, className }: { onNavigate?: () => void; className?: string }) {
   return (
     <div className={cn('flex flex-col gap-3', className)}>
-      <div className="shrink-0">
+      <div className="flex shrink-0 flex-col gap-2">
         <WorkspaceSwitcher onNavigate={onNavigate} />
+        <AlertsButton onOpen={onNavigate} />
       </div>
       {/* Padding inside the scroller keeps focus outlines from being clipped. */}
       <div className="-mx-1 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 py-0.5">
@@ -42,7 +49,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <TourProvider>
       <TrialCheckoutProvider>
-        <ShellFrame>{children}</ShellFrame>
+        <AlertsProvider>
+          <ShellFrame>{children}</ShellFrame>
+        </AlertsProvider>
       </TrialCheckoutProvider>
     </TourProvider>
   )
@@ -53,6 +62,8 @@ function ShellFrame({ children }: { children: ReactNode }) {
   const closeMenu = useCallback(() => setMenuOpen(false), [])
   const { workspace } = useWorkspace()
   const navigating = useSlowNavigation()
+  const menuMark = useMenuMark()
+  const menuMarkId = useId()
 
   return (
     // The demo banner sits above the shell: full height minus the banner, so short pages don't scroll.
@@ -77,13 +88,30 @@ function ShellFrame({ children }: { children: ReactNode }) {
             type="button"
             onClick={() => setMenuOpen(true)}
             aria-label="Open navigation"
-            className="touch-target grid size-9 place-items-center rounded-md text-ink hover:bg-ink/5"
+            aria-describedby={menuMark ? menuMarkId : undefined}
+            className="touch-target relative grid size-9 place-items-center rounded-md text-ink hover:bg-ink/5"
           >
             <Menu className="size-5" aria-hidden="true" />
+            {/* The nav's most serious alert mark, so a problem is seen with the menu closed. */}
+            {menuMark && (
+              <span
+                aria-hidden="true"
+                data-nav-mark={menuMark.level}
+                className="absolute -right-1 -top-1 grid size-[18px] place-items-center rounded-full bg-card ring-1 ring-line"
+              >
+                <AlertIcon level={menuMark.level} className="size-3" />
+              </span>
+            )}
           </button>
+          {menuMark && (
+            <span id={menuMarkId} className="sr-only">
+              {markDescription(menuMark)}
+            </span>
+          )}
           <span className="min-w-0 truncate text-sm font-medium text-ink">{workspace.name}</span>
         </header>
 
+        <AlertBanner />
         <EmailVerificationBanner />
         <TrialBanner />
 
