@@ -275,6 +275,22 @@ def apply_stats(campaign_id, delta: Mapping[str, int]) -> None:
         Campaign.objects.filter(pk=campaign_id).update(**updates, updated_at=timezone.now())
 
 
+def failure_reasons(campaign: Campaign) -> dict[str, Any]:
+    """How many of ``campaign``'s recipients failed with each error code, largest first. One
+    aggregate query over every failed recipient, on the ``(campaign, status)`` index."""
+    rows = list(
+        CampaignRecipient.objects.filter(
+            workspace_id=campaign.workspace_id,
+            campaign_id=campaign.pk,
+            status=RecipientStatus.FAILED,
+        )
+        .values("error_code")
+        .annotate(count=Count("pk"))
+        .order_by("-count", "error_code")
+    )
+    return {"total_failed": sum(row["count"] for row in rows), "reasons": rows}
+
+
 def recompute_stats(campaign_id) -> None:
     """Rebuild every counter from the recipient rows."""
     rows = (

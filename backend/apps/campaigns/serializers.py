@@ -191,3 +191,15 @@ class CampaignRecipientSerializer(serializers.Serializer):
     error_code = serializers.CharField(read_only=True)
     message_id = serializers.UUIDField(read_only=True, allow_null=True)
     updated_at = serializers.DateTimeField(read_only=True)
+
+
+class CampaignFailureReasonSerializer(serializers.Serializer):
+    error_code = serializers.CharField(
+        read_only=True, help_text="The code stored on the recipients; empty when none was given."
+    )
+    count = serializers.IntegerField(read_only=True)
+
+
+class CampaignFailureReasonsSerializer(serializers.Serializer):
+    total_failed = serializers.IntegerField(read_only=True)
+    reasons = CampaignFailureReasonSerializer(many=True, read_only=True)

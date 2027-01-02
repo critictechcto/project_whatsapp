@@ -17,6 +17,7 @@ from .models import Campaign, CampaignRecipient
 from .schema_enums import CAMPAIGN_STATUSES, RECIPIENT_STATUSES
 from .serializers import (
     AudiencePreviewSerializer,
+    CampaignFailureReasonsSerializer,
     CampaignRecipientSerializer,
     CampaignSerializer,
     CampaignWriteSerializer,
@@ -27,6 +28,10 @@ CAMPAIGNS_FEATURE_NOTE = (
     " Needs the plan's `campaigns` feature (409 `feature_not_available`, "
     '`details: {"feature": "campaigns"}`).'
 )
+
+
+# ``CampaignRecipient.error_code`` is at most 64 characters.
+ERROR_CODE_MAX_LENGTH = 64
 
 
 def _conflict(description: str) -> dict:
@@ -211,7 +216,14 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
 
     @extend_schema(
         operation_id="campaigns_recipients_list",
-        parameters=[OpenApiParameter("status", OpenApiTypes.STR, enum=RECIPIENT_STATUSES)],
+        parameters=[
+            OpenApiParameter("status", OpenApiTypes.STR, enum=RECIPIENT_STATUSES),
+            OpenApiParameter(
+                "error_code",
+                OpenApiTypes.STR,
+                description="Only recipients with this error code, such as `130429`.",
+            ),
+        ],
         responses=CampaignRecipientSerializer(many=True),
     )
     @action(detail=True, methods=["get"])
@@ -222,5 +234,22 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
         ).select_related("contact")
         if status := _status_filter(request, RECIPIENT_STATUSES):
             queryset = queryset.filter(status=status)
+        if error_code := request.query_params.get("error_code"):
+            if len(error_code) > ERROR_CODE_MAX_LENGTH:
+                raise ValidationError({"error_code": ["Use an error code of up to 64 characters."]})
+            queryset = queryset.filter(error_code=error_code)
         page = self.paginate_queryset(queryset)
         return self.get_paginated_response(CampaignRecipientSerializer(page, many=True).data)
+
+    @extend_schema(
+        operation_id="campaigns_failure_reasons_retrieve",
+        responses=CampaignFailureReasonsSerializer,
+        description=(
+            "How many recipients failed with each error code, over every failed recipient of the "
+            "campaign, largest first."
+        ),
+    )
+    @action(detail=True, methods=["get"], url_path="failure-reasons")
+    def failure_reasons(self, request, pk=None):
+        data = services.failure_reasons(self.get_object())
+        return Response(CampaignFailureReasonsSerializer(data).data)
