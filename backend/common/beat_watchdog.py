@@ -293,7 +293,9 @@ def report_status() -> None:
     from django.conf import settings as django_settings
 
     if getattr(django_settings, "BEAT_WATCHDOG_ENABLED", False):
-        logger.warning(
+        # Inside a worker (-B) the watchdog is meant to stay off: say so without a warning.
+        log = logger.info if _skip_reason == "beat runs inside a worker" else logger.warning
+        log(
             "Beat watchdog enabled but not running (%s): beat will not be restarted if its "
             "loop stops.",
             _skip_reason or "its thread has stopped",

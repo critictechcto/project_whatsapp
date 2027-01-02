@@ -23,7 +23,9 @@ when the installed version changes, so this file is re-checked). What changes:
   restart. Here the name goes back into ``_dirty``, and a reload is skipped while run times are
   unsaved (it would replace them with the older ones from the database). ``CELERY_BEAT_SYNC_EVERY
   = 1`` saves after every send, so a restart repeats at most the last send (plus, during a
-  database outage, the sends whose run times couldn't be saved).
+  database outage, the sends whose run times couldn't be saved). This covers an unavailable
+  database; a save refused for one entry only (a data or permission error) keeps that name but
+  doesn't block reloads, so that one entry can run once more.
 * **Each finished tick is reported** to ``common.beat_watchdog``, which ends beat when ticks stop.
   ``setup_schedule`` starts the watchdog if the import-time start didn't, and logs its status.
 

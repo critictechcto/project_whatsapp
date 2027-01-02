@@ -291,6 +291,7 @@ def test_status_line_is_logged_once_when_running(enabled, caplog):
 
 def test_status_warns_when_enabled_but_not_running(enabled, caplog, monkeypatch):
     enabled.BEAT_WATCHDOG_CHECK_SECONDS = 200  # invalid: more than half the stall limit
+    monkeypatch.setattr(bw.sys, "argv", ["celery", "-A", "config", "beat"])
     with caplog.at_level(logging.INFO, logger="common.beat_watchdog"):
         bw.start_safely(require_program=False)
         bw.report_status()

@@ -126,6 +126,14 @@ def our_records(caplog, level=logging.DEBUG):
 # --- wiring ---------------------------------------------------------------------------------
 
 
+def test_written_for_celery_5_7():
+    version = importlib.metadata.version("celery")
+    assert version.startswith("5.7.") and hasattr(celery_beat.Scheduler, "_do_sync"), (
+        f"celery is {version}: re-check the _do_sync and tick overrides in "
+        "common/beat_scheduler.py against celery.beat.Scheduler before changing this test."
+    )
+
+
 def test_written_for_django_celery_beat_2_9():
     version = importlib.metadata.version("django-celery-beat")
     assert version.startswith("2.9."), (
