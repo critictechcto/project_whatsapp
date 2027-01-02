@@ -476,8 +476,14 @@ The platform client is `get_client(settings.PLATFORM_WA_ACCESS_TOKEN)` sending f
 
 Message cost: the alerts number belongs to UpChatz, so UpChatz pays for templates sent from it. `AlertRecipient` records when that phone last messaged the platform number. While that 24-hour window is open, alerts go out as free-form interactive messages (the same text, buttons and reply ids). The platform template is used only outside the window.
 
-Sending once: `seller_alerts.send_alert` commits the `AlertMessage` row (`queued`), then claims it (`queued` → `sending`, a conditional update committed before Meta is called), calls Meta outside any transaction and saves the result. A redelivered or concurrent task skips a row that is `sending`, `sent` or `failed`, and sends one still `queued` (its first worker died before the claim). When it can't be known whether Meta accepted the alert, it ends `failed` with error code `network_unknown` and is never sent again: a network error or timeout during the send, or a worker that died mid-send. An error where Meta answered and nothing was sent (rate limit, temporary failure) puts the row back in `queued` and is retried up to 3 times. The beat task `seller_alerts.sweep_alerts` (every 5 min) finishes rows no task came back for:
+Sending once: `seller_alerts.send_alert` commits the `AlertMessage` row (`queued`), builds the message and the client, then claims the row (`queued` → `sending`, a conditional update committed before Meta is called), calls Meta outside any transaction and saves the result. A redelivered or concurrent task skips a row that is `sending`, `sent` or `failed`, and sends one still `queued` (its first worker died before the claim). What happens after a failed send depends on what Meta answered:
+- No structured answer (a timeout or dropped connection, a 5xx or edge page without a Graph error body, an unreadable 2xx), or a worker that died mid-send: Meta may have accepted the alert, so it ends `failed` with error code `network_unknown` and is never sent again.
+- A Graph error body with a retryable code (1, 2, 131000, 131016, 133004) or a rate limit (HTTP 429; codes 4, 17, 32, 613, 80007, 130429, 131056): Meta answered that it was not sent, so the row goes back to `queued` and is retried up to 3 times. Small remaining risk: if Meta returns such an error after it had in fact accepted the message, the retry sends a duplicate. This is judged unlikely, and a duplicate alert is preferred over a lost order alert.
+- Any other error: `failed` with Meta's code, not retried.
+
+The beat task `seller_alerts.sweep_alerts` (every 5 min) finishes rows no task came back for:
 - `sending` for over 15 minutes → `network_unknown`;
+- rows left `queued` by the code before this change after a send with no clear answer (`error_code` `NetworkError` or `TransientError`) → `network_unknown`, never sent;
 - order alerts `queued` for over 10 minutes → sent again through the same claim;
 - order alerts `queued` for over 6 hours, or whose order has left the alerted status → `failed` with `expired`.
 

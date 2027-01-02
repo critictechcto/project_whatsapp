@@ -9,9 +9,11 @@ An order alert goes out at most once (docs/contracts/wave-3-commerce.md, "Seller
 
 A redelivered or concurrent task finds the row ``sending``, ``sent`` or ``failed`` and skips it;
 one that finds it still ``queued`` (the first worker died before its claim) sends it. When it
-can't be known whether Meta accepted the alert (a network error, or a worker that died during
-the send), it ends ``failed`` with ``network_unknown`` and is not sent again. ``sweep_alerts``
-finishes rows no task came back for.
+can't be known whether Meta accepted the alert (no structured answer from Meta, see
+``services.meta_outcome_unknown``, or a worker that died during the send), it ends ``failed``
+with ``network_unknown`` and is not sent again. A Graph error body or HTTP 429 is Meta's answer
+that nothing was sent, so a retryable one is retried. ``sweep_alerts`` finishes rows no task
+came back for.
 """
 
 import logging
@@ -42,16 +44,27 @@ ALERT_EXPIRES_AFTER = timedelta(hours=6)
 EXPIRED = "expired"
 NOT_SENT = "not_sent"
 SWEEP_BATCH = 500
+# Rows the code before sending-once left ``queued`` for a retry after a send with no clear answer
+# from Meta (the error type name was the code). Meta may have accepted them: never claimed.
+LEGACY_UNKNOWN_CODES = ("NetworkError", "TransientError")
+INTERRUPTED = "Sending was interrupted; delivery is unknown."
+LEGACY_UNKNOWN = "An earlier send got no clear answer from Meta; delivery is unknown."
 
 
 def _claim(key: str) -> bool:
     """Take the queued alert for sending. Committed before Meta is called: exactly one worker
     gets True, and a worker killed after this can't hand the alert to a redelivery."""
     return (
-        AlertMessage.objects.filter(dedupe_key=key, status=Status.QUEUED).update(
-            status=Status.SENDING, updated_at=timezone.now()
-        )
+        AlertMessage.objects.filter(dedupe_key=key, status=Status.QUEUED)
+        .exclude(error_code__in=LEGACY_UNKNOWN_CODES)
+        .update(status=Status.SENDING, updated_at=timezone.now())
         == 1
+    )
+
+
+def _fail_legacy_unknown(**lookup) -> int:
+    return _close_queued(
+        services.NETWORK_UNKNOWN, LEGACY_UNKNOWN, error_code__in=LEGACY_UNKNOWN_CODES, **lookup
     )
 
 
@@ -109,14 +122,21 @@ def send_alert(
         ],
         ignore_conflicts=True,
     )
+    # Everything that can fail locally runs before the claim, so such a failure leaves the row
+    # queued (sent by a redelivery or the sweep) instead of ``sending`` with nothing sent.
     outbound = services.build_alert(order, event, actor=actor)
+    client = services.prepare_send(outbound)
     if not _claim(key):
+        if _fail_legacy_unknown(dedupe_key=key):
+            return Status.FAILED
         return "duplicate"
     message = AlertMessage.objects.get(dedupe_key=key)
-    delivery = services.deliver(recipient, outbound, order=order, message=message, final=final)
+    delivery = services.deliver(
+        recipient, outbound, order=order, message=message, final=final, client=client
+    )
 
     if delivery.message.status == Status.QUEUED:
-        # Meta answered with a retryable error, so nothing was sent: try again.
+        # Meta refused it with a retryable error, so nothing was sent: try again.
         countdown = SEND_RETRY_COUNTDOWNS[min(self.request.retries, len(SEND_RETRY_COUNTDOWNS) - 1)]
         raise self.retry(exc=delivery.error, countdown=countdown)
     return delivery.message.status
@@ -133,24 +153,26 @@ def sweep_alerts() -> dict[str, int]:
     - ``sending`` for over 15 minutes (the worker died during the send), and messages sent
       outside this task (verifications, command replies, created just before their send)
       still ``queued`` after 15 minutes: ``failed`` with ``network_unknown``, never sent again;
+    - order alerts the code before sending-once left ``queued`` after a send with no clear
+      answer (``LEGACY_UNKNOWN_CODES``): ``network_unknown``, never sent;
     - order alerts ``queued`` for over 10 minutes (the worker died before its claim): sent
       through ``send_alert``'s claim, or ``failed`` with ``expired`` once older than 6 hours
       or when the order has moved on from the alerted status.
     """
     now = timezone.now()
     stuck = now - STUCK_SENDING_AFTER
-    unknown = AlertMessage.objects.filter(
-        pk__in=_ids(AlertMessage.objects.filter(status=Status.SENDING, updated_at__lt=stuck)),
-        status=Status.SENDING,
-    ).update(
+    sending = AlertMessage.objects.filter(status=Status.SENDING, updated_at__lt=stuck)
+    # The same filter on the update: a row claimed again since the select is left alone.
+    unknown = sending.filter(pk__in=_ids(sending)).update(
         status=Status.FAILED,
         error_code=services.NETWORK_UNKNOWN,
-        error_message="Sending was interrupted; delivery is unknown.",
+        error_message=INTERRUPTED,
         updated_at=now,
     )
     unknown += _close_queued(
         services.NETWORK_UNKNOWN,
-        "Sending was interrupted; delivery is unknown.",
+        INTERRUPTED,
+        updated_at__lt=stuck,
         pk__in=_ids(
             AlertMessage.objects.filter(
                 status=Status.QUEUED, dedupe_key__isnull=True, updated_at__lt=stuck
@@ -158,6 +180,7 @@ def sweep_alerts() -> dict[str, int]:
         ),
     )
     alerts = AlertMessage.objects.filter(status=Status.QUEUED, dedupe_key__isnull=False)
+    unknown += _fail_legacy_unknown(pk__in=_ids(alerts.filter(error_code__in=LEGACY_UNKNOWN_CODES)))
     expired = _close_queued(
         EXPIRED,
         "Not sent: the alert was more than 6 hours old.",
@@ -178,10 +201,12 @@ def sweep_alerts() -> dict[str, int]:
                     EXPIRED, "Not sent: the order has moved on since.", pk=message.pk
                 )
                 continue
-            # Touch it so the next sweep waits another 10 minutes for this task.
-            if not AlertMessage.objects.filter(pk=message.pk, status=Status.QUEUED).update(
-                updated_at=timezone.now()
-            ):
+            # Touch it so the next sweep waits another 10 minutes for this task. Conditional on
+            # the value read, so of two overlapping sweeps (e.g. during a deploy) one queues it.
+            touched = AlertMessage.objects.filter(
+                pk=message.pk, status=Status.QUEUED, updated_at=message.updated_at
+            ).update(updated_at=timezone.now())
+            if not touched:
                 continue
             send_alert.delay(
                 str(message.recipient_id),

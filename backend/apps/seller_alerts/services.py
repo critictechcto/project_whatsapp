@@ -17,6 +17,7 @@ from apps.whatsapp.client.errors import (
     GraphAPIError,
     NetworkError,
     OutsideWindowError,
+    RateLimitedError,
     RecipientUnavailableError,
 )
 from common import realtime
@@ -90,14 +91,16 @@ def deliver(
     order: Order | None = None,
     message: AlertMessage | None = None,
     final: bool = True,
+    client=None,
 ) -> Delivery:
     """Send ``outbound`` to ``recipient`` from the platform number and log it in ``message``.
 
     Free-form while the recipient's 24-hour window is open (or when there is no template);
     otherwise the platform template. A free-form send refused as outside the window falls back
-    to the template once. A retryable failure other than a network error puts ``message`` back
-    in the queue unless ``final`` (see ``_record_failure``). Call it outside any transaction:
-    Meta is called before the result is saved.
+    to the template once. A retryable refusal from Meta puts ``message`` back in the queue
+    unless ``final``; a send with no clear answer is ``network_unknown`` (see
+    ``_record_failure``). Call it outside any transaction: Meta is called before the result is
+    saved. ``client`` comes from ``prepare_send``.
     """
     now = timezone.now()
     if message is None:
@@ -110,7 +113,8 @@ def deliver(
         )
     use_template = outbound.template is not None and not window_open(recipient.last_inbound_at, now)
     fallback = False
-    client = platform_client()
+    if client is None:
+        client = platform_client()
     try:
         request, response = _send(client, recipient.wa_id, outbound, use_template=use_template)
     except OutsideWindowError as exc:
@@ -154,19 +158,43 @@ def deliver(
     return Delivery(message)
 
 
+def prepare_send(outbound: Outbound):
+    """Build the message bodies ``deliver`` may send and return the platform client, so a
+    local error raises before an alert is claimed for sending."""
+    outbound.free_form_message()
+    if outbound.template is not None:
+        outbound.template_message()
+    platform_phone_number_id()
+    return platform_client()
+
+
 def _send(client, wa_id: str, outbound: Outbound, *, use_template: bool):
     body = outbound.template_message() if use_template else outbound.free_form_message()
     request = {"to": wa_id, **body}
     return request, client.send_message(platform_phone_number_id(), request)
 
 
-def _record_failure(message: AlertMessage, exc: GraphAPIError, *, final: bool) -> Delivery:
-    """Record a failed send. A network error is ``failed`` with ``network_unknown`` and never
-    retried: the request may have reached Meta. Another retryable error (Meta answered, so
-    nothing was sent) puts ``message`` back in the queue unless ``final``."""
+def meta_outcome_unknown(exc: GraphAPIError) -> bool:
+    """Whether Meta may have accepted the message despite ``exc``: no structured answer came
+    back (timeout or dropped connection, a 5xx or edge page without a Graph error body, an
+    unreadable 2xx). A Graph error body (``code`` set) or HTTP 429 is Meta's answer that the
+    message was not sent."""
     if isinstance(exc, NetworkError):
+        return True
+    if isinstance(exc, RateLimitedError) or exc.code is not None:
+        return False
+    status = exc.http_status
+    return status is not None and (status >= 500 or 200 <= status < 300)
+
+
+def _record_failure(message: AlertMessage, exc: GraphAPIError, *, final: bool) -> Delivery:
+    """Record a failed send. With no clear answer from Meta (``meta_outcome_unknown``) it is
+    ``failed`` with ``network_unknown`` and never retried: Meta may have accepted it. Another
+    retryable error (Meta answered that it was not sent) puts ``message`` back in the queue
+    unless ``final``."""
+    if meta_outcome_unknown(exc):
         message.error_code = NETWORK_UNKNOWN
-        message.error_message = f"Network error while sending; delivery is unknown. {exc}"[
+        message.error_message = f"No clear answer from Meta; delivery is unknown. {exc}"[
             :ERROR_MESSAGE_MAX_LENGTH
         ]
         message.status = AlertMessage.Status.FAILED

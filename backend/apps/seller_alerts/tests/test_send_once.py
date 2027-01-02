@@ -12,7 +12,12 @@ from apps.orders.models import Order
 from apps.seller_alerts import services, tasks
 from apps.seller_alerts.models import AlertMessage, AlertRecipient
 from apps.whatsapp.client import override_client
-from apps.whatsapp.client.errors import NetworkError, RateLimitedError
+from apps.whatsapp.client.errors import (
+    GraphAPIError,
+    NetworkError,
+    RateLimitedError,
+    error_from_response,
+)
 from apps.whatsapp.client.fake import FakeGraphClient
 
 Status = AlertMessage.Status
@@ -197,11 +202,11 @@ class TestSweep:
         message.refresh_from_db()
         assert message.status == Status.SENT
 
-    def test_a_young_queued_alert_is_left_to_its_task(
+    def test_a_queued_alert_at_9_minutes_is_left_to_its_task(
         self, recipient, confirmed, fake_graph, monkeypatch
     ):
         message = queue_without_claim(recipient, confirmed, monkeypatch)
-        age(message, minutes=4)
+        age(message, minutes=9)
 
         assert tasks.sweep_alerts() == {"unknown": 0, "expired": 0, "resent": 0}
         message.refresh_from_db()
@@ -289,6 +294,7 @@ class TestSweep:
         from apps.seller_alerts.schedules import BEAT_SCHEDULE
 
         assert BEAT_SCHEDULE["seller_alerts.sweep_alerts"]["task"] == tasks.sweep_alerts.name
+        assert BEAT_SCHEDULE["seller_alerts.sweep_alerts"]["options"] == {"expire_seconds": 240}
 
 
 class SlowMeta(FakeGraphClient):
@@ -364,3 +370,161 @@ class TestSeparateConnections:
 
         assert AlertMessage.objects.count() == 1
         assert len(meta.sent_messages) == 1
+
+
+# --- What Meta answered ---------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+class TestMetaAnswer:
+    """A Graph error body or HTTP 429 means Meta refused the message (retried); no structured
+    answer means it may have been accepted (``network_unknown``, never resent)."""
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            error_from_response(500, {"error": {"code": 1, "message": "An unknown error"}}),
+            error_from_response(503, {"error": {"code": 131000, "message": "Unknown error"}}),
+            error_from_response(429, None),
+            error_from_response(400, {"error": {"code": 130429, "message": "Rate limit hit"}}),
+        ],
+        ids=["code_1", "code_131000", "http_429", "code_130429"],
+    )
+    def test_a_refusal_is_released_and_sent_once(self, recipient, confirmed, fake_graph, error):
+        fake_graph.fail("send_message", error)
+
+        assert run(recipient, confirmed).result == Status.SENT
+        assert run(recipient, confirmed).result == "duplicate"
+
+        assert len(fake_graph.calls_to("send_message")) == 2
+        assert len(fake_graph.sent_messages) == 1
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            error_from_response(504, None),
+            error_from_response(502, "<html>Bad gateway</html>"),
+            GraphAPIError("Graph API returned a response that is not JSON.", http_status=200),
+        ],
+        ids=["http_504_no_body", "http_502_html", "unreadable_2xx"],
+    )
+    def test_no_clear_answer_is_unknown_and_never_resent(
+        self, recipient, confirmed, fake_graph, error
+    ):
+        fake_graph.fail("send_message", error)
+
+        assert run(recipient, confirmed).result == Status.FAILED
+        message = AlertMessage.objects.get()
+        assert (message.status, message.error_code) == (Status.FAILED, services.NETWORK_UNKNOWN)
+        assert "delivery is unknown" in message.error_message
+
+        assert run(recipient, confirmed).result == "duplicate"
+        age(message, minutes=60)
+        assert tasks.sweep_alerts() == {"unknown": 0, "expired": 0, "resent": 0}
+        assert len(fake_graph.calls_to("send_message")) == 1
+        assert fake_graph.sent_messages == []
+
+    def test_a_local_error_before_the_claim_leaves_it_queued(
+        self, recipient, confirmed, fake_graph, monkeypatch
+    ):
+        def broken(outbound):
+            raise ValueError("bad template params")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(services, "prepare_send", broken)
+            assert run(recipient, confirmed).failed()
+        assert AlertMessage.objects.get().status == Status.QUEUED
+
+        assert run(recipient, confirmed).result == Status.SENT
+        assert len(fake_graph.sent_messages) == 1
+
+
+@pytest.mark.django_db
+class TestLegacyRows:
+    """Rows the code before sending-once left ``queued`` for a retry after a network error or
+    a 5xx without a body (``error_code`` was the error type name) may have reached Meta."""
+
+    @pytest.mark.parametrize("code", tasks.LEGACY_UNKNOWN_CODES)
+    def test_a_redelivery_never_sends_a_legacy_row(
+        self, recipient, confirmed, fake_graph, monkeypatch, code
+    ):
+        message = queue_without_claim(recipient, confirmed, monkeypatch)
+        AlertMessage.objects.filter(pk=message.pk).update(error_code=code)
+
+        assert run(recipient, confirmed).result == Status.FAILED
+
+        message.refresh_from_db()
+        assert (message.status, message.error_code) == (Status.FAILED, services.NETWORK_UNKNOWN)
+        assert fake_graph.sent_messages == []
+
+    @pytest.mark.parametrize("minutes", [1, 30])
+    def test_the_sweep_never_sends_a_legacy_row(
+        self, recipient, confirmed, fake_graph, monkeypatch, minutes
+    ):
+        message = queue_without_claim(recipient, confirmed, monkeypatch)
+        AlertMessage.objects.filter(pk=message.pk).update(error_code="NetworkError")
+        age(message, minutes=minutes)
+
+        assert tasks.sweep_alerts() == {"unknown": 1, "expired": 0, "resent": 0}
+
+        message.refresh_from_db()
+        assert (message.status, message.error_code) == (Status.FAILED, services.NETWORK_UNKNOWN)
+        assert fake_graph.sent_messages == []
+
+    def test_a_legacy_rate_limited_row_is_still_sent(
+        self, recipient, confirmed, fake_graph, monkeypatch
+    ):
+        message = queue_without_claim(recipient, confirmed, monkeypatch)
+        AlertMessage.objects.filter(pk=message.pk).update(error_code="130429")
+
+        assert run(recipient, confirmed).result == Status.SENT
+        assert len(fake_graph.sent_messages) == 1
+
+
+@pytest.mark.django_db
+class TestSweepEdges:
+    def sending(self, recipient, order) -> AlertMessage:
+        """A row claimed by a worker that died during the send."""
+        meta = AcceptedThenCrash()
+        with override_client(meta):
+            assert run(recipient, order).failed()
+        return AlertMessage.objects.get()
+
+    def test_a_send_at_14_minutes_is_left_alone(self, recipient, confirmed):
+        message = self.sending(recipient, confirmed)
+        age(message, minutes=14)
+
+        assert tasks.sweep_alerts()["unknown"] == 0
+        message.refresh_from_db()
+        assert message.status == Status.SENDING
+
+    def test_a_send_at_16_minutes_is_unknown(self, recipient, confirmed):
+        message = self.sending(recipient, confirmed)
+        age(message, minutes=16)
+
+        assert tasks.sweep_alerts()["unknown"] == 1
+        message.refresh_from_db()
+        assert (message.status, message.error_code) == (Status.FAILED, services.NETWORK_UNKNOWN)
+        assert message.error_message == tasks.INTERRUPTED
+
+    def test_a_queued_alert_at_11_minutes_is_sent_again(
+        self, recipient, confirmed, fake_graph, monkeypatch
+    ):
+        message = queue_without_claim(recipient, confirmed, monkeypatch)
+        age(message, minutes=11)
+
+        assert tasks.sweep_alerts()["resent"] == 1
+        assert len(fake_graph.sent_messages) == 1
+
+    @pytest.mark.parametrize("gone", ["recipient_id", "order_id"])
+    def test_an_alert_whose_recipient_or_order_is_gone_expires(
+        self, recipient, confirmed, fake_graph, monkeypatch, gone
+    ):
+        message = queue_without_claim(recipient, confirmed, monkeypatch)
+        AlertMessage.objects.filter(pk=message.pk).update(**{gone: None})
+        age(message, minutes=11)
+
+        assert tasks.sweep_alerts() == {"unknown": 0, "expired": 1, "resent": 0}
+        message.refresh_from_db()
+        assert (message.status, message.error_code) == (Status.FAILED, tasks.EXPIRED)
+        assert fake_graph.sent_messages == []
