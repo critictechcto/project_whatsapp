@@ -4,9 +4,14 @@ import os
 
 from celery import Celery
 
-from common import celery_watchdog
+from common import beat_watchdog, celery_watchdog
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.dev")
+
+# Ends a `celery beat` whose scheduler stopped ticking (no-op in any other process). Started this
+# early, before Django loads or beat touches the database or the broker, so a hang during startup
+# is caught too.
+beat_watchdog.start_safely()
 
 app = Celery("upchatz")
 app.config_from_object("django.conf:settings", namespace="CELERY")

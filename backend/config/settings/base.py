@@ -156,6 +156,12 @@ DATABASES = {
 # Query parameters in the URL (e.g. ``?sslmode=require``) become connection OPTIONS.
 DATABASES["default"]["CONN_MAX_AGE"] = env.int("DATABASE_CONN_MAX_AGE", default=60)
 DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
+# Bounds each connection attempt of every process (api, worker, beat, migrate); psycopg's own
+# default is 130 s per address. A `connect_timeout` in the URL query wins over this default. It
+# doesn't cover resolving the host name, which happens before the attempt (see the beat watchdog).
+DATABASES["default"].setdefault("OPTIONS", {}).setdefault(
+    "connect_timeout", env.int("DATABASE_CONNECT_TIMEOUT", default=10)
+)
 # Set true when connecting through PgBouncer in transaction pooling mode: server-side cursors
 # (used by QuerySet.iterator()) can't survive across pooled transactions. iterator() still works,
 # it just fetches each result set in one go.
@@ -387,8 +393,25 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_TASK_SOFT_TIME_LIMIT = 240
 CELERY_TASK_TIME_LIMIT = 300
 CELERY_TIMEZONE = TIME_ZONE
-CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
+# django-celery-beat's DatabaseScheduler that keeps its last good schedule when the database fails
+# and never loses a saved run time (common/beat_scheduler.py).
+CELERY_BEAT_SCHEDULER = "common.beat_scheduler:ResilientDatabaseScheduler"
 CELERY_TASK_ALWAYS_EAGER = False
+# How long beat retries loading the schedule at startup before it exits (code 75) so the platform
+# restarts it. Keep it below BEAT_WATCHDOG_STARTUP_SECONDS.
+BEAT_STARTUP_DB_RETRY_SECONDS = env.float("BEAT_STARTUP_DB_RETRY_SECONDS", default=120.0)
+
+# Beat watchdog (common/beat_watchdog.py): a thread in `celery beat` that uses no database or
+# network and ends beat (exit 71, so App Platform restarts it) when its scheduler stops ticking.
+# A healthy beat ticks at least every 5 s; a slow tick (a failing database at connect_timeout, a
+# broker publish that retries) takes up to about two minutes, so 4 minutes without one is a
+# blocked thread (for example a DNS lookup that never returns). Before the first tick it allows
+# BEAT_WATCHDOG_STARTUP_SECONDS from process start: imports, the startup schedule load and its
+# retries (BEAT_STARTUP_DB_RETRY_SECONDS) and the first broker connection. Tests turn it off.
+BEAT_WATCHDOG_ENABLED = env.bool("BEAT_WATCHDOG_ENABLED", default=True)
+BEAT_WATCHDOG_STALL_SECONDS = env.float("BEAT_WATCHDOG_STALL_SECONDS", default=240.0)
+BEAT_WATCHDOG_STARTUP_SECONDS = env.float("BEAT_WATCHDOG_STARTUP_SECONDS", default=300.0)
+BEAT_WATCHDOG_CHECK_SECONDS = env.float("BEAT_WATCHDOG_CHECK_SECONDS", default=15.0)
 
 # Worker watchdog (common/celery_watchdog.py): a thread in the worker's main process that ends the
 # worker (so App Platform restarts it) when messages have waited in its queues for

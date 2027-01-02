@@ -158,6 +158,18 @@ The login locks an account for 15 minutes after 5 failed attempts. The lock ends
 
 The broker connections also have socket timeouts and TCP keepalive (`CELERY_BROKER_TRANSPORT_OPTIONS` in `config/settings/base.py`), so a connection whose network path died fails within about 90 seconds and Celery reconnects.
 
+**Scheduler recovery.** `scheduler` runs `backend/common/beat_scheduler.py`, django-celery-beat's scheduler with three changes. When reloading the schedule from the database fails, it keeps the schedule it has and keeps sending tasks, logs `Celery beat: could not reload the schedule (...)` and tries again after 5 seconds, doubling up to 1 minute. When loading fails at startup, it retries for 2 minutes (`BEAT_STARTUP_DB_RETRY_SECONDS`) and then exits with code 75. And when a task's last run time can't be saved, it keeps it and saves it later, so the task isn't sent again after a reload or a restart. Every process also gives up on one database connection attempt after 10 seconds (`DATABASE_CONNECT_TIMEOUT`, or `connect_timeout` in `DATABASE_URL`). That timeout doesn't cover looking up the database's host name, so there is also a watchdog.
+
+**Scheduler watchdog.** A thread in `scheduler` (`backend/common/beat_watchdog.py`) uses no database or network. It checks every 15 seconds when the scheduler last finished a pass of its loop, which normally happens at least every 5 seconds. After 4 minutes without one, or when the first pass hasn't finished 5 minutes after the process started, it writes `Celery beat watchdog: ...` plus the stack of every thread to the `scheduler` log and exits with code 71, and App Platform starts a new container. It can't catch a container that hangs before Python imports `config.celery`. Settings, all optional:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BEAT_WATCHDOG_ENABLED` | `true` | `false` turns it off |
+| `BEAT_WATCHDOG_STALL_SECONDS` | `240` | How long the scheduler may go without finishing a pass |
+| `BEAT_WATCHDOG_STARTUP_SECONDS` | `300` | How long after start the first pass may take |
+| `BEAT_WATCHDOG_CHECK_SECONDS` | `15` | Time between checks |
+| `BEAT_STARTUP_DB_RETRY_SECONDS` | `120` | How long startup retries loading the schedule; keep it below `BEAT_WATCHDOG_STARTUP_SECONDS` |
+
 ### Updating the spec
 
 App Platform does not read `.do/app.yaml` on push. It keeps its own copy. To change the spec:
@@ -288,6 +300,8 @@ Backend CI only runs when `backend/**` changes. Add a `workflow_dispatch` trigge
 | People can't connect a number, send campaigns or invite, and the confirmation email never arrives | Email is broken while `EMAIL_VERIFICATION_REQUIRED_FROM` is set: empty it (step 3), then fix email |
 | Scheduled campaigns fire twice | `scheduler` has more than 1 instance; set it back to 1 |
 | `worker` restarts with exit code 70 | The watchdog found tasks waiting that the worker no longer took. The thread stacks in the `worker` log show where it was stuck. Restarts every few minutes mean the new worker gets stuck too: check Valkey and the log before the first restart |
+| `scheduler` restarts with exit code 71 | Its loop stopped: the thread stacks in the `scheduler` log show the call it was stuck in (often a database or Valkey connection) |
+| `scheduler` restarts with exit code 75 | It couldn't load the schedule from the database for 2 minutes at startup: check the database and the `scheduler` log |
 
 ## Cost
 
