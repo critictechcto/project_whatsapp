@@ -378,8 +378,11 @@ describe('order alerts that didn’t reach the seller', () => {
     await user.click(commerce)
     expect(within(nav).getByRole('link', { name: 'Orders' })).toHaveAccessibleDescription('1 alert that needs attention')
     expect(within(nav).getByRole('link', { name: 'Store' })).not.toHaveAttribute('aria-describedby')
-    // Attention without a setup step: listed, not a banner.
-    expect(screen.queryByRole('region', { name: 'Workspace alert' })).not.toBeInTheDocument()
+    // Attention without a setup step: listed, not a banner. (The seed's paused campaigns are urgent,
+    // so the banner shows one of them.)
+    const banner = await screen.findByRole('region', { name: 'Workspace alert' }, slow)
+    expect(banner).toHaveTextContent('Campaign paused')
+    expect(banner).not.toHaveTextContent(/order alert/i)
 
     await user.click(screen.getByRole('button', { name: /Workspace alerts/ }))
     const dialog = await findDialog({ name: 'Workspace alerts' })
