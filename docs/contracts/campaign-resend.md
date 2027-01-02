@@ -23,8 +23,9 @@ Backend: `apps/campaigns/resend.py` and `resend_rules.py`. Dashboard:
 - Each contact is judged by its attempts: its recipient rows in the family's launched campaigns
   (the root and every resend that isn't a draft, except the campaign being checked).
   - A `skipped` row counts as an attempt only if it was handed to the inbox first (`queued_at` or
-    `message` set, for example a queued message a pause or cancel stopped). Such a row is never a
-    definite failure, because it may have gone out.
+    `message` set). Such a row is never a definite failure, because it may have gone out.
+  - Today those rows come from a dispatch policy skip: a queued message refused at dispatch for
+    consent. Once speed-limit-retry is merged, Cancel also skips messages that are still queued.
   - A contact can be included only if **all** of them are **definite failures**.
     `resend_rules.definite_failure` defines this once: status `failed`, with a code outside the
     unconfirmed set.
@@ -104,8 +105,9 @@ On a finished or cancelled campaign, each reason also has:
 - `can_resend`: `resend_count > 0`, or the family has an open draft for this code.
 - `resend_available_at`: for 131049, when the waiting ones can be resent, while that time is still
   ahead. It uses the same `failed_at` (else `updated_at`) rule as the preview.
-- `resend_draft_id`: the family's open draft for this code, else its open draft for every failed
-  contact (the newest wins). The dashboard shows "Open the resend
+- `resend_draft_id`: the family's open draft for this code. The draft for every failed contact (the
+  newest wins) is used instead only where it can hold contacts of the code: `resend_count` is 0,
+  the code isn't unconfirmed or cannot-help, and nobody is waiting on the 24 hours. The dashboard shows "Open the resend
   draft" instead of a count; that is the only case where the preview counts differently, because
   it counts the draft's own contacts as included.
 
@@ -120,7 +122,7 @@ Each contact gets one reason, checked in this order:
 |---|---|
 | `already_resent` | Either the latest attempt is a resend that sent it or is sending it (pending, queued, sent, delivered, read), or the contact is in another open resend draft of the family. Only well-formed UUIDs are read from the drafts' JSON. |
 | `opted_out` | The contact has opted out now. |
-| `unconfirmed` | The latest attempt, or an older one, got no structured answer from Meta, so the message may have been delivered, and it is never resent by itself. The codes: `network_unknown` (the connection broke mid-send); `invalid_response` (accepted, but no message id); `1` (Meta's code 1, shown as "Not confirmed"); `graph_error` (Meta's answer had no error code: an HTTP error without a Graph error body such as a 5xx edge page, or a success that wasn't JSON). A header upload refused without a code before sending is also stored as `graph_error`; it is left out too, because the code can't tell the two apart. |
+| `unconfirmed` | The latest attempt, or an older one, got no structured answer from Meta, so the message may have been delivered, and it is never resent by itself. The codes: `network_unknown` (the connection broke mid-send); `invalid_response` (accepted, but no message id); `meta_unconfirmed` (Meta's code 1 on the send itself, as the unclear-send branch stores it, shown as "Not confirmed"); `1` (the same code as main stores it before that branch merges; to revisit at the merge, since a later `1` from a status webhook is a definite failure); `graph_error` (Meta's answer had no error code: an HTTP error without a Graph error body such as a 5xx edge page, or a success that wasn't JSON). A header upload refused without a code before sending is also stored as `graph_error`; it is left out too, because the code can't tell the two apart. |
 | `cannot_help` | 131026 (not on WhatsApp), 131050 (stopped marketing), 130472 (Meta experiment), 131021 (own number), 130497 (country), 1026 and 131051 (message type). The help guide says "Can I resend? No" for these, and no fix on the seller's side changes that. 131047 and 470 (the 24-hour window closed) are **included**: the guide's answer is "send a template", and a resend is a template message. |
 | `not_opted_in` | A marketing template, and no marketing opt-in is recorded. |
 | `invalid` | The contact has no WhatsApp id. |
@@ -138,8 +140,13 @@ Codes with a `fix`:
 | `values` | 132000, 132012, 131009, 131008, 100, 135000, `invalid_parameters`, `invalid_offer_code` |
 | `account` | 131031, 368, 131064, 131057 |
 | `number` | 131048, 133010, 131045, 33, 131037, `phone_number_not_registered` |
-| `connection` | 190, 0, 10, 3, 131005, 200–299, `whatsapp_not_connected`, `not_sent_connection` (the request never left UpChatz, so it is a definite failure and safe to resend) |
-| `file` | `media_unavailable`, `header_file_missing` (upload the file again) |
+| `connection` | 190, 0, 10, 3, 131005, 200–299, `whatsapp_not_connected`, `not_sent_connection` |
+
+The unclear-send branch, not merged yet, adds codes that are definite failures and safe to resend:
+`not_sent_connection` (the request never left UpChatz; fix `connection`), `media_upload_failed`
+(fix `file`), `graph_refused` and `not_sent_error` (no fix). They are listed so they are handled
+correctly once that branch arrives; nothing produces them today.
+| `file` | `media_unavailable`, `header_file_missing`, `media_upload_failed` (upload the file again) |
 | `file_type` | 131053 (WhatsApp didn't accept the file, so a different file is needed) |
 | `plan` | `plan_ended`, `trial_required`, `feature_not_available` |
 
@@ -182,10 +189,21 @@ chosen from <root>."
 
 - **Each send batch** of a resend checks its contacts against the family first, with one query and
   no lock on the family's rows. A contact that no longer qualifies (for example a late "delivered"
-  for an older attempt since the launch) is skipped: `skip_reason` `no_longer_failed`, or
-  `opted_out`/`not_opted_in`. The stats count it as skipped.
-- **The window that remains** is small: between that batch check and Meta's call for the contact.
-  A "delivered" that arrives in those few milliseconds can't stop a send already under way.
+  for an older attempt since the launch) is skipped with the real reason as `skip_reason`:
+  `opted_out`, `not_opted_in`, `invalid`, `already_resent`, `unconfirmed`, `cannot_help`,
+  `wait_24_hours` or `no_longer_failed`. Only the first three are `SkipReason` choices; the
+  dashboard explains every one. The stats count them as skipped.
+- **Each message is checked again at dispatch.** `sending.register_dispatch_check` for campaign
+  messages runs after the message is claimed, right before Meta is called.
+  - Other campaigns pay one cached lookup of `resent_from`. A resend pays one query for that
+    contact.
+  - A contact that no longer qualifies fails the message with the policy code `resend_not_needed`,
+    so Meta is never called. `services.POLICY_SKIP_CODES` turns its recipient into skipped
+    (`no_longer_failed`), not failed.
+  - Consent is left to the inbox's own check, which follows and records `opted_out` or
+    `not_opted_in`.
+- **The window that remains** is after that dispatch check, while Meta's call is under way. A
+  "delivered" that arrives in that moment can't stop a send already made.
 - A resend with nobody left at its start or resume is cancelled through the normal cancel path,
   so messages already handed to the inbox are handled as for any cancelled campaign.
 

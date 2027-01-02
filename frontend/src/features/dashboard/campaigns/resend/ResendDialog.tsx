@@ -81,7 +81,7 @@ export function ResendDialog({ campaign, errorCode, open, onOpenChange }: Resend
           </Button>
           <Button
             loading={create.isPending}
-            disabled={!data || data.number_disconnected || (!existing && data.included === 0)}
+            disabled={!data || (!existing && (data.number_disconnected || data.included === 0))}
             onClick={() => create.mutate()}
           >
             {existing ? 'Open the draft' : data ? `Make a draft for ${plural(data.included, 'contact', 'contacts')}` : 'Make the draft'}

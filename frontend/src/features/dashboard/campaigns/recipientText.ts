@@ -7,6 +7,10 @@ export const skipReasonText: Record<string, string> = {
   invalid: 'Skipped: the phone number is not a valid WhatsApp number.',
   // A resend skips a contact that no longer qualifies when its batch is sent (campaign-resend.md).
   no_longer_failed: 'Skipped: an earlier message of this campaign reached them or is still on its way, so it was not sent again.',
+  already_resent: 'Skipped: another resend of this campaign already reached them or is sending to them.',
+  unconfirmed: "Skipped: an earlier message of this campaign may have reached them (UpChatz couldn't confirm it), so it was not sent again.",
+  cannot_help: 'Skipped: Meta would give the same error again, for example the number is not on WhatsApp.',
+  wait_24_hours: 'Skipped: Meta asked to wait 24 hours before messaging this customer again (error 131049).',
 }
 
 /**

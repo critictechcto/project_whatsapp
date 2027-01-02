@@ -9,37 +9,44 @@ checks the plan, consent, template, number and header file again, and these rule
 
 **The family.** A resend's ``resent_from`` always names the ROOT, the original campaign, never an
 intermediate resend. Resending from a resend's page works on its root's family: the root plus every
-campaign whose ``resent_from`` is the root. Each contact is judged by its LATEST ATTEMPT in the
-family's launched campaigns (its newest recipient row that isn't ``skipped``): only a contact whose
-latest attempt failed can be included, with that attempt's code and failure time.
+campaign whose ``resent_from`` is the root. Each contact is judged by its ATTEMPTS in the family's
+launched campaigns (its recipient rows, except skipped ones that never reached the inbox): it can
+be included only when EVERY attempt is a definite failure (``resend_rules.definite_failure``), and
+its LATEST attempt's code and failure time decide the rules below.
 
 Who is left out (one reason each, in this order):
 
 - ``already_resent``: the latest attempt is a resend that sent it or is sending it (pending,
-  queued, sent, delivered or read), or the contact is in another open resend draft of the family;
+  queued, sent, delivered, read, or skipped after reaching the inbox), or the contact is in another
+  open resend draft of the family;
 - ``opted_out``: the contact has opted out now;
-- ``unconfirmed``: no structured answer from Meta, so it may have been delivered
-  (:data:`resend_rules.UNCONFIRMED_CODES`);
+- ``unconfirmed``: no structured answer from Meta for the latest or an older attempt, so it may
+  have been delivered (:data:`resend_rules.UNCONFIRMED_CODES`);
+- ``no_longer_failed``: another attempt isn't a definite failure (delivered, for example late, or
+  still pending, queued or waiting); at launch, start and resume also a contact whose latest
+  attempt is no longer failed;
 - ``cannot_help``: Meta's per-person codes where sending again gives the same error;
 - ``not_opted_in``: a marketing template and no recorded marketing opt-in;
 - ``invalid``: the contact has no WhatsApp id;
 - ``wait_24_hours``: Meta's per-user marketing limit (131049) less than 24 hours ago;
 - ``over_limit``: more than :data:`MAX_RESEND_CONTACTS` contacts; the first ones by contact id
   are included, and a later resend picks up the rest;
-- ``no_longer_failed`` (only when launching): the latest attempt isn't failed any more, for
-  example a late "delivered" from Meta.
+- ``contact_deleted`` (only when launching): the contact was deleted, or a stored id is malformed.
 
-Double sends: creating and launching a resend take a row lock on the root, so they run one at a
-time per family; an open draft already made for the same root and code is returned instead of a
-second one.
+Double sends: creating, launching, starting and resuming a resend take a row lock on the root, so
+they run one at a time per family; an open draft already made for the same root and code is
+returned instead of a second one. Each send batch and each message's dispatch check the family
+again (:func:`batch_skips`, :func:`check_at_dispatch`).
 """
 
 from __future__ import annotations
 
+import uuid
 from collections import Counter
 from datetime import datetime
 from typing import Any
 
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import (
     Case,
@@ -87,6 +94,8 @@ RecipientStatus = CampaignRecipient.Status
 RESENDABLE_STATUSES = frozenset(
     {CampaignStatus.COMPLETED, CampaignStatus.FAILED, CampaignStatus.CANCELLED}
 )
+# ``resent_from`` never changes after creation; dispatch checks cache it this long.
+RESENT_FROM_CACHE_SECONDS = 24 * 60 * 60
 # ``audience.contact_ids`` takes at most this many (``serializers.MAX_AUDIENCE_IDS``).
 MAX_RESEND_CONTACTS = 5000
 NAME_PREFIX = "Resend: "
@@ -116,20 +125,23 @@ LEFT_OUT_REASONS = (
     LEFT_OUT_NO_LONGER_FAILED,
     LEFT_OUT_CONTACT_DELETED,
 )
-# A skipped recipient row that was handed to the inbox before it was skipped (for example a queued
-# message a pause or cancel stopped) is an attempt: it may have gone out, so it is never a definite
-# failure.
+# A skipped recipient row that was handed to the inbox before it was skipped is an attempt: it may
+# have gone out, so it is never a definite failure. Today such rows come from a dispatch policy
+# skip (``services.apply_delivery_update`` turns a queued message's opt-out failure into skipped,
+# keeping ``queued_at``); once the speed-limit-retry branch is merged, Cancel also skips messages
+# still queued.
 _EVER_QUEUED_SKIP = Q(status=RecipientStatus.SKIPPED) & (
     Q(queued_at__isnull=False) | Q(message__isnull=False)
 )
-# Skip reasons a resend's batch writes for a contact that no longer qualifies.
+# Skip reasons a resend's batch writes for a contact that no longer qualifies: ``SkipReason``'s own
+# where one fits, else the left-out reason itself (at most 32 characters). Those aren't among
+# ``SkipReason``'s choices (adding them would migrate the recipients table); the dashboard explains
+# each one (recipientText.ts).
 BATCH_SKIP_REASONS = {
     LEFT_OUT_OPTED_OUT: CampaignRecipient.SkipReason.OPTED_OUT,
     LEFT_OUT_NOT_OPTED_IN: CampaignRecipient.SkipReason.NOT_OPTED_IN,
+    LEFT_OUT_INVALID: CampaignRecipient.SkipReason.INVALID,
 }
-# Any other reason: not one of ``SkipReason``'s choices (adding one would migrate the recipients
-# table); the dashboard explains it (recipientText.ts).
-BATCH_SKIP_NO_LONGER_FAILED = LEFT_OUT_NO_LONGER_FAILED
 
 # Latest attempts in a resend that mean the contact got it or is getting it.
 _RESENT_STATUSES = (
@@ -629,31 +641,80 @@ def recheck_at_start(campaign: Campaign, *, now: datetime) -> bool:
     return bool(keep) or not pending
 
 
-def batch_skips(campaign: Campaign, contact_ids: list) -> dict:
-    """For a resend's send batch: the batch's contacts that no longer qualify (a late
-    "delivered" since the launch, a family resend that reached them, an opt-out), mapped to the
-    skip reason to record. One query; no lock on the family's rows. Between this check and Meta's
-    call a tiny window is left (docs/contracts/campaign-resend.md, "Double sends")."""
+def _left_out(root_id, workspace_id, template, exclude_pk, contact_ids: list) -> dict:
+    """``{contact_id: reason}`` for those of ``contact_ids`` a resend (``exclude_pk``) may no
+    longer send to. One query; no lock on the family's rows. The root needs no query: the family's
+    template is the resend's own."""
     if not contact_ids:
         return {}
-    # The family's template is the resend's own, so the root needs no query.
-    root = Campaign(
-        pk=campaign.resent_from_id,
-        workspace_id=campaign.workspace_id,
-        template=campaign.template,
-        template_snapshot=campaign.template_snapshot,
-    )
+    root = Campaign(pk=root_id, workspace_id=workspace_id, template=template)
     buckets = dict(
-        _classified(root, None, now=timezone.now(), exclude_pk=campaign.pk)
+        _classified(root, None, now=timezone.now(), exclude_pk=exclude_pk)
         .filter(contact_id__in=contact_ids)
         .values_list("contact_id", "bucket")
     )
-    skips = {}
+    left_out = {}
     for contact_id in contact_ids:
         bucket = buckets.get(contact_id, LEFT_OUT_NO_LONGER_FAILED)
         if bucket != INCLUDED:
-            skips[contact_id] = BATCH_SKIP_REASONS.get(bucket, BATCH_SKIP_NO_LONGER_FAILED)
-    return skips
+            left_out[contact_id] = bucket
+    return left_out
+
+
+def batch_skips(campaign: Campaign, contact_ids: list) -> dict:
+    """For a resend's send batch: the batch's contacts that no longer qualify (a late
+    "delivered" since the launch, a family resend that reached them, an opt-out), mapped to the
+    skip reason to record. Each message is checked once more at dispatch
+    (:func:`check_at_dispatch`)."""
+    left_out = _left_out(
+        campaign.resent_from_id, campaign.workspace_id, campaign.template, campaign.pk, contact_ids
+    )
+    return {
+        contact_id: BATCH_SKIP_REASONS.get(reason, reason)
+        for contact_id, reason in left_out.items()
+    }
+
+
+class ResendNotNeeded(sending.SendPolicyError):
+    """A resend's message whose contact no longer qualifies when it is dispatched. Its recipient
+    becomes skipped (``no_longer_failed``, ``services.POLICY_SKIP_CODES``), never failed."""
+
+    default_code = "resend_not_needed"
+    default_detail = (
+        "This customer got this campaign in the meantime or can't be sent it again, so the resend "
+        "left them out."
+    )
+
+
+def _resent_from_id(campaign_id: str):
+    """A campaign's ``resent_from`` ("" for none), cached: it never changes after creation."""
+    key = f"campaigns:resent-from:{campaign_id}"
+    cached = cache.get(key)
+    if cached is None:
+        value = Campaign.objects.filter(pk=campaign_id).values_list("resent_from_id", flat=True)
+        root_id = next(iter(value), None)
+        cached = str(root_id) if root_id else ""
+        cache.set(key, cached, timeout=RESENT_FROM_CACHE_SECONDS)
+    return cached or None
+
+
+def check_at_dispatch(message) -> None:
+    """``sending.register_dispatch_check`` for campaign messages: right before Meta is called, a
+    resend's message goes out only if its contact still qualifies. One cached lookup for other
+    campaigns; one query for a resend. Consent is left to the inbox's own check, which follows
+    and records the proper reason."""
+    try:
+        campaign_id = str(uuid.UUID(str(message.source_ref)))
+    except ValueError:
+        return
+    root_id = _resent_from_id(campaign_id)
+    if root_id is None:
+        return
+    contact_id = message.conversation.contact_id
+    left_out = _left_out(root_id, message.workspace_id, message.template, campaign_id, [contact_id])
+    reason = left_out.get(contact_id)
+    if reason and reason not in (LEFT_OUT_OPTED_OUT, LEFT_OUT_NOT_OPTED_IN):
+        raise ResendNotNeeded()
 
 
 def _copy(value):

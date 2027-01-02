@@ -436,14 +436,17 @@ export function failureReasons(record: CampaignRecord): Schemas['CampaignFailure
       const waiting = rows.filter((row) => row.reason === 'wait_24_hours').map((row) => row.failedAt + DAY_MS)
       const availableAt = waiting.length ? Math.max(...waiting) : 0
       const root = familyOf(record).root
-      // The family's open draft for this code, else its draft for every failed contact.
-      const draft = resendable ? (openResendDraft(root, error_code) ?? openResendDraft(root, null)) : undefined
+      const availableAtIso = availableAt > Date.now() ? new Date(availableAt).toISOString() : null
+      // The family's open draft for this code; its draft for every failed contact only when it can
+      // hold contacts of this code (like the API).
+      const fallback = resendCount === 0 && !UNCONFIRMED.has(error_code) && !CANNOT_HELP.has(error_code) && !availableAtIso
+      const draft = resendable ? (openResendDraft(root, error_code) ?? (fallback ? openResendDraft(root, null) : undefined)) : undefined
       return {
         error_code,
         count,
         resend_count: resendCount,
         can_resend: resendCount > 0 || Boolean(draft),
-        resend_available_at: availableAt > Date.now() ? new Date(availableAt).toISOString() : null,
+        resend_available_at: availableAtIso,
         resend_draft_id: draft?.campaign.id ?? null,
       }
     })
@@ -537,7 +540,7 @@ type ResendFix = Schemas['ResendFixEnum']
 type LeftOutReason = Schemas['ResendLeftOutReasonEnum']
 
 const RESENDABLE: readonly CampaignStatus[] = ['completed', 'failed', 'cancelled']
-const UNCONFIRMED = new Set(['network_unknown', 'invalid_response', 'graph_error'])
+const UNCONFIRMED = new Set(['network_unknown', 'invalid_response', 'graph_error', '1', 'meta_unconfirmed'])
 const CANNOT_HELP = new Set(['131026', '131050', '130472', '131021', '130497', '1026', '131051'])
 const DEFINITE = (recipient: MockRecipient) => recipient.status === 'failed' && !UNCONFIRMED.has(recipient.error_code)
 const RESENT_STATUSES: readonly RecipientStatus[] = ['pending', 'queued', 'sent', 'delivered', 'read']
@@ -547,8 +550,8 @@ const FIX_CODES: Record<ResendFix, readonly string[]> = {
   values: ['132000', '132012', '131009', '131008', '100', '135000', 'invalid_parameters', 'invalid_offer_code'],
   account: ['131031', '368', '131064', '131057'],
   number: ['131048', '133010', '131045', '33', '131037', 'phone_number_not_registered'],
-  connection: ['190', '0', '10', '3', '131005', 'whatsapp_not_connected'],
-  file: ['media_unavailable', 'header_file_missing'],
+  connection: ['190', '0', '10', '3', '131005', 'whatsapp_not_connected', 'not_sent_connection'],
+  file: ['media_unavailable', 'header_file_missing', 'media_upload_failed'],
   file_type: ['131053'],
   plan: ['plan_ended', 'trial_required', 'feature_not_available'],
 }

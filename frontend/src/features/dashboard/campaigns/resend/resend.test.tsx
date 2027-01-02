@@ -196,6 +196,60 @@ describe('resend to failed contacts', () => {
     )
   })
 
+  it('links only the reasons the draft for every failed contact can hold', async () => {
+    const record = findCampaign(ids.sharmaSweets, campaignIds.newYear)!
+    record.campaign.completed_at = new Date(Date.now() - 3_600_000).toISOString()
+    for (const recipient of record.recipients) if (recipient.error_code === '131999') recipient.error_code = '131049'
+    signIn()
+    const { user, router } = renderDashboard(`${base}/${campaignIds.newYear}`)
+    await user.click(await screen.findByRole('button', { name: 'Resend to failed contacts' }, slow))
+    await user.click(await within(await findDialog()).findByRole('button', { name: 'Make a draft for 15 contacts' }, slow))
+    await waitFor(() => expect(router.state.location.search).toBe('?step=review'), slow)
+
+    await router.navigate(`${base}/${campaignIds.newYear}`)
+    const section = (await screen.findByRole('heading', { name: 'Why messages failed' }, slow)).closest('section')!
+    const rows = await within(section).findAllByRole('listitem', undefined, slow)
+    const row = (code: string) => rows.find((item) => item.textContent?.includes(`Meta code ${code}`))!
+    expect(await within(row('130429')).findByRole('link', { name: /Open the resend draft/ }, slow)).toBeInTheDocument()
+    expect(within(row('131026')).queryByRole('link', { name: /Open the resend draft/ })).not.toBeInTheDocument()
+    expect(within(row('131026')).queryByRole('button', { name: /Resend/ })).not.toBeInTheDocument()
+    expect(within(row('131049')).queryByRole('link', { name: /Open the resend draft/ })).not.toBeInTheDocument()
+    expect(within(row('131049')).getByText(/^Can be resent from /)).toBeInTheDocument()
+  })
+
+  it('keeps "Open the draft" working when the number is disconnected', async () => {
+    signIn()
+    const first = renderDashboard(`${base}/${campaignIds.newYear}`)
+    await first.user.click(await screen.findByRole('button', { name: 'Resend to failed contacts' }, slow))
+    await first.user.click(await within(await findDialog()).findByRole('button', { name: 'Make a draft for 16 contacts' }, slow))
+    await waitFor(() => expect(first.router.state.location.search).toBe('?step=review'), slow)
+    first.unmount()
+    const draftId = resends()[0].campaign.id
+    server.use(
+      http.get('/api/v1/campaigns/{id}/resend-failed/preview/', ({ params, response }) =>
+        response(200).json({
+          campaign_id: params.id,
+          root_campaign_id: params.id,
+          error_code: null,
+          failed: 18,
+          included: 16,
+          left_out: 2,
+          include: [{ error_code: '130429', count: 16, fix: '' }],
+          leave_out: [],
+          template_problem: '',
+          header_file_missing: false,
+          number_disconnected: true,
+          existing_draft_id: draftId,
+        }),
+      ),
+    )
+
+    const second = renderDashboard(`${base}/${campaignIds.newYear}`)
+    await second.user.click(await screen.findByRole('button', { name: 'Resend to failed contacts' }, slow))
+    const dialog = await findDialog()
+    expect(await within(dialog).findByRole('button', { name: 'Open the draft' }, slow)).toBeEnabled()
+  })
+
   it('shows the payment warning for a resend of one reason too', async () => {
     setMockMetaPaymentIssue(ids.sharmaSweets, 3)
     signIn()

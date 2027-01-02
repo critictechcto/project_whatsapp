@@ -17,10 +17,14 @@ MARKETING_LIMIT_WAIT = timedelta(hours=24)
 # Meta accepted the request but returned no message id. ``graph_error``: Meta's answer had no error
 # code, such as an HTTP error without a Graph error body (a 5xx edge page) or a success that wasn't
 # JSON. It also covers a header file upload refused without a code before sending, which is left
-# out too: UpChatz can't tell the two apart from the code. ``"1"``: Meta's code 1 (an unknown
-# error), shown as "Not confirmed". ``not_sent_connection`` (the request never left UpChatz) is NOT
-# here: it is a definite failure, safe to resend after reconnecting (fix ``connection``).
-UNCONFIRMED_CODES = frozenset({"network_unknown", "invalid_response", "graph_error", "1"})
+# out too: UpChatz can't tell the two apart from the code. ``meta_unconfirmed``: Meta's code 1 on
+# the send itself, as the unclear-send branch stores it ("Not confirmed"). ``"1"``: the same code as
+# main stores it before that branch is merged (revisit then: a later "1" from a status webhook is a
+# definite failure). The unclear-send branch's ``not_sent_connection``, ``graph_refused``,
+# ``media_upload_failed`` and ``not_sent_error`` are NOT here: definite failures, safe to resend.
+UNCONFIRMED_CODES = frozenset(
+    {"network_unknown", "invalid_response", "graph_error", "1", "meta_unconfirmed"}
+)
 
 # Meta's per-person codes where sending the same template again gives the same error. The help
 # guide's "Can I resend? No" entries that no fix on the seller's side changes (failedMessages.ts).
@@ -86,7 +90,7 @@ FIX_FIRST: dict[str, str] = {
         ("190", "0", "10", "3", "131005", "whatsapp_not_connected", "not_sent_connection"),
         FIX_CONNECTION,
     ),
-    **dict.fromkeys(("media_unavailable", "header_file_missing"), FIX_FILE),
+    **dict.fromkeys(("media_unavailable", "header_file_missing", "media_upload_failed"), FIX_FILE),
     # WhatsApp didn't accept the file (for example its type): the same file fails again.
     "131053": FIX_FILE_TYPE,
     **dict.fromkeys(("plan_ended", "trial_required", "feature_not_available"), FIX_PLAN),

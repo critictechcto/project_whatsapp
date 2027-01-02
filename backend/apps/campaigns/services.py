@@ -36,7 +36,7 @@ from common.exceptions import Conflict, FeatureNotAvailable
 
 from . import variables
 from .models import Campaign, CampaignRecipient
-from .resend_rules import is_uuid
+from .resend_rules import can_resend_code, is_uuid
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +182,8 @@ def is_note(last_error: str, last_error_code: str) -> bool:
 POLICY_SKIP_CODES = {
     "contact_opted_out": SkipReason.OPTED_OUT,
     "marketing_opt_in_required": SkipReason.NOT_OPTED_IN,
+    # A resend's contact that no longer qualified at dispatch (``resend.check_at_dispatch``).
+    "resend_not_needed": "no_longer_failed",
 }
 # A running or due campaign when the workspace's access ended (billing-paid-trial.md, "When
 # access ends"): paused, never failed, so it can be resumed on a new plan.
@@ -347,15 +349,20 @@ def failure_reasons(campaign: Campaign) -> dict[str, Any]:
     for row in rows:
         code = row["error_code"]
         resend_count = family.get(code, {}).get("count", 0)
-        # The family's open draft for this code, else its draft for every failed contact.
-        draft_id = drafts.get(code) or drafts.get("")
+        available_at = family.get(code, {}).get("available_at")
+        # The family's open draft for this code. Its draft for every failed contact only when it
+        # can hold contacts of this code: nobody of it is left to resend now, the code can be
+        # resent at all, and nobody is waiting on the 24 hours.
+        draft_id = drafts.get(code)
+        if draft_id is None and not resend_count and can_resend_code(code) and available_at is None:
+            draft_id = drafts.get("")
         reasons.append(
             {
                 "error_code": code,
                 "count": row["count"],
                 "resend_count": resend_count,
                 "can_resend": bool(resend_count or draft_id),
-                "resend_available_at": family.get(code, {}).get("available_at"),
+                "resend_available_at": available_at,
                 "resend_draft_id": draft_id,
             }
         )

@@ -17,6 +17,9 @@ class CampaignAdmin(admin.ModelAdmin):
         if obj is not None and obj.resent_from_id:
             # A resend's family ties these down (docs/contracts/campaign-resend.md).
             return (*fields, "status", "phone_number", "audience", "template")
+        if obj is not None and obj.resends.exists():
+            # A root's number and template are its resends' too.
+            return (*fields, "phone_number", "template")
         return fields
 
 

@@ -15,6 +15,8 @@ from apps.campaigns.factories import CampaignFactory, CampaignRecipientFactory
 from apps.campaigns.models import Campaign, CampaignRecipient
 from apps.campaigns.tasks import send_batch
 from apps.contacts.models import Contact
+from apps.inbox.models import Message
+from apps.inbox.tasks import dispatch_message
 from apps.message_templates.factories import MessageTemplateFactory
 from apps.message_templates.models import MessageTemplate
 from apps.whatsapp.factories import PhoneNumberFactory
@@ -1255,7 +1257,8 @@ def test_the_send_batch_skips_a_contact_delivered_after_launch(auth_client, sour
 def test_a_skipped_attempt_that_was_queued_is_not_a_definite_failure(
     auth_client, source, fail, number, template
 ):
-    # The original's message was queued, then the campaign was cancelled: it may have gone out.
+    # The original's message reached the inbox, then was skipped: today by a dispatch policy skip,
+    # after the speed-limit-retry merge also by Cancel. It may have gone out.
     stopped = fail(
         "",
         status=CampaignRecipient.Status.SKIPPED,
@@ -1486,3 +1489,112 @@ def test_a_resend_page_keeps_its_query_count_bounded(auth_client, source, fail, 
             response = client.get(f"{BASE}/{first.pk}/{suffix}")
         assert response.status_code == 200, response.content
         assert len(queries) <= 10, [query["sql"] for query in queries]
+
+
+# --- Round 5: the dispatch check, batch skip reasons, draft links -------------------------------
+
+
+def test_dispatch_skips_a_resend_message_whose_contact_got_it_meanwhile(
+    auth_client, source, fail, commit, fake_graph
+):
+    late = fail("130429")
+    fail("130429")
+    client = auth_client()
+    draft = client.post(create_url(source), {}, format="json").json()
+    client.post(f"{BASE}/{draft['id']}/launch/", {"consent_attested": True}, format="json")
+    send_batch.apply(args=[draft["id"]])
+    row = CampaignRecipient.objects.get(campaign_id=draft["id"], contact=late.contact)
+    assert row.status == CampaignRecipient.Status.QUEUED
+    # Meta reports the original message delivered after the batch queued the resend's message.
+    CampaignRecipient.objects.filter(pk=late.pk).update(
+        status=CampaignRecipient.Status.DELIVERED, error_code="", failed_at=None
+    )
+
+    with commit():
+        dispatch_message.apply(args=[str(row.message_id)])
+
+    assert fake_graph.calls_to("send_message") == []
+    message = Message.objects.get(pk=row.message_id)
+    assert message.status == Message.Status.FAILED
+    assert message.error_code == "resend_not_needed"
+    row.refresh_from_db()
+    assert row.status == CampaignRecipient.Status.SKIPPED
+    assert row.skip_reason == "no_longer_failed"
+
+
+def test_dispatch_lets_a_plain_campaign_message_through(launched, commit, fake_graph):
+    campaign, _ = launched(1)
+    send_batch.apply(args=[str(campaign.pk)])
+    row = CampaignRecipient.objects.get(campaign=campaign)
+
+    with commit():
+        dispatch_message.apply(args=[str(row.message_id)])
+
+    assert len(fake_graph.calls_to("send_message")) == 1
+
+
+def test_the_batch_records_the_real_skip_reason(auth_client, source, fail, number, template):
+    opts_out = fail("130429")
+    no_opt_in = fail("130429")
+    reached = fail("130429")
+    client = auth_client()
+    draft = client.post(create_url(source), {}, format="json").json()
+    client.post(f"{BASE}/{draft['id']}/launch/", {"consent_attested": True}, format="json")
+    Contact.objects.filter(pk=opts_out.contact_id).update(
+        marketing_opt_in_status=Contact.OptInStatus.OPTED_OUT
+    )
+    Contact.objects.filter(pk=no_opt_in.contact_id).update(
+        marketing_opt_in_status=Contact.OptInStatus.UNKNOWN
+    )
+    launched_resend(
+        source, number, template, [(reached.contact, CampaignRecipient.Status.READ, "", None)]
+    )
+
+    send_batch.apply(args=[draft["id"]])
+
+    reasons = {
+        row.contact_id: (row.status, row.skip_reason)
+        for row in CampaignRecipient.objects.filter(campaign_id=draft["id"])
+    }
+    skipped = CampaignRecipient.Status.SKIPPED
+    assert reasons == {
+        opts_out.contact_id: (skipped, "opted_out"),
+        no_opt_in.contact_id: (skipped, "not_opted_in"),
+        reached.contact_id: (skipped, "already_resent"),
+    }
+    assert Campaign.objects.get(pk=draft["id"]).skipped_count == 3
+
+
+def test_the_draft_for_every_failed_contact_is_linked_only_where_it_fits(auth_client, source, fail):
+    fail("130429")
+    fail("131026")
+    fail("131049", failed_at=timezone.now() - timedelta(hours=2))
+    client = auth_client()
+    draft = client.post(create_url(source), {}, format="json").json()
+
+    rows = {
+        row["error_code"]: row
+        for row in client.get(f"{BASE}/{source.pk}/failure-reasons/").json()["reasons"]
+    }
+
+    assert rows["130429"]["resend_draft_id"] == draft["id"]
+    assert rows["131026"]["resend_draft_id"] is None
+    assert rows["131026"]["can_resend"] is False
+    assert rows["131049"]["resend_draft_id"] is None
+    assert rows["131049"]["resend_available_at"] is not None
+
+
+def test_unclear_send_codes(auth_client, source, fail):
+    fail("meta_unconfirmed")
+    fail("media_upload_failed")
+    fail("graph_refused")
+
+    data = auth_client().get(preview_url(source)).json()
+
+    assert sorted((row["error_code"], row["fix"]) for row in data["include"]) == [
+        ("graph_refused", ""),
+        ("media_upload_failed", "file"),
+    ]
+    assert [(row["reason"], row["error_code"]) for row in data["leave_out"]] == [
+        ("unconfirmed", "meta_unconfirmed")
+    ]

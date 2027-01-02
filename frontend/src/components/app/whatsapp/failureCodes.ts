@@ -362,6 +362,14 @@ export const failureCodes: readonly FailureCode[] = [
   },
   // UpChatz codes with no section of their own: the guide's "Another code" section (contact us).
   {
+    // A resend's message whose customer got the campaign in the meantime (apps.campaigns.resend).
+    codes: ['resend_not_needed'],
+    anchor: OTHER_CODE_ANCHOR,
+    reason: 'this resend left the customer out',
+    explanation: "They got this campaign in the meantime or can't be sent it again, so UpChatz didn't send it twice.",
+    outcome: 'not_sent',
+  },
+  {
     codes: ['invalid'],
     anchor: OTHER_CODE_ANCHOR,
     reason: "UpChatz couldn't prepare this message",

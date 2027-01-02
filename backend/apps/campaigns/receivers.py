@@ -6,6 +6,8 @@ from typing import Any
 
 from django.dispatch import receiver
 
+from apps.inbox import sending
+from apps.inbox.models import Message
 from apps.message_templates import services as template_services
 from apps.whatsapp.models import PhoneNumber, WhatsAppBusinessAccount
 from apps.whatsapp.services import DISCONNECT_EVENTS, digits_only, is_irrelevant_disconnect
@@ -24,10 +26,13 @@ from common.events import (
     template_status_updated,
 )
 
-from . import services
+from . import resend, services
 from .models import Campaign
 
 logger = logging.getLogger(__name__)
+
+# A resend's message goes out only if its contact still qualifies when it is dispatched.
+sending.register_dispatch_check(Message.Source.CAMPAIGN, resend.check_at_dispatch)
 
 ACTIVE = (Campaign.Status.SCHEDULED, Campaign.Status.RUNNING)
 
