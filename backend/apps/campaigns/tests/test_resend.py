@@ -14,6 +14,7 @@ from apps.campaigns import resend, schema_enums, services
 from apps.campaigns.factories import CampaignFactory, CampaignRecipientFactory
 from apps.campaigns.models import Campaign, CampaignRecipient
 from apps.contacts.models import Contact
+from apps.message_templates.factories import MessageTemplateFactory
 from apps.message_templates.models import MessageTemplate
 from common.roles import Role
 
@@ -89,6 +90,8 @@ def draft_contacts(campaign_id) -> set[str]:
 
 
 def test_preview_counts_included_and_left_out_by_reason(auth_client, source, fail, make_contact):
+    # The header picture of this mapping was deleted.
+    Campaign.objects.filter(pk=source.pk).update(variable_mapping=SOURCE_MAPPING)
     now = timezone.now()
     fail("130429")
     fail("130429")
@@ -192,6 +195,7 @@ def test_fix_first_codes_are_included_with_their_fix(auth_client, source, fail):
         "190": "connection",
         "250": "connection",
         "header_file_missing": "file",
+        "131053": "file_type",
         "plan_ended": "plan",
         "131000": "",
     }
@@ -581,17 +585,20 @@ def test_the_launch_checks_template_consent_and_plan_again(
     assert error(response)["code"] == "feature_not_available"
     monkeypatch.setattr(entitlements, "has_feature", real_has_feature)
 
-    # A contact opted out after the draft was made: skipped at launch.
+    # A contact opted out after the draft was made: dropped at launch, and said so.
     Contact.objects.filter(pk=opts_out.contact_id).update(
         marketing_opt_in_status=Contact.OptInStatus.OPTED_OUT
     )
     with commit():
         response = client.post(launch_url, {"consent_attested": True}, format="json")
     assert response.status_code == 200, response.content
+    assert response.json()["resend_dropped"] == {
+        "total": 1,
+        "reasons": [{"reason": "opted_out", "count": 1}],
+    }
     launched = CampaignRecipient.objects.filter(campaign_id=draft["id"])
     assert {(row.contact_id, row.status) for row in launched} == {
         (stays.contact_id, CampaignRecipient.Status.SENT),
-        (opts_out.contact_id, CampaignRecipient.Status.SKIPPED),
     }
     assert len(fake_graph.calls_to("send_message")) == 1
     # The source still has its own results.
@@ -612,7 +619,7 @@ def test_after_launch_a_new_resend_leaves_the_resent_contacts_out(
 
     assert preview["included"] == 0
     assert preview["leave_out"] == [
-        {"reason": "already_resent", "error_code": "130429", "count": 2, "available_at": None}
+        {"reason": "already_resent", "error_code": "", "count": 2, "available_at": None}
     ]
     response = client.post(create_url(source), {}, format="json")
     assert response.status_code == 409
@@ -621,3 +628,235 @@ def test_after_launch_a_new_resend_leaves_the_resent_contacts_out(
 
 def test_services_and_resend_share_the_marketing_limit_code():
     assert services.MARKETING_LIMIT_ERROR == "131049"
+
+
+# --- The family: the original and every resend of it ----------------------------------------
+
+
+def launched_resend(source, number, template, attempts):
+    """A finished resend of ``source``; ``attempts``: ``[(contact, status, code, failed_at)]``."""
+    resend_campaign = CampaignFactory(
+        phone_number=number,
+        template=template,
+        status=Campaign.Status.COMPLETED,
+        resent_from=source,
+    )
+    for contact, status, code, failed_at in attempts:
+        CampaignRecipientFactory(
+            campaign=resend_campaign,
+            contact=contact,
+            status=status,
+            error_code=code,
+            failed_at=failed_at,
+        )
+    return resend_campaign
+
+
+def test_a_resend_of_a_resend_belongs_to_the_original(auth_client, source, fail, number, template):
+    x = fail("130429")
+    y = fail("130429")
+    # Resend A (of the original) failed again for X; Y was delivered.
+    first = launched_resend(
+        source,
+        number,
+        template,
+        [
+            (x.contact, FAILED, "130429", timezone.now() - timedelta(days=1)),
+            (y.contact, CampaignRecipient.Status.DELIVERED, "", None),
+        ],
+    )
+    client = auth_client()
+
+    # Resend B, made from A's page, names the original and includes X only.
+    response = client.post(create_url(first), {}, format="json")
+
+    assert response.status_code == 201, response.content
+    second = response.json()
+    assert second["resent_from"] == {"id": str(source.pk), "name": source.name}
+    assert draft_contacts(second["id"]) == {str(x.contact_id)}
+
+    # B is sent and X gets it: a later resend from the original leaves X out too.
+    Campaign.objects.filter(pk=second["id"]).update(status=Campaign.Status.COMPLETED)
+    CampaignRecipientFactory(
+        campaign=Campaign.objects.get(pk=second["id"]),
+        contact=x.contact,
+        status=CampaignRecipient.Status.DELIVERED,
+    )
+    for page in (source, first):
+        preview = client.get(preview_url(page)).json()
+        assert preview["root_campaign_id"] == str(source.pk)
+        assert preview["included"] == 0
+        assert {row["reason"] for row in preview["leave_out"]} == {"already_resent"}
+    response = client.post(create_url(source), {}, format="json")
+    assert response.status_code == 409
+    assert error(response)["code"] == "nothing_to_resend"
+
+
+def test_two_open_drafts_of_one_family_never_overlap(auth_client, source, fail, number, template):
+    x = fail("130429")
+    y = fail("131042")
+    first = launched_resend(
+        source, number, template, [(y.contact, FAILED, "131042", timezone.now())]
+    )
+    client = auth_client()
+
+    by_code = client.post(create_url(source), {"error_code": "130429"}, format="json").json()
+    every = client.post(create_url(first), {}, format="json").json()
+
+    assert draft_contacts(by_code["id"]) == {str(x.contact_id)}
+    assert draft_contacts(every["id"]) == {str(y.contact_id)}
+    assert every["resent_from"]["id"] == str(source.pk)
+    # "Every failed contact" from the original is the same family and code: the same draft.
+    again = client.post(create_url(source), {}, format="json")
+    assert again.status_code == 200
+    assert again.json()["id"] == every["id"]
+
+
+def test_the_latest_attempt_decides_the_rules(auth_client, source, fail, number, template):
+    now = timezone.now()
+    held_back = fail("130429", failed_at=now - timedelta(days=3))
+    not_on_whatsapp = fail("130429", failed_at=now - timedelta(days=3))
+    launched_resend(
+        source,
+        number,
+        template,
+        [
+            (held_back.contact, FAILED, "131049", now - timedelta(hours=1)),
+            (not_on_whatsapp.contact, FAILED, "131026", now - timedelta(hours=1)),
+        ],
+    )
+
+    data = auth_client().get(preview_url(source)).json()
+
+    assert data["included"] == 0
+    assert {(row["reason"], row["error_code"]) for row in data["leave_out"]} == {
+        ("wait_24_hours", "131049"),
+        ("cannot_help", "131026"),
+    }
+    # One code's scope uses the latest attempt's code too.
+    assert auth_client().get(preview_url(source, "130429")).json()["failed"] == 0
+
+
+def test_graph_error_is_unconfirmed(auth_client, source, fail):
+    fail("graph_error")
+
+    data = auth_client().get(preview_url(source)).json()
+
+    assert data["included"] == 0
+    assert data["leave_out"] == [
+        {"reason": "unconfirmed", "error_code": "graph_error", "count": 1, "available_at": None}
+    ]
+
+
+def test_131051_cannot_help(auth_client, source, fail):
+    fail("131051")
+
+    data = auth_client().get(preview_url(source)).json()
+
+    assert [row["reason"] for row in data["leave_out"]] == ["cannot_help"]
+
+
+# --- Launch checks the family again ------------------------------------------------------------
+
+
+def test_a_late_delivered_contact_is_dropped_at_launch(
+    auth_client, source, fail, commit, fake_graph
+):
+    late = fail("130429")
+    still_failed = fail("130429")
+    client = auth_client()
+    draft = client.post(create_url(source), {}, format="json").json()
+    # Meta reports the original message delivered after the draft was made.
+    CampaignRecipient.objects.filter(pk=late.pk).update(
+        status=CampaignRecipient.Status.DELIVERED, error_code="", failed_at=None
+    )
+
+    with commit():
+        response = client.post(
+            f"{BASE}/{draft['id']}/launch/", {"consent_attested": True}, format="json"
+        )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["resend_dropped"] == {
+        "total": 1,
+        "reasons": [{"reason": "no_longer_failed", "count": 1}],
+    }
+    assert set(
+        CampaignRecipient.objects.filter(campaign_id=draft["id"]).values_list(
+            "contact_id", flat=True
+        )
+    ) == {still_failed.contact_id}
+    assert len(fake_graph.calls_to("send_message")) == 1
+
+
+def test_launch_refuses_a_resend_nobody_qualifies_for_any_more(
+    auth_client, source, fail, number, template
+):
+    x = fail("130429")
+    client = auth_client()
+    draft = client.post(create_url(source), {}, format="json").json()
+    # Meanwhile another resend of the family reached X.
+    launched_resend(
+        source, number, template, [(x.contact, CampaignRecipient.Status.READ, "", None)]
+    )
+
+    response = client.post(
+        f"{BASE}/{draft['id']}/launch/", {"consent_attested": True}, format="json"
+    )
+
+    assert response.status_code == 409
+    assert error(response)["code"] == "nothing_to_resend"
+    campaign = Campaign.objects.get(pk=draft["id"])
+    assert campaign.status == Campaign.Status.DRAFT
+    assert campaign.audience["contact_ids"] == [str(x.contact_id)]
+    assert not CampaignRecipient.objects.filter(campaign=campaign).exists()
+
+
+def test_a_plain_campaign_has_no_resend_fields(auth_client, number, template):
+    campaign = CampaignFactory(
+        phone_number=number,
+        template=template,
+        audience={"tag_ids": [], "match": "any", "contact_ids": []},
+    )
+
+    data = auth_client().get(f"{BASE}/{campaign.pk}/").json()
+
+    assert data["resent_from"] is None
+    assert data["resend_error_code"] == ""
+    assert data["resend_dropped"] is None
+
+
+# --- A resend's audience and template are fixed ------------------------------------------------
+
+
+def test_a_resend_draft_keeps_its_audience_and_template(
+    auth_client, source, fail, number, make_contact
+):
+    fail("130429")
+    other_template = MessageTemplateFactory(
+        waba=number.waba,
+        status=MessageTemplate.Status.APPROVED,
+        category=MessageTemplate.Category.MARKETING,
+    )
+    someone_else = make_contact()
+    client = auth_client()
+    draft = client.post(create_url(source), {}, format="json").json()
+    url = f"{BASE}/{draft['id']}/"
+
+    for change in (
+        {"template_id": str(other_template.pk)},
+        {"audience": {"tag_ids": [], "match": "any", "contact_ids": [str(someone_else.pk)]}},
+    ):
+        response = client.patch(url, change, format="json")
+        assert response.status_code == 409, response.content
+        assert error(response)["code"] == "resend_draft_locked"
+
+    # The name and the values can still change, and the wizard resends the same audience.
+    response = client.patch(
+        url, {"name": "Second try", "audience": draft["audience"]}, format="json"
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()["name"] == "Second try"
+    saved = Campaign.objects.get(pk=draft["id"])
+    assert saved.template_id == source.template_id
+    assert saved.audience == draft["audience"]

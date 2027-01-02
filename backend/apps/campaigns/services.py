@@ -19,7 +19,7 @@ from typing import Any
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Count, F, Q, QuerySet, Value
+from django.db.models import Count, F, Max, Q, QuerySet, Value
 from django.db.models.functions import Greatest
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -36,6 +36,7 @@ from common.exceptions import Conflict, FeatureNotAvailable
 
 from . import variables
 from .models import Campaign, CampaignRecipient
+from .resend_rules import MARKETING_LIMIT_WAIT, can_resend_code
 
 logger = logging.getLogger(__name__)
 
@@ -243,6 +244,14 @@ class InvalidCampaignTransition(Conflict):
     default_detail = "The campaign can't make that change in its current status."
 
 
+class ResendDraftLocked(Conflict):
+    default_code = "resend_draft_locked"
+    default_detail = (
+        "This resend goes to the contacts chosen from its campaign, with the same template, so "
+        "its audience and template can't change. Make a new campaign to send to others."
+    )
+
+
 CAMPAIGNS_NOT_AVAILABLE = (
     "Campaigns aren't included in your plan. Upgrade to Marketer or Complete to send campaigns."
 )
@@ -305,19 +314,36 @@ def apply_stats(campaign_id, delta: Mapping[str, int]) -> None:
 
 
 def failure_reasons(campaign: Campaign) -> dict[str, Any]:
-    """How many of ``campaign``'s recipients failed with each error code, largest first. One
-    aggregate query over every failed recipient, on the ``(campaign, status)`` index."""
-    rows = list(
+    """How many of ``campaign``'s recipients failed with each error code, largest first, and
+    whether a resend can include them (``resend_rules``; 131049 from 24 hours after the last
+    failure). One aggregate query over every failed recipient, on the ``(campaign, status)``
+    index."""
+    rows = (
         CampaignRecipient.objects.filter(
             workspace_id=campaign.workspace_id,
             campaign_id=campaign.pk,
             status=RecipientStatus.FAILED,
         )
         .values("error_code")
-        .annotate(count=Count("pk"))
+        .annotate(count=Count("pk"), last_failed_at=Max("failed_at"))
         .order_by("-count", "error_code")
     )
-    return {"total_failed": sum(row["count"] for row in rows), "reasons": rows}
+    now = timezone.now()
+    reasons = []
+    for row in rows:
+        available_at = None
+        if row["error_code"] == MARKETING_LIMIT_ERROR and row["last_failed_at"]:
+            later = row["last_failed_at"] + MARKETING_LIMIT_WAIT
+            available_at = later if later > now else None
+        reasons.append(
+            {
+                "error_code": row["error_code"],
+                "count": row["count"],
+                "can_resend": can_resend_code(row["error_code"]),
+                "resend_available_at": available_at,
+            }
+        )
+    return {"total_failed": sum(row["count"] for row in reasons), "reasons": reasons}
 
 
 def recompute_stats(campaign_id) -> None:
@@ -769,6 +795,10 @@ def update_campaign(campaign: Campaign, data: Mapping[str, Any], *, changed: set
         for name, value in fields.items():
             setattr(campaign, name, value)
         after = write_representation(campaign)
+        if campaign.resent_from_id and any(
+            before[name] != after[name] for name in ("template_id", "audience")
+        ):
+            raise ResendDraftLocked()
 
         if campaign.status == CampaignStatus.SCHEDULED:
             now = timezone.now()
@@ -815,6 +845,11 @@ def launch(campaign: Campaign, *, actor, scheduled_at=UNSET) -> Campaign:
         _require_audience(campaign)
         template = _check_sendable(campaign)
         now = timezone.now()
+        if campaign.resent_from_id:
+            # A resend: its contacts are checked against its family again, under the root's lock.
+            from . import resend
+
+            campaign.resend_dropped = resend.recheck_for_launch(campaign, now=now)
         when = campaign.scheduled_at if scheduled_at is UNSET else scheduled_at
         schedule = when is not None and when > now
         if schedule:

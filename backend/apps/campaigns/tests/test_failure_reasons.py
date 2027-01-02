@@ -1,6 +1,9 @@
 """``GET /api/v1/campaigns/{id}/failure-reasons/`` and the recipients ``error_code`` filter."""
 
+from datetime import datetime, timedelta
+
 import pytest
+from django.utils import timezone
 
 from apps.campaigns.factories import CampaignFactory, CampaignRecipientFactory
 from apps.campaigns.models import Campaign, CampaignRecipient
@@ -17,9 +20,18 @@ def url(campaign, suffix="failure-reasons/") -> str:
     return f"{BASE}/{campaign.pk}/{suffix}"
 
 
-def fail(campaign, code: str, count: int = 1, status=FAILED):
+def fail(campaign, code: str, count: int = 1, status=FAILED, **fields):
     for _ in range(count):
-        CampaignRecipientFactory(campaign=campaign, status=status, error_code=code)
+        CampaignRecipientFactory(campaign=campaign, status=status, error_code=code, **fields)
+
+
+def reason(code, count, *, can_resend=True, resend_available_at=None):
+    return {
+        "error_code": code,
+        "count": count,
+        "can_resend": can_resend,
+        "resend_available_at": resend_available_at,
+    }
 
 
 @pytest.fixture
@@ -42,10 +54,10 @@ def test_counts_every_failed_recipient_by_code_largest_first(auth_client, campai
     assert response.json() == {
         "total_failed": 37,
         "reasons": [
-            {"error_code": "130429", "count": 30},
-            {"error_code": "131026", "count": 3},  # ties: by code
-            {"error_code": "131042", "count": 3},
-            {"error_code": "", "count": 1},
+            reason("130429", 30),
+            reason("131026", 3, can_resend=False),  # ties: by code
+            reason("131042", 3),
+            reason("", 1),
         ],
     }
 
@@ -64,7 +76,7 @@ def test_tenant_isolation(auth_client, campaign, other_workspace):
     fail(theirs, "131042", 5)
 
     mine = auth_client().get(url(campaign)).json()
-    assert mine == {"total_failed": 2, "reasons": [{"error_code": "130429", "count": 2}]}
+    assert mine == {"total_failed": 2, "reasons": [reason("130429", 2)]}
     # Their campaign is unknown here, and ours is unknown to them.
     assert auth_client().get(url(theirs)).status_code == 404
     assert auth_client(workspace=other_workspace).get(url(campaign)).status_code == 404
@@ -95,3 +107,35 @@ def test_recipients_filter_by_error_code(auth_client, campaign):
     assert len(client.get(url(campaign, "recipients/?error_code=999999")).json()["results"]) == 0
     too_long = client.get(url(campaign, f"recipients/?error_code={'9' * 65}"))
     assert too_long.status_code == 400
+
+
+def test_which_reasons_a_resend_can_include(auth_client, campaign):
+    now = timezone.now()
+    fail(campaign, "network_unknown")
+    fail(campaign, "graph_error")
+    fail(campaign, "131051")
+    fail(campaign, "131049", failed_at=now - timedelta(hours=2))
+    fail(campaign, "131049", failed_at=now - timedelta(hours=5))
+    fail(campaign, "131047")
+
+    rows = {row["error_code"]: row for row in auth_client().get(url(campaign)).json()["reasons"]}
+
+    assert {code: row["can_resend"] for code, row in rows.items()} == {
+        "network_unknown": False,
+        "graph_error": False,
+        "131051": False,
+        "131049": True,
+        "131047": True,
+    }
+    # 131049: from 24 hours after the latest of them.
+    available = datetime.fromisoformat(rows["131049"]["resend_available_at"])
+    assert abs(available - (now + timedelta(hours=22))) < timedelta(minutes=1)
+    assert rows["131047"]["resend_available_at"] is None
+
+
+def test_131049_can_be_resent_once_24_hours_passed(auth_client, campaign):
+    fail(campaign, "131049", failed_at=timezone.now() - timedelta(hours=25))
+
+    [row] = auth_client().get(url(campaign)).json()["reasons"]
+
+    assert row == reason("131049", 1)

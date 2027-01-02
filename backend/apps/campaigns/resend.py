@@ -1,42 +1,59 @@
 """Resend to failed contacts (docs/contracts/campaign-resend.md).
 
-A finished or cancelled campaign's failed recipients can be sent the campaign again in a NEW draft:
+A finished or cancelled campaign's failed contacts can be sent the campaign again in a NEW draft:
 the same template, number and values (variable mapping, header file, offer code) for the failed
 contacts that resending can help, as individual contacts (``audience.contact_ids``). Nothing is sent
 here: the member reviews the draft and launches it, and the normal launch (``services.launch``)
-checks the plan, consent, template, number and header file again. The source campaign and its
-recipients are only read, never changed.
+checks the plan, consent, template, number and header file again, and these rules again
+(:func:`recheck_for_launch`). The campaigns' recipients are only read, never changed.
+
+**The family.** A resend's ``resent_from`` always names the ROOT, the original campaign, never an
+intermediate resend. Resending from a resend's page works on its root's family: the root plus every
+campaign whose ``resent_from`` is the root. Each contact is judged by its LATEST ATTEMPT in the
+family's launched campaigns (its newest recipient row that isn't ``skipped``): only a contact whose
+latest attempt failed can be included, with that attempt's code and failure time.
 
 Who is left out (one reason each, in this order):
 
+- ``already_resent``: the latest attempt is a resend that sent it or is sending it (pending,
+  queued, sent, delivered or read), or the contact is in another open resend draft of the family;
 - ``opted_out``: the contact has opted out now;
-- ``unconfirmed``: UpChatz couldn't confirm the message wasn't sent (``network_unknown``,
-  ``invalid_response``), so it may have been delivered;
-- ``cannot_help``: Meta's per-person codes where sending again gives the same error
-  (:data:`CANNOT_HELP_CODES`);
+- ``unconfirmed``: no structured answer from Meta, so it may have been delivered
+  (:data:`resend_rules.UNCONFIRMED_CODES`);
+- ``cannot_help``: Meta's per-person codes where sending again gives the same error;
 - ``not_opted_in``: a marketing template and no recorded marketing opt-in;
 - ``invalid``: the contact has no WhatsApp id;
-- ``already_resent``: the contact is in an earlier resend of this campaign that sent it, is sending
-  it, or is a draft not launched yet (:func:`_resent_contact_ids`);
 - ``wait_24_hours``: Meta's per-user marketing limit (131049) less than 24 hours ago;
 - ``over_limit``: more than :data:`MAX_RESEND_CONTACTS` contacts; the first ones by contact id
-  are included, and a later resend picks up the rest.
+  are included, and a later resend picks up the rest;
+- ``no_longer_failed`` (only when launching): the latest attempt isn't failed any more, for
+  example a late "delivered" from Meta.
 
-Everyone else is included. Codes that need a fix first (:data:`FIX_FIRST`: payment, template,
-values, account, number, connection, file, plan) are included with that note.
-
-Double sends: creating takes a row lock on the source campaign, and an open draft already made
-for the same source and code is returned instead of a second one. Contacts in any other resend of
-the source (launched, or a draft) are left out as ``already_resent``.
+Double sends: creating and launching a resend take a row lock on the root, so they run one at a
+time per family; an open draft already made for the same root and code is returned instead of a
+second one.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from collections import Counter
+from datetime import datetime
 from typing import Any
 
 from django.db import transaction
-from django.db.models import Case, CharField, Count, Max, Q, QuerySet, Value, When
+from django.db.models import (
+    Case,
+    CharField,
+    Count,
+    Max,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+)
+from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
 from apps.contacts.models import Contact
@@ -46,6 +63,16 @@ from common.exceptions import Conflict
 
 from . import services
 from .models import Campaign, CampaignRecipient
+from .resend_rules import (
+    CANNOT_HELP_CODES,
+    FIX_GROUPS,
+    MARKETING_LIMIT_ERROR,
+    MARKETING_LIMIT_WAIT,
+    UNCONFIRMED_CODES,
+    fix_group,
+)
+
+__all__ = ["FIX_GROUPS", "LEFT_OUT_REASONS", "create_draft", "preview", "recheck_for_launch"]
 
 CampaignStatus = Campaign.Status
 RecipientStatus = CampaignRecipient.Status
@@ -60,71 +87,6 @@ NAME_PREFIX = "Resend: "
 # The dashboard's campaign name is at most 120 characters.
 MAX_NAME_LENGTH = 120
 
-MARKETING_LIMIT_WAIT = timedelta(hours=24)
-
-# UpChatz couldn't confirm whether these went out (apps.inbox.tasks): they may have been delivered.
-UNCONFIRMED_CODES = frozenset({"network_unknown", "invalid_response"})
-
-# Meta's per-person codes where sending the same message again gives the same error. The help
-# guide's "Can I resend? No" entries that no fix on the seller's side changes (failedMessages.ts).
-CANNOT_HELP_CODES = frozenset(
-    {
-        "131026",  # not on WhatsApp, or can't get messages
-        "131050",  # the customer stopped marketing messages from the business
-        "130472",  # part of a Meta experiment
-        "131021",  # sent to the business's own number
-        "130497",  # the account can't message people in this country
-        "1026",  # the customer's WhatsApp can't show this kind of message
-    }
-)
-
-# Codes whose cause the seller fixes first; included with the note of their group.
-FIX_PAYMENT = "payment"
-FIX_TEMPLATE = "template"
-FIX_VALUES = "values"
-FIX_ACCOUNT = "account"
-FIX_NUMBER = "number"
-FIX_CONNECTION = "connection"
-FIX_FILE = "file"
-FIX_PLAN = "plan"
-FIX_GROUPS = (
-    FIX_PAYMENT,
-    FIX_TEMPLATE,
-    FIX_VALUES,
-    FIX_ACCOUNT,
-    FIX_NUMBER,
-    FIX_CONNECTION,
-    FIX_FILE,
-    FIX_PLAN,
-)
-FIX_FIRST: dict[str, str] = {
-    "131042": FIX_PAYMENT,
-    **dict.fromkeys(
-        ("132001", "132005", "132007", "132015", "132016", "131066", "template_not_approved"),
-        FIX_TEMPLATE,
-    ),
-    **dict.fromkeys(
-        (
-            "132000",
-            "132012",
-            "131009",
-            "131008",
-            "100",
-            "135000",
-            "invalid_parameters",
-            "invalid_offer_code",
-        ),
-        FIX_VALUES,
-    ),
-    **dict.fromkeys(("131031", "368", "131064", "131057"), FIX_ACCOUNT),
-    **dict.fromkeys(
-        ("131048", "133010", "131045", "33", "131037", "phone_number_not_registered"), FIX_NUMBER
-    ),
-    **dict.fromkeys(("190", "0", "10", "3", "131005", "whatsapp_not_connected"), FIX_CONNECTION),
-    **dict.fromkeys(("131053", "media_unavailable", "header_file_missing"), FIX_FILE),
-    **dict.fromkeys(("plan_ended", "trial_required", "feature_not_available"), FIX_PLAN),
-}
-
 INCLUDED = "included"
 LEFT_OUT_OPTED_OUT = "opted_out"
 LEFT_OUT_UNCONFIRMED = "unconfirmed"
@@ -134,6 +96,7 @@ LEFT_OUT_INVALID = "invalid"
 LEFT_OUT_ALREADY_RESENT = "already_resent"
 LEFT_OUT_WAIT = "wait_24_hours"
 LEFT_OUT_OVER_LIMIT = "over_limit"
+LEFT_OUT_NO_LONGER_FAILED = "no_longer_failed"
 LEFT_OUT_REASONS = (
     LEFT_OUT_OPTED_OUT,
     LEFT_OUT_UNCONFIRMED,
@@ -143,9 +106,10 @@ LEFT_OUT_REASONS = (
     LEFT_OUT_ALREADY_RESENT,
     LEFT_OUT_WAIT,
     LEFT_OUT_OVER_LIMIT,
+    LEFT_OUT_NO_LONGER_FAILED,
 )
 
-# Recipient states of a launched resend that mean the contact got it or is getting it.
+# Latest attempts in a resend that mean the contact got it or is getting it.
 _RESENT_STATUSES = (
     RecipientStatus.PENDING,
     RecipientStatus.QUEUED,
@@ -172,62 +136,75 @@ class TemplateDeleted(Conflict):
     )
 
 
-def fix_group(code: str) -> str:
-    """The fix a failure with ``code`` needs before resending ("" when none is known)."""
-    if code in FIX_FIRST:
-        return FIX_FIRST[code]
-    # Meta's permission codes 200-299 are a lost connection, like 190.
-    if code.isdigit() and 200 <= int(code) <= 299:
-        return FIX_CONNECTION
-    return ""
-
-
-def _check_source(source: Campaign) -> None:
-    if source.status not in RESENDABLE_STATUSES:
+def _check_source(campaign: Campaign) -> None:
+    if campaign.status not in RESENDABLE_STATUSES:
         raise ResendNotAllowed()
 
 
-def _resent_contact_ids(source: Campaign, *, exclude_pk=None) -> tuple[QuerySet, list[str]]:
-    """Contacts in earlier resends of ``source``: a subquery over the recipients of its launched
-    resends (pending, queued, sent, delivered or read), and the chosen contacts of its resends
-    still in draft. Earlier resends are the campaigns whose ``resent_from`` is ``source``."""
-    resends = Campaign.objects.filter(workspace_id=source.workspace_id, resent_from_id=source.pk)
-    launched = (
-        CampaignRecipient.objects.filter(
-            workspace_id=source.workspace_id,
-            campaign__in=resends.exclude(status=CampaignStatus.DRAFT),
-            status__in=_RESENT_STATUSES,
-        )
-        .order_by()
-        .values("contact_id")
+def _root_id(campaign: Campaign):
+    """The family's root: the original campaign (a resend names it in ``resent_from``)."""
+    return campaign.resent_from_id or campaign.pk
+
+
+def _launched_family(root: Campaign) -> QuerySet:
+    return (
+        Campaign.objects.filter(workspace_id=root.workspace_id)
+        .filter(Q(pk=root.pk) | Q(resent_from_id=root.pk))
+        .exclude(status=CampaignStatus.DRAFT)
+        .values("pk")
     )
-    drafts = resends.filter(status=CampaignStatus.DRAFT)
+
+
+def _open_draft_contacts(root: Campaign, *, exclude_pk=None) -> RawSQL:
+    """A subquery of the contacts chosen in the family's open resend drafts (their
+    ``audience.contact_ids`` JSON), except ``exclude_pk``'s."""
+    sql = (
+        "SELECT (ids.value)::uuid "  # noqa: S608 - the table name is ours; values are params
+        f"FROM {Campaign._meta.db_table} AS draft "
+        "CROSS JOIN LATERAL jsonb_array_elements_text("
+        "CASE WHEN jsonb_typeof(draft.audience -> 'contact_ids') = 'array' "
+        "THEN draft.audience -> 'contact_ids' ELSE '[]'::jsonb END"
+        ") AS ids(value) "
+        "WHERE draft.workspace_id = %s AND draft.resent_from_id = %s AND draft.status = %s"
+    )
+    params: list[Any] = [root.workspace_id, root.pk, CampaignStatus.DRAFT]
     if exclude_pk is not None:
-        drafts = drafts.exclude(pk=exclude_pk)
-    in_drafts: list[str] = []
-    for audience in drafts.values_list("audience", flat=True):
-        in_drafts.extend(str(pk) for pk in (audience or {}).get("contact_ids") or [])
-    return launched, list(dict.fromkeys(in_drafts))
+        sql += " AND draft.id <> %s"
+        params.append(exclude_pk)
+    return RawSQL(sql, params)  # noqa: S611 - fixed SQL; every value is a parameter
 
 
-def _template_category(source: Campaign) -> str:
-    if source.template is not None:
-        return source.template.category
-    return str((source.template_snapshot or {}).get("category") or "")
+def _template_category(root: Campaign) -> str:
+    if root.template is not None:
+        return root.template.category
+    return str((root.template_snapshot or {}).get("category") or "")
 
 
 def _classified(
-    source: Campaign, error_code: str | None, *, now: datetime, exclude_pk=None
+    root: Campaign, error_code: str | None, *, now: datetime, exclude_pk=None
 ) -> QuerySet:
-    """The source's failed recipients (only ``error_code``'s when given), each with its
-    ``bucket``: :data:`INCLUDED` or the reason it is left out. One query when evaluated.
-    ``exclude_pk``: a resend draft whose contacts don't count as resent (the preview's own)."""
-    launched, in_drafts = _resent_contact_ids(source, exclude_pk=exclude_pk)
-    already = Q(contact_id__in=launched)
-    if in_drafts:
-        already |= Q(contact_id__in=in_drafts)
-    marketing = _template_category(source) == MessageTemplate.Category.MARKETING
+    """One row per contact of the family whose latest attempt failed (only with ``error_code``
+    when given) or went out in a resend, each with its ``bucket``: :data:`INCLUDED` or the reason
+    it is left out. One query when evaluated. ``exclude_pk``: an open draft whose own contacts
+    don't count as in another draft."""
+    attempts = CampaignRecipient.objects.filter(
+        workspace_id=root.workspace_id, campaign_id__in=_launched_family(root)
+    ).exclude(status=RecipientStatus.SKIPPED)
+    latest = (
+        attempts.filter(contact_id=OuterRef("contact_id"))
+        .order_by("-created_at", "-pk")
+        .values("pk")[:1]
+    )
+    # A contact who never failed has only a non-failed row in the root: not a candidate.
+    candidates = attempts.filter(
+        Q(status=RecipientStatus.FAILED)
+        | Q(status__in=_RESENT_STATUSES, campaign_id__in=_resends_of(root))
+    )
+    if error_code is not None:
+        candidates = candidates.filter(status=RecipientStatus.FAILED, error_code=error_code)
+    marketing = _template_category(root) == MessageTemplate.Category.MARKETING
     whens = [
+        When(~Q(status=RecipientStatus.FAILED), then=Value(LEFT_OUT_ALREADY_RESENT)),
         When(
             contact__marketing_opt_in_status=Contact.OptInStatus.OPTED_OUT,
             then=Value(LEFT_OUT_OPTED_OUT),
@@ -244,37 +221,41 @@ def _classified(
         )
     whens += [
         When(contact__wa_id="", then=Value(LEFT_OUT_INVALID)),
-        When(already, then=Value(LEFT_OUT_ALREADY_RESENT)),
         When(
-            error_code=services.MARKETING_LIMIT_ERROR,
+            contact_id__in=_open_draft_contacts(root, exclude_pk=exclude_pk),
+            then=Value(LEFT_OUT_ALREADY_RESENT),
+        ),
+        When(
+            error_code=MARKETING_LIMIT_ERROR,
             failed_at__gt=now - MARKETING_LIMIT_WAIT,
             then=Value(LEFT_OUT_WAIT),
         ),
         # Without a failure time, wait from the last change instead.
         When(
-            error_code=services.MARKETING_LIMIT_ERROR,
+            error_code=MARKETING_LIMIT_ERROR,
             failed_at__isnull=True,
             updated_at__gt=now - MARKETING_LIMIT_WAIT,
             then=Value(LEFT_OUT_WAIT),
         ),
     ]
-    queryset = CampaignRecipient.objects.filter(
-        workspace_id=source.workspace_id,
-        campaign_id=source.pk,
-        status=RecipientStatus.FAILED,
+    return (
+        candidates.filter(pk=Subquery(latest))
+        .annotate(bucket=Case(*whens, default=Value(INCLUDED), output_field=CharField()))
+        .order_by()
     )
-    if error_code is not None:
-        queryset = queryset.filter(error_code=error_code)
-    return queryset.annotate(
-        bucket=Case(*whens, default=Value(INCLUDED), output_field=CharField())
-    ).order_by()
 
 
-def _existing_draft(source: Campaign, error_code: str | None) -> Campaign | None:
+def _resends_of(root: Campaign) -> QuerySet:
+    return Campaign.objects.filter(workspace_id=root.workspace_id, resent_from_id=root.pk).values(
+        "pk"
+    )
+
+
+def _existing_draft(root: Campaign, error_code: str | None) -> Campaign | None:
     return (
         Campaign.objects.filter(
-            workspace_id=source.workspace_id,
-            resent_from_id=source.pk,
+            workspace_id=root.workspace_id,
+            resent_from_id=root.pk,
             resend_error_code=error_code or "",
             status=CampaignStatus.DRAFT,
         )
@@ -283,9 +264,9 @@ def _existing_draft(source: Campaign, error_code: str | None) -> Campaign | None
     )
 
 
-def _template_problem(source: Campaign) -> str:
+def _template_problem(root: Campaign) -> str:
     """Why the template can't be sent now ("" when it can): the launch refuses it until fixed."""
-    template = source.template
+    template = root.template
     if template is None:
         return TemplateDeleted.default_detail
     if template.status != MessageTemplate.Status.APPROVED:
@@ -293,15 +274,28 @@ def _template_problem(source: Campaign) -> str:
     return template_services.send_problem(template) or ""
 
 
-def preview(source: Campaign, error_code: str | None = None) -> dict[str, Any]:
-    """Who a resend of ``source`` (one ``error_code``, or every failed contact) would include and
-    leave out, counted by code and reason. A fixed number of queries, one aggregate."""
-    _check_source(source)
+def _root(campaign: Campaign) -> Campaign:
+    root_id = _root_id(campaign)
+    if root_id == campaign.pk:
+        return campaign
+    return (
+        Campaign.objects.select_related("template", "phone_number")
+        .filter(workspace_id=campaign.workspace_id)
+        .get(pk=root_id)
+    )
+
+
+def preview(campaign: Campaign, error_code: str | None = None) -> dict[str, Any]:
+    """Who a resend from ``campaign``'s page (its family; one ``error_code``, or every failed
+    contact) would include and leave out, counted by code and reason. A fixed number of queries,
+    one aggregate."""
+    _check_source(campaign)
+    root = _root(campaign)
     now = timezone.now()
     # The open draft for the same code: creating returns it, so its contacts count as in it.
-    draft = _existing_draft(source, error_code)
+    draft = _existing_draft(root, error_code)
     rows = list(
-        _classified(source, error_code, now=now, exclude_pk=draft.pk if draft else None)
+        _classified(root, error_code, now=now, exclude_pk=draft.pk if draft else None)
         .values("bucket", "error_code")
         .annotate(
             count=Count("pk"), last_failed_at=Max("failed_at"), last_updated=Max("updated_at")
@@ -346,46 +340,52 @@ def preview(source: Campaign, error_code: str | None = None) -> dict[str, Any]:
     failed = sum(row["count"] for row in rows)
     included = included_total - over_limit
     return {
-        "campaign_id": source.pk,
+        "campaign_id": campaign.pk,
+        "root_campaign_id": root.pk,
         "error_code": error_code,
         "failed": failed,
         "included": included,
         "left_out": failed - included,
         "include": include,
         "leave_out": leave_out,
-        "template_problem": _template_problem(source),
-        "header_file_missing": services.header_file_missing(source),
+        "template_problem": _template_problem(root),
+        "header_file_missing": services.header_file_missing(root),
         "existing_draft_id": draft.pk if draft else None,
     }
 
 
-def _draft_name(source: Campaign) -> str:
-    return (NAME_PREFIX + source.name)[:MAX_NAME_LENGTH].strip()
+def _draft_name(root: Campaign) -> str:
+    return (NAME_PREFIX + root.name)[:MAX_NAME_LENGTH].strip()
+
+
+def _lock_root(workspace_id, root_id) -> Campaign:
+    return (
+        Campaign.objects.select_for_update(of=("self",))
+        .select_related("workspace", "template", "phone_number")
+        .get(pk=root_id, workspace_id=workspace_id)
+    )
 
 
 def create_draft(
-    source: Campaign, error_code: str | None = None, *, actor
+    campaign: Campaign, error_code: str | None = None, *, actor
 ) -> tuple[Campaign, bool]:
-    """A new draft resending ``source`` to its included failed contacts, or the open draft made
-    for the same source and code before. Returns ``(draft, created)``.
+    """A new draft resending ``campaign``'s family to its included failed contacts, or the open
+    draft made for the same root and code before. Returns ``(draft, created)``.
 
-    The source's row lock makes double clicks and two members at once wait for each other; the
+    The root's row lock makes double clicks and two members at once wait for each other; the
     second then finds the first one's draft."""
-    services.require_campaigns(source.workspace)
+    services.require_campaigns(campaign.workspace)
     with transaction.atomic():
-        source = (
-            Campaign.objects.select_for_update(of=("self",))
-            .select_related("workspace", "template", "phone_number")
-            .get(pk=source.pk, workspace_id=source.workspace_id)
-        )
-        _check_source(source)
-        if existing := _existing_draft(source, error_code):
+        root = _lock_root(campaign.workspace_id, _root_id(campaign))
+        page = Campaign.objects.get(pk=campaign.pk, workspace_id=campaign.workspace_id)
+        _check_source(page)
+        if existing := _existing_draft(root, error_code):
             return existing, False
-        if source.template is None:
+        if root.template is None:
             raise TemplateDeleted()
         contact_ids = [
             str(pk)
-            for pk in _classified(source, error_code, now=timezone.now())
+            for pk in _classified(root, error_code, now=timezone.now())
             .filter(bucket=INCLUDED)
             .order_by("contact_id")
             .values_list("contact_id", flat=True)[:MAX_RESEND_CONTACTS]
@@ -393,20 +393,54 @@ def create_draft(
         if not contact_ids:
             raise NothingToResend()
         draft = Campaign.objects.create(
-            workspace=source.workspace,
+            workspace=root.workspace,
             status=CampaignStatus.DRAFT,
-            name=_draft_name(source),
-            template=source.template,
-            template_snapshot=dict(source.template_snapshot or {}),
-            phone_number=source.phone_number,
+            name=_draft_name(root),
+            template=root.template,
+            template_snapshot=dict(root.template_snapshot or {}),
+            phone_number=root.phone_number,
             audience={"tag_ids": [], "match": "any", "contact_ids": contact_ids},
             # The same values: body and button variables, the header file, the offer code.
-            variable_mapping=_copy(source.variable_mapping or {}),
+            variable_mapping=_copy(root.variable_mapping or {}),
             created_by=actor,
-            resent_from=source,
+            resent_from=root,
             resend_error_code=error_code or "",
         )
     return draft, True
+
+
+def recheck_for_launch(draft: Campaign, *, now: datetime) -> dict[str, Any] | None:
+    """Apply the family rules again to a resend draft being launched (inside the launch's
+    transaction, under the root's row lock): keep only its contacts that can still be included,
+    in ``draft.audience`` (not saved). Returns ``{"total", "reasons": [{"reason", "count"}]}`` for
+    the contacts dropped, or None. Raises :class:`NothingToResend` when none is left."""
+    root = _lock_root(draft.workspace_id, draft.resent_from_id)
+    chosen = [str(pk) for pk in (draft.audience or {}).get("contact_ids") or []]
+    buckets = {
+        str(contact_id): bucket
+        for contact_id, bucket in _classified(root, None, now=now, exclude_pk=draft.pk)
+        .filter(contact_id__in=chosen)
+        .values_list("contact_id", "bucket")
+    }
+    keep = [pk for pk in chosen if buckets.get(pk) == INCLUDED]
+    dropped = Counter(
+        buckets.get(pk, LEFT_OUT_NO_LONGER_FAILED) for pk in chosen if buckets.get(pk) != INCLUDED
+    )
+    if not keep:
+        raise NothingToResend(
+            "None of this resend's contacts can be sent it now: they got it in the meantime, "
+            "opted out or can't be sent it again. Nothing was sent."
+        )
+    draft.audience = {"tag_ids": [], "match": "any", "contact_ids": keep}
+    if not dropped:
+        return None
+    return {
+        "total": sum(dropped.values()),
+        "reasons": [
+            {"reason": reason, "count": count}
+            for reason, count in sorted(dropped.items(), key=lambda item: (-item[1], item[0]))
+        ],
+    }
 
 
 def _copy(value):

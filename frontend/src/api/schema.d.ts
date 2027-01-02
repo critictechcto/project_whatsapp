@@ -892,7 +892,7 @@ export interface paths {
         delete: operations["campaigns_destroy"];
         options?: never;
         head?: never;
-        /** @description Only draft and scheduled campaigns can change (409 campaign_not_editable). Changing a scheduled one needs a confirmed email, because it decides what is sent. */
+        /** @description Only draft and scheduled campaigns can change (409 campaign_not_editable). Changing a scheduled one needs a confirmed email, because it decides what is sent. A resend (`resent_from` set) keeps its audience and template (409 resend_draft_locked). */
         patch: operations["campaigns_partial_update"];
         trace?: never;
     };
@@ -956,7 +956,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Schedule or start sending. The template must be approved by Meta. Needs the plan's `campaigns` feature (409 `feature_not_available`, `details: {"feature": "campaigns"}`). Scheduling also needs `scheduled_campaigns` (`details: {"feature": "scheduled_campaigns"}`). */
+        /** @description Schedule or start sending. The template must be approved by Meta. A resend checks its contacts against its family again and drops those that no longer qualify (`resend_dropped`; docs/contracts/campaign-resend.md). Needs the plan's `campaigns` feature (409 `feature_not_available`, `details: {"feature": "campaigns"}`). Scheduling also needs `scheduled_campaigns` (`details: {"feature": "scheduled_campaigns"}`). */
         post: operations["campaigns_launch_create"];
         delete?: never;
         options?: never;
@@ -1007,7 +1007,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Make a NEW draft with the same template, number and values for the failed contacts a resend can help (docs/contracts/campaign-resend.md). Nothing is sent: launch the draft as usual. The campaign itself is not changed. A second request for the same campaign and code returns the same draft while it is still a draft. Needs the plan's `campaigns` feature (409 `feature_not_available`, `details: {"feature": "campaigns"}`). */
+        /** @description Make a NEW draft with the original's template, number and values for the family's failed contacts a resend can help (docs/contracts/campaign-resend.md). Its `resent_from` is the original, also when made from a resend's page. Nothing is sent: launch the draft as usual. No campaign is changed. A second request for the same family and code returns the same draft while it is still a draft. Needs the plan's `campaigns` feature (409 `feature_not_available`, `details: {"feature": "campaigns"}`). */
         post: operations["campaigns_resend_failed_create"];
         delete?: never;
         options?: never;
@@ -1022,7 +1022,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Who a resend to failed contacts would include and leave out, by code and reason (docs/contracts/campaign-resend.md). Changes nothing. */
+        /** @description Who a resend to failed contacts would include and leave out, by code and reason, over the campaign's family: its original and every resend of it, each contact by its latest attempt (docs/contracts/campaign-resend.md). Changes nothing. */
         get: operations["campaigns_resend_failed_preview_retrieve"];
         put?: never;
         post?: never;
@@ -3428,6 +3428,8 @@ export interface components {
             readonly resent_from: components["schemas"]["CampaignSource"] | null;
             /** @description The one error code a resend was made for; empty for every failed contact, and on campaigns that aren't resends. */
             readonly resend_error_code: string;
+            /** @description A resend's contacts dropped at launch because they no longer qualified. */
+            readonly resend_dropped: components["schemas"]["ResendDropped"] | null;
             /** Format: date-time */
             readonly created_at: string;
             /** Format: date-time */
@@ -3461,6 +3463,13 @@ export interface components {
             /** @description The code stored on the recipients; empty when none was given. */
             readonly error_code: string;
             readonly count: number;
+            /** @description Whether a resend can include them: false when sending again can't help or the result is unconfirmed (docs/contracts/campaign-resend.md). */
+            readonly can_resend: boolean;
+            /**
+             * Format: date-time
+             * @description 131049: when the last of them can be resent, while that is still ahead.
+             */
+            readonly resend_available_at: string | null;
         };
         CampaignFailureReasons: {
             readonly total_failed: number;
@@ -6556,9 +6565,22 @@ export interface components {
             /** @description The full ordering; positions are rewritten 0..n. */
             ids: string[];
         };
+        ResendDropped: {
+            readonly total: number;
+            readonly reasons: components["schemas"]["ResendDroppedReason"][];
+        };
+        ResendDroppedReason: {
+            readonly reason: components["schemas"]["ResendLeftOutReasonEnum"];
+            readonly count: number;
+        };
         ResendFailedPreview: {
             /** Format: uuid */
             readonly campaign_id: string;
+            /**
+             * Format: uuid
+             * @description The family's original campaign, which the draft resends.
+             */
+            readonly root_campaign_id: string;
             readonly error_code: string | null;
             /** @description Failed contacts considered. */
             readonly failed: number;
@@ -6587,10 +6609,11 @@ export interface components {
          *     * `number` - number
          *     * `connection` - connection
          *     * `file` - file
+         *     * `file_type` - file_type
          *     * `plan` - plan
          * @enum {string}
          */
-        ResendFixEnum: "payment" | "template" | "values" | "account" | "number" | "connection" | "file" | "plan";
+        ResendFixEnum: "payment" | "template" | "values" | "account" | "number" | "connection" | "file" | "file_type" | "plan";
         ResendIncluded: {
             readonly error_code: string;
             readonly count: number;
@@ -6604,6 +6627,7 @@ export interface components {
              *     * `number` - number
              *     * `connection` - connection
              *     * `file` - file
+             *     * `file_type` - file_type
              *     * `plan` - plan
              */
             readonly fix: components["schemas"]["ResendFixEnum"] | components["schemas"]["BlankEnum"];
@@ -6628,9 +6652,10 @@ export interface components {
          *     * `already_resent` - already_resent
          *     * `wait_24_hours` - wait_24_hours
          *     * `over_limit` - over_limit
+         *     * `no_longer_failed` - no_longer_failed
          * @enum {string}
          */
-        ResendLeftOutReasonEnum: "opted_out" | "unconfirmed" | "cannot_help" | "not_opted_in" | "invalid" | "already_resent" | "wait_24_hours" | "over_limit";
+        ResendLeftOutReasonEnum: "opted_out" | "unconfirmed" | "cannot_help" | "not_opted_in" | "invalid" | "already_resent" | "wait_24_hours" | "over_limit" | "no_longer_failed";
         /** @description The PIN is write-only: stored encrypted, never returned or logged. */
         RetryRegistrationRequest: {
             /** @description The number's six-digit two-step verification PIN, when Meta refused ours (error 133005). Sent to Meta; kept only if Meta accepts it. */
@@ -8865,6 +8890,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description `campaign_not_editable`; `resend_draft_locked`: a resend's audience and template can't change */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     campaigns_audience_preview_create: {
@@ -8974,7 +9006,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description `feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns` for a future send), `invalid_campaign_transition`, `template_not_approved`, `whatsapp_not_connected` */
+            /** @description `feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns` for a future send), `invalid_campaign_transition`, `template_not_approved`, `whatsapp_not_connected`, `nothing_to_resend` (a resend none of whose contacts qualify any more) */
             409: {
                 headers: {
                     [name: string]: unknown;

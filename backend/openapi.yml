@@ -1994,7 +1994,8 @@ paths:
       operationId: campaigns_partial_update
       description: Only draft and scheduled campaigns can change (409 campaign_not_editable).
         Changing a scheduled one needs a confirmed email, because it decides what
-        is sent.
+        is sent. A resend (`resent_from` set) keeps its audience and template (409
+        resend_draft_locked).
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -2031,6 +2032,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Campaign'
           description: ''
+        '409':
+          description: '`campaign_not_editable`; `resend_draft_locked`: a resend''s
+            audience and template can''t change'
         '403':
           description: '`insufficient_role`, or `email_not_verified`: the signed-in
             user must confirm their email first (`User.email_verification_required`)'
@@ -2150,9 +2154,11 @@ paths:
     post:
       operationId: campaigns_launch_create
       description: 'Schedule or start sending. The template must be approved by Meta.
-        Needs the plan''s `campaigns` feature (409 `feature_not_available`, `details:
-        {"feature": "campaigns"}`). Scheduling also needs `scheduled_campaigns` (`details:
-        {"feature": "scheduled_campaigns"}`).'
+        A resend checks its contacts against its family again and drops those that
+        no longer qualify (`resend_dropped`; docs/contracts/campaign-resend.md). Needs
+        the plan''s `campaigns` feature (409 `feature_not_available`, `details: {"feature":
+        "campaigns"}`). Scheduling also needs `scheduled_campaigns` (`details: {"feature":
+        "scheduled_campaigns"}`).'
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -2193,7 +2199,8 @@ paths:
         '409':
           description: '`feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns`
             for a future send), `invalid_campaign_transition`, `template_not_approved`,
-            `whatsapp_not_connected`'
+            `whatsapp_not_connected`, `nothing_to_resend` (a resend none of whose
+            contacts qualify any more)'
         '403':
           description: '`insufficient_role`, or `email_not_verified`: the signed-in
             user must confirm their email first (`User.email_verification_required`)'
@@ -2287,12 +2294,13 @@ paths:
   /api/v1/campaigns/{id}/resend-failed/:
     post:
       operationId: campaigns_resend_failed_create
-      description: 'Make a NEW draft with the same template, number and values for
-        the failed contacts a resend can help (docs/contracts/campaign-resend.md).
-        Nothing is sent: launch the draft as usual. The campaign itself is not changed.
-        A second request for the same campaign and code returns the same draft while
-        it is still a draft. Needs the plan''s `campaigns` feature (409 `feature_not_available`,
-        `details: {"feature": "campaigns"}`).'
+      description: 'Make a NEW draft with the original''s template, number and values
+        for the family''s failed contacts a resend can help (docs/contracts/campaign-resend.md).
+        Its `resent_from` is the original, also when made from a resend''s page. Nothing
+        is sent: launch the draft as usual. No campaign is changed. A second request
+        for the same family and code returns the same draft while it is still a draft.
+        Needs the plan''s `campaigns` feature (409 `feature_not_available`, `details:
+        {"feature": "campaigns"}`).'
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -2342,8 +2350,10 @@ paths:
   /api/v1/campaigns/{id}/resend-failed/preview/:
     get:
       operationId: campaigns_resend_failed_preview_retrieve
-      description: Who a resend to failed contacts would include and leave out, by
-        code and reason (docs/contracts/campaign-resend.md). Changes nothing.
+      description: 'Who a resend to failed contacts would include and leave out, by
+        code and reason, over the campaign''s family: its original and every resend
+        of it, each contact by its latest attempt (docs/contracts/campaign-resend.md).
+        Changes nothing.'
       parameters:
       - in: header
         name: X-Workspace-ID
@@ -8825,6 +8835,13 @@ components:
           readOnly: true
           description: The one error code a resend was made for; empty for every failed
             contact, and on campaigns that aren't resends.
+        resend_dropped:
+          allOf:
+          - $ref: '#/components/schemas/ResendDropped'
+          readOnly: true
+          nullable: true
+          description: A resend's contacts dropped at launch because they no longer
+            qualified.
         created_at:
           type: string
           format: date-time
@@ -8845,6 +8862,7 @@ components:
       - last_error_code
       - name
       - phone_number
+      - resend_dropped
       - resend_error_code
       - resent_from
       - scheduled_at
@@ -8912,9 +8930,23 @@ components:
         count:
           type: integer
           readOnly: true
+        can_resend:
+          type: boolean
+          readOnly: true
+          description: 'Whether a resend can include them: false when sending again
+            can''t help or the result is unconfirmed (docs/contracts/campaign-resend.md).'
+        resend_available_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+          description: '131049: when the last of them can be resent, while that is
+            still ahead.'
       required:
+      - can_resend
       - count
       - error_code
+      - resend_available_at
     CampaignFailureReasons:
       type: object
       properties:
@@ -15895,6 +15927,33 @@ components:
           maxItems: 5000
       required:
       - ids
+    ResendDropped:
+      type: object
+      properties:
+        total:
+          type: integer
+          readOnly: true
+        reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResendDroppedReason'
+          readOnly: true
+      required:
+      - reasons
+      - total
+    ResendDroppedReason:
+      type: object
+      properties:
+        reason:
+          allOf:
+          - $ref: '#/components/schemas/ResendLeftOutReasonEnum'
+          readOnly: true
+        count:
+          type: integer
+          readOnly: true
+      required:
+      - count
+      - reason
     ResendFailedPreview:
       type: object
       properties:
@@ -15902,6 +15961,11 @@ components:
           type: string
           format: uuid
           readOnly: true
+        root_campaign_id:
+          type: string
+          format: uuid
+          readOnly: true
+          description: The family's original campaign, which the draft resends.
         error_code:
           type: string
           readOnly: true
@@ -15950,6 +16014,7 @@ components:
       - included
       - leave_out
       - left_out
+      - root_campaign_id
       - template_problem
     ResendFailedRequest:
       type: object
@@ -15968,6 +16033,7 @@ components:
       - number
       - connection
       - file
+      - file_type
       - plan
       type: string
       description: |-
@@ -15978,6 +16044,7 @@ components:
         * `number` - number
         * `connection` - connection
         * `file` - file
+        * `file_type` - file_type
         * `plan` - plan
     ResendIncluded:
       type: object
@@ -16000,6 +16067,7 @@ components:
             * `number` - number
             * `connection` - connection
             * `file` - file
+            * `file_type` - file_type
             * `plan` - plan
           oneOf:
           - $ref: '#/components/schemas/ResendFixEnum'
@@ -16043,6 +16111,7 @@ components:
       - already_resent
       - wait_24_hours
       - over_limit
+      - no_longer_failed
       type: string
       description: |-
         * `opted_out` - opted_out
@@ -16053,6 +16122,7 @@ components:
         * `already_resent` - already_resent
         * `wait_24_hours` - wait_24_hours
         * `over_limit` - over_limit
+        * `no_longer_failed` - no_longer_failed
     RetryRegistrationRequest:
       type: object
       description: 'The PIN is write-only: stored encrypted, never returned or logged.'

@@ -118,6 +118,16 @@ class CampaignSourceSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True)
 
 
+class ResendDroppedReasonSerializer(serializers.Serializer):
+    reason = serializers.ChoiceField(choices=RESEND_LEFT_OUT_REASONS, read_only=True)
+    count = serializers.IntegerField(read_only=True)
+
+
+class ResendDroppedSerializer(serializers.Serializer):
+    total = serializers.IntegerField(read_only=True)
+    reasons = ResendDroppedReasonSerializer(many=True, read_only=True)
+
+
 class CampaignSerializer(serializers.Serializer):
     id = serializers.UUIDField(read_only=True)
     name = serializers.CharField(read_only=True)
@@ -152,6 +162,11 @@ class CampaignSerializer(serializers.Serializer):
         read_only=True,
         help_text="The one error code a resend was made for; empty for every failed contact, and "
         "on campaigns that aren't resends.",
+    )
+    resend_dropped = ResendDroppedSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="A resend's contacts dropped at launch because they no longer qualified.",
     )
     created_at = serializers.DateTimeField(read_only=True)
     updated_at = serializers.DateTimeField(read_only=True)
@@ -217,6 +232,16 @@ class CampaignFailureReasonSerializer(serializers.Serializer):
         read_only=True, help_text="The code stored on the recipients; empty when none was given."
     )
     count = serializers.IntegerField(read_only=True)
+    can_resend = serializers.BooleanField(
+        read_only=True,
+        help_text="Whether a resend can include them: false when sending again can't help or "
+        "the result is unconfirmed (docs/contracts/campaign-resend.md).",
+    )
+    resend_available_at = serializers.DateTimeField(
+        read_only=True,
+        allow_null=True,
+        help_text="131049: when the last of them can be resent, while that is still ahead.",
+    )
 
 
 class CampaignFailureReasonsSerializer(serializers.Serializer):
@@ -261,6 +286,9 @@ class ResendLeftOutSerializer(serializers.Serializer):
 
 class ResendFailedPreviewSerializer(serializers.Serializer):
     campaign_id = serializers.UUIDField(read_only=True)
+    root_campaign_id = serializers.UUIDField(
+        read_only=True, help_text="The family's original campaign, which the draft resends."
+    )
     error_code = serializers.CharField(read_only=True, allow_null=True)
     failed = serializers.IntegerField(read_only=True, help_text="Failed contacts considered.")
     included = serializers.IntegerField(read_only=True)

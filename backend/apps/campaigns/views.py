@@ -119,10 +119,18 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
     @extend_schema(
         operation_id="campaigns_partial_update",
         request=CampaignWriteSerializer,
-        responses={200: CampaignSerializer, **EMAIL_NOT_VERIFIED_403},
+        responses={
+            200: CampaignSerializer,
+            **_conflict(
+                "`campaign_not_editable`; `resend_draft_locked`: a resend's audience and "
+                "template can't change"
+            ),
+            **EMAIL_NOT_VERIFIED_403,
+        },
         description=(
             "Only draft and scheduled campaigns can change (409 campaign_not_editable). Changing "
-            "a scheduled one needs a confirmed email, because it decides what is sent."
+            "a scheduled one needs a confirmed email, because it decides what is sent. A resend "
+            "(`resent_from` set) keeps its audience and template (409 resend_draft_locked)."
         ),
     )
     def partial_update(self, request, pk=None):
@@ -168,12 +176,15 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
             **_conflict(
                 "`feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns` "
                 "for a future send), `invalid_campaign_transition`, `template_not_approved`, "
-                "`whatsapp_not_connected`"
+                "`whatsapp_not_connected`, `nothing_to_resend` (a resend none of whose contacts "
+                "qualify any more)"
             ),
             **EMAIL_NOT_VERIFIED_403,
         },
         description=(
-            "Schedule or start sending. The template must be approved by Meta."
+            "Schedule or start sending. The template must be approved by Meta. A resend checks "
+            "its contacts against its family again and drops those that no longer qualify "
+            "(`resend_dropped`; docs/contracts/campaign-resend.md)."
             + CAMPAIGNS_FEATURE_NOTE
             + " Scheduling also needs `scheduled_campaigns` "
             '(`details: {"feature": "scheduled_campaigns"}`).'
@@ -280,8 +291,9 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
             **_conflict("`invalid_campaign_transition`: the campaign isn't finished or cancelled"),
         },
         description=(
-            "Who a resend to failed contacts would include and leave out, by code and reason "
-            "(docs/contracts/campaign-resend.md). Changes nothing."
+            "Who a resend to failed contacts would include and leave out, by code and reason, "
+            "over the campaign's family: its original and every resend of it, each contact by "
+            "its latest attempt (docs/contracts/campaign-resend.md). Changes nothing."
         ),
     )
     @action(detail=True, methods=["get"], url_path="resend-failed/preview")
@@ -308,10 +320,11 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
             ),
         },
         description=(
-            "Make a NEW draft with the same template, number and values for the failed contacts "
-            "a resend can help (docs/contracts/campaign-resend.md). Nothing is sent: launch the "
-            "draft as usual. The campaign itself is not changed. A second request for the same "
-            "campaign and code returns the same draft while it is still a draft."
+            "Make a NEW draft with the original's template, number and values for the family's "
+            "failed contacts a resend can help (docs/contracts/campaign-resend.md). Its "
+            "`resent_from` is the original, also when made from a resend's page. Nothing is "
+            "sent: launch the draft as usual. No campaign is changed. A second request for the "
+            "same family and code returns the same draft while it is still a draft."
             + CAMPAIGNS_FEATURE_NOTE
         ),
     )

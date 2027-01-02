@@ -24,6 +24,7 @@ RESEND_FIXES = (
     "number",
     "connection",
     "file",
+    "file_type",
     "plan",
 )
 RESEND_LEFT_OUT_REASONS = (
@@ -35,6 +36,7 @@ RESEND_LEFT_OUT_REASONS = (
     "already_resent",
     "wait_24_hours",
     "over_limit",
+    "no_longer_failed",
 )
 
 ENUM_NAME_OVERRIDES = {
