@@ -12,6 +12,13 @@ class CampaignAdmin(admin.ModelAdmin):
     # Set only by "Resend to failed contacts", within one workspace; never edited by staff.
     readonly_fields = ("id", "created_at", "updated_at", "resent_from", "resend_error_code")
 
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        if obj is not None and obj.resent_from_id:
+            # A resend's family ties these down (docs/contracts/campaign-resend.md).
+            return (*fields, "status", "phone_number", "audience", "template")
+        return fields
+
 
 @admin.register(CampaignRecipient)
 class CampaignRecipientAdmin(admin.ModelAdmin):

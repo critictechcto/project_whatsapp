@@ -13,6 +13,7 @@ from apps.billing import entitlements
 from apps.campaigns import resend, schema_enums, services
 from apps.campaigns.factories import CampaignFactory, CampaignRecipientFactory
 from apps.campaigns.models import Campaign, CampaignRecipient
+from apps.campaigns.tasks import send_batch
 from apps.contacts.models import Contact
 from apps.message_templates.factories import MessageTemplateFactory
 from apps.message_templates.models import MessageTemplate
@@ -1218,3 +1219,270 @@ def test_a_resend_keeps_its_number(auth_client, source, fail, workspace, number)
 
     assert response.status_code == 409
     assert error(response)["code"] == "resend_draft_locked"
+
+
+# --- Round 4: the send batch, skipped attempts, the number, Meta code 1 --------------------------
+
+
+def test_the_send_batch_skips_a_contact_delivered_after_launch(auth_client, source, fail):
+    late = fail("130429")
+    still_failed = fail("130429")
+    client = auth_client()
+    draft = client.post(create_url(source), {}, format="json").json()
+    response = client.post(
+        f"{BASE}/{draft['id']}/launch/", {"consent_attested": True}, format="json"
+    )
+    assert response.status_code == 200, response.content
+    # Meta reports the original message delivered after the launch, before the batch runs.
+    CampaignRecipient.objects.filter(pk=late.pk).update(
+        status=CampaignRecipient.Status.DELIVERED, error_code="", failed_at=None
+    )
+
+    send_batch.apply(args=[draft["id"]])
+
+    rows = {
+        row.contact_id: row for row in CampaignRecipient.objects.filter(campaign_id=draft["id"])
+    }
+    assert rows[late.contact_id].status == CampaignRecipient.Status.SKIPPED
+    assert rows[late.contact_id].skip_reason == "no_longer_failed"
+    assert rows[late.contact_id].message_id is None
+    assert rows[still_failed.contact_id].status == CampaignRecipient.Status.QUEUED
+    campaign = Campaign.objects.get(pk=draft["id"])
+    assert campaign.skipped_count == 1
+    assert campaign.queued_count == 1
+
+
+def test_a_skipped_attempt_that_was_queued_is_not_a_definite_failure(
+    auth_client, source, fail, number, template
+):
+    # The original's message was queued, then the campaign was cancelled: it may have gone out.
+    stopped = fail(
+        "",
+        status=CampaignRecipient.Status.SKIPPED,
+        skip_reason=CampaignRecipient.SkipReason.CANCELLED,
+        queued_at=timezone.now() - timedelta(days=1),
+    )
+    launched_resend(
+        source,
+        number,
+        template,
+        [(stopped.contact, FAILED, "130429", timezone.now() - timedelta(hours=30))],
+    )
+
+    data = auth_client().get(preview_url(source)).json()
+
+    assert data["included"] == 0
+    assert [row["reason"] for row in data["leave_out"]] == ["no_longer_failed"]
+
+
+def test_nobody_left_on_resume_goes_through_the_normal_cancel(
+    auth_client, source, fail, monkeypatch
+):
+    in_flight = fail("130429")
+    late = fail("130429")
+    campaign = running_resend(auth_client(), source)
+    # One message is already with the inbox; the other contact got the original meanwhile.
+    CampaignRecipient.objects.filter(campaign=campaign, contact=in_flight.contact).update(
+        status=CampaignRecipient.Status.QUEUED, queued_at=timezone.now()
+    )
+    CampaignRecipient.objects.filter(pk=late.pk).update(
+        status=CampaignRecipient.Status.DELIVERED, error_code="", failed_at=None
+    )
+    cancels = []
+    real_cancel = services.cancel
+    monkeypatch.setattr(services, "cancel", lambda c: cancels.append(c.pk) or real_cancel(c))
+
+    services.resume(campaign)
+
+    assert cancels == [campaign.pk]
+    campaign.refresh_from_db()
+    assert campaign.status == Campaign.Status.CANCELLED
+    assert not CampaignRecipient.objects.filter(
+        campaign=campaign, status=CampaignRecipient.Status.PENDING
+    ).exists()
+    assert campaign.resend_dropped["reasons"] == [{"reason": "no_longer_failed", "count": 1}]
+
+
+def disconnect(number):
+    type(number).objects.filter(pk=number.pk).update(
+        registration_status=type(number).RegistrationStatus.FAILED
+    )
+
+
+def test_a_disconnected_number_is_named_clearly(auth_client, source, fail, number):
+    fail("130429")
+    client = auth_client()
+    draft = client.post(create_url(source), {}, format="json").json()
+    Campaign.objects.filter(pk=draft["id"]).delete()
+    disconnect(number)
+
+    assert client.get(preview_url(source)).json()["number_disconnected"] is True
+    response = client.post(create_url(source), {}, format="json")
+    assert response.status_code == 409
+    assert error(response)["code"] == "resend_number_disconnected"
+    assert "no longer connected" in error(response)["message"]
+
+
+def test_launching_a_resend_on_a_disconnected_number(auth_client, source, fail, number):
+    fail("130429")
+    client = auth_client()
+    draft = client.post(create_url(source), {}, format="json").json()
+    disconnect(number)
+
+    response = client.post(
+        f"{BASE}/{draft['id']}/launch/", {"consent_attested": True}, format="json"
+    )
+
+    assert response.status_code == 409
+    assert error(response)["code"] == "resend_number_disconnected"
+    assert Campaign.objects.get(pk=draft["id"]).status == Campaign.Status.DRAFT
+
+
+def test_meta_code_1_is_unconfirmed_and_not_sent_connection_is_resent(auth_client, source, fail):
+    fail("1")
+    never_left = fail("not_sent_connection")
+
+    data = auth_client().get(preview_url(source)).json()
+
+    assert data["include"] == [
+        {"error_code": "not_sent_connection", "count": 1, "fix": "connection"}
+    ]
+    assert [(row["reason"], row["error_code"]) for row in data["leave_out"]] == [
+        ("unconfirmed", "1")
+    ]
+    draft = auth_client().post(create_url(source), {}, format="json").json()
+    assert draft_contacts(draft["id"]) == {str(never_left.contact_id)}
+
+
+# --- Round 4: more launch, start and delete cases ----------------------------------------------
+
+
+def test_the_launch_applies_the_definite_failure_rule(
+    auth_client, source, fail, number, template, commit, fake_graph
+):
+    older = fail("130429")
+    plain = fail("130429")
+    launched_resend(
+        source,
+        number,
+        template,
+        [(older.contact, FAILED, "130429", timezone.now() - timedelta(days=1))],
+    )
+    client = auth_client()
+    draft = client.post(create_url(source), {}, format="json").json()
+    assert draft_contacts(draft["id"]) == {str(older.contact_id), str(plain.contact_id)}
+    # The original's message to ``older`` turns out delivered.
+    CampaignRecipient.objects.filter(pk=older.pk).update(
+        status=CampaignRecipient.Status.DELIVERED, error_code="", failed_at=None
+    )
+
+    with commit():
+        response = client.post(
+            f"{BASE}/{draft['id']}/launch/", {"consent_attested": True}, format="json"
+        )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["resend_dropped"] == {
+        "total": 1,
+        "reasons": [{"reason": "no_longer_failed", "count": 1}],
+    }
+
+
+def test_a_resend_resumed_back_to_scheduled_is_checked_at_its_start(auth_client, source, fail):
+    late = fail("130429")
+    still_failed = fail("130429")
+    client = auth_client()
+    draft = client.post(create_url(source), {}, format="json").json()
+    later = (timezone.now() + timedelta(hours=2)).isoformat()
+    client.post(
+        f"{BASE}/{draft['id']}/launch/",
+        {"consent_attested": True, "scheduled_at": later},
+        format="json",
+    )
+    campaign = services.pause(Campaign.objects.get(pk=draft["id"]))
+    campaign = services.resume(campaign)
+    assert campaign.status == Campaign.Status.SCHEDULED
+    CampaignRecipient.objects.filter(pk=late.pk).update(
+        status=CampaignRecipient.Status.DELIVERED, error_code="", failed_at=None
+    )
+    Campaign.objects.filter(pk=campaign.pk).update(
+        scheduled_at=timezone.now() - timedelta(minutes=1)
+    )
+
+    assert services.start_scheduled(campaign.pk) is True
+
+    campaign.refresh_from_db()
+    assert pending_contacts(campaign) == {still_failed.contact_id}
+    assert campaign.resend_dropped["reasons"] == [{"reason": "no_longer_failed", "count": 1}]
+
+
+def test_a_deleted_contact_leaves_the_audience_at_start(auth_client, source, fail):
+    gone = fail("130429")
+    stays = fail("130429")
+    campaign = scheduled_resend(auth_client(), source)
+    Contact.objects.filter(pk=gone.contact_id).delete()
+
+    assert services.start_scheduled(campaign.pk) is True
+
+    campaign.refresh_from_db()
+    assert campaign.audience["contact_ids"] == [str(stays.contact_id)]
+    assert campaign.resend_dropped is None
+
+
+def test_deleting_a_number_with_a_resend_family(auth_client, source, fail, number):
+    fail("130429")
+    draft = auth_client().post(create_url(source), {}, format="json").json()
+    Campaign.objects.filter(pk=draft["id"]).update(status=Campaign.Status.COMPLETED)
+
+    number.delete()
+
+    assert not Campaign.objects.filter(pk__in=[source.pk, draft["id"]]).exists()
+
+
+def test_a_bad_id_in_a_resend_is_counted_at_launch(auth_client, source, fail, commit, fake_graph):
+    stays = fail("130429")
+    client = auth_client()
+    draft = client.post(create_url(source), {}, format="json").json()
+    Campaign.objects.filter(pk=draft["id"]).update(
+        audience={"tag_ids": [], "match": "any", "contact_ids": [str(stays.contact_id), "bad-id"]}
+    )
+
+    with commit():
+        response = client.post(
+            f"{BASE}/{draft['id']}/launch/", {"consent_attested": True}, format="json"
+        )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["resend_dropped"] == {
+        "total": 1,
+        "reasons": [{"reason": "contact_deleted", "count": 1}],
+    }
+
+
+def test_the_failure_reasons_link_to_the_draft_for_every_failed_contact(auth_client, source, fail):
+    fail("130429")
+    fail("131042")
+    client = auth_client()
+    draft = client.post(create_url(source), {}, format="json").json()
+
+    rows = client.get(f"{BASE}/{source.pk}/failure-reasons/").json()["reasons"]
+
+    assert {row["resend_draft_id"] for row in rows} == {draft["id"]}
+    assert all(row["can_resend"] for row in rows)
+
+
+def test_a_resend_page_keeps_its_query_count_bounded(auth_client, source, fail, number, template):
+    contacts = [fail("130429").contact for _ in range(6)]
+    first = launched_resend(
+        source,
+        number,
+        template,
+        [(contact, FAILED, "131042", timezone.now() - timedelta(days=1)) for contact in contacts],
+    )
+    client = auth_client()
+
+    for suffix in ("failure-reasons/", "resend-failed/preview/"):
+        with CaptureQueriesContext(connection) as queries:
+            response = client.get(f"{BASE}/{first.pk}/{suffix}")
+        assert response.status_code == 200, response.content
+        assert len(queries) <= 10, [query["sql"] for query in queries]

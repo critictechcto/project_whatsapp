@@ -5,6 +5,8 @@ export const skipReasonText: Record<string, string> = {
   opted_out: 'Skipped: this contact opted out of WhatsApp messages from you.',
   not_opted_in: 'Skipped: no marketing opt-in is recorded, and marketing templates need one.',
   invalid: 'Skipped: the phone number is not a valid WhatsApp number.',
+  // A resend skips a contact that no longer qualifies when its batch is sent (campaign-resend.md).
+  no_longer_failed: 'Skipped: an earlier message of this campaign reached them or is still on its way, so it was not sent again.',
 }
 
 /**

@@ -308,6 +308,11 @@ class ResendFailedPreviewSerializer(serializers.Serializer):
         read_only=True, help_text="Why the template can't be sent now; empty when it can."
     )
     header_file_missing = serializers.BooleanField(read_only=True)
+    number_disconnected = serializers.BooleanField(
+        read_only=True,
+        help_text="The family's number can't send now: creating and launching are refused with "
+        "409 `resend_number_disconnected`.",
+    )
     existing_draft_id = serializers.UUIDField(
         read_only=True,
         allow_null=True,

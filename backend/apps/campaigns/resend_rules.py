@@ -3,6 +3,7 @@
 Plain constants, no model imports, so ``services`` (the failure reasons) and ``resend`` share them.
 """
 
+import re
 from datetime import timedelta
 
 from django.db.models import Q
@@ -16,8 +17,10 @@ MARKETING_LIMIT_WAIT = timedelta(hours=24)
 # Meta accepted the request but returned no message id. ``graph_error``: Meta's answer had no error
 # code, such as an HTTP error without a Graph error body (a 5xx edge page) or a success that wasn't
 # JSON. It also covers a header file upload refused without a code before sending, which is left
-# out too: UpChatz can't tell the two apart from the code.
-UNCONFIRMED_CODES = frozenset({"network_unknown", "invalid_response", "graph_error"})
+# out too: UpChatz can't tell the two apart from the code. ``"1"``: Meta's code 1 (an unknown
+# error), shown as "Not confirmed". ``not_sent_connection`` (the request never left UpChatz) is NOT
+# here: it is a definite failure, safe to resend after reconnecting (fix ``connection``).
+UNCONFIRMED_CODES = frozenset({"network_unknown", "invalid_response", "graph_error", "1"})
 
 # Meta's per-person codes where sending the same template again gives the same error. The help
 # guide's "Can I resend? No" entries that no fix on the seller's side changes (failedMessages.ts).
@@ -79,7 +82,10 @@ FIX_FIRST: dict[str, str] = {
     **dict.fromkeys(
         ("131048", "133010", "131045", "33", "131037", "phone_number_not_registered"), FIX_NUMBER
     ),
-    **dict.fromkeys(("190", "0", "10", "3", "131005", "whatsapp_not_connected"), FIX_CONNECTION),
+    **dict.fromkeys(
+        ("190", "0", "10", "3", "131005", "whatsapp_not_connected", "not_sent_connection"),
+        FIX_CONNECTION,
+    ),
     **dict.fromkeys(("media_unavailable", "header_file_missing"), FIX_FILE),
     # WhatsApp didn't accept the file (for example its type): the same file fails again.
     "131053": FIX_FILE_TYPE,
@@ -95,6 +101,16 @@ def fix_group(code: str) -> str:
     if code.isdigit() and 200 <= int(code) <= 299:
         return FIX_CONNECTION
     return ""
+
+
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+# The same shape for PostgreSQL's ``~`` operator, anchored.
+UUID_SQL_PATTERN = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+
+
+def is_uuid(value) -> bool:
+    """Whether ``value`` is a UUID string in its usual form (ids stored in JSON may not be)."""
+    return isinstance(value, str) and _UUID.fullmatch(value) is not None
 
 
 def definite_failure() -> Q:

@@ -36,6 +36,7 @@ from common.exceptions import Conflict, FeatureNotAvailable
 
 from . import variables
 from .models import Campaign, CampaignRecipient
+from .resend_rules import is_uuid
 
 logger = logging.getLogger(__name__)
 
@@ -346,7 +347,8 @@ def failure_reasons(campaign: Campaign) -> dict[str, Any]:
     for row in rows:
         code = row["error_code"]
         resend_count = family.get(code, {}).get("count", 0)
-        draft_id = drafts.get(code)
+        # The family's open draft for this code, else its draft for every failed contact.
+        draft_id = drafts.get(code) or drafts.get("")
         reasons.append(
             {
                 "error_code": code,
@@ -801,7 +803,8 @@ def _without_deleted_contacts(campaign: Campaign, data, before: dict) -> tuple[d
     """A resend's write body and stored audience without contacts deleted since (one query)."""
 
     def ids(audience) -> list[str]:
-        return [str(pk) for pk in (audience or {}).get("contact_ids") or []]
+        # A malformed stored id is dropped like a deleted contact.
+        return [str(pk) for pk in (audience or {}).get("contact_ids") or [] if is_uuid(str(pk))]
 
     wanted = set(ids(data.get("audience"))) | set(ids(before["audience"]))
     existing = {
@@ -897,12 +900,15 @@ def launch(campaign: Campaign, *, actor, scheduled_at=UNSET) -> Campaign:
         if campaign.status != CampaignStatus.DRAFT:
             raise InvalidCampaignTransition("Only draft campaigns can be launched.")
         _require_audience(campaign)
+        if campaign.resent_from_id:
+            from . import resend
+
+            # A resend stays on its family's number: say so plainly when it is disconnected.
+            resend.check_number(campaign)
         template = _check_sendable(campaign)
         now = timezone.now()
         if campaign.resent_from_id:
             # A resend: its contacts are checked against its family again, under the root's lock.
-            from . import resend
-
             campaign.resend_dropped = resend.recheck_for_launch(campaign, now=now)
         when = campaign.scheduled_at if scheduled_at is UNSET else scheduled_at
         schedule = when is not None and when > now

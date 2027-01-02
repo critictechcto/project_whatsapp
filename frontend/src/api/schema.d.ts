@@ -6598,6 +6598,8 @@ export interface components {
             /** @description Why the template can't be sent now; empty when it can. */
             readonly template_problem: string;
             readonly header_file_missing: boolean;
+            /** @description The family's number can't send now: creating and launching are refused with 409 `resend_number_disconnected`. */
+            readonly number_disconnected: boolean;
             /**
              * Format: uuid
              * @description An open draft already made for this campaign and code: creating returns it.
@@ -9014,7 +9016,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description `feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns` for a future send), `invalid_campaign_transition`, `template_not_approved`, `whatsapp_not_connected`, `nothing_to_resend` (a resend none of whose contacts qualify any more) */
+            /** @description `feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns` for a future send), `invalid_campaign_transition`, `template_not_approved`, `whatsapp_not_connected`, `nothing_to_resend` (a resend none of whose contacts qualify any more), `resend_number_disconnected` (a resend's number can't send) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9116,7 +9118,7 @@ export interface operations {
                     "application/json": components["schemas"]["Campaign"];
                 };
             };
-            /** @description `feature_not_available` (the plan lacks `campaigns`), `invalid_campaign_transition` (not finished or cancelled), `nothing_to_resend`, `template_not_approved` (the template was deleted) */
+            /** @description `feature_not_available` (the plan lacks `campaigns`), `invalid_campaign_transition` (not finished or cancelled), `nothing_to_resend`, `template_not_approved` (the template was deleted), `resend_number_disconnected` */
             409: {
                 headers: {
                     [name: string]: unknown;

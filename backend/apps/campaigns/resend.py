@@ -36,7 +36,6 @@ second one.
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from datetime import datetime
 from typing import Any
@@ -56,9 +55,11 @@ from django.db.models import (
     When,
 )
 from django.db.models.expressions import RawSQL
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.contacts.models import Contact
+from apps.inbox import sending
 from apps.message_templates import services as template_services
 from apps.message_templates.models import MessageTemplate
 from common.exceptions import Conflict
@@ -71,8 +72,10 @@ from .resend_rules import (
     MARKETING_LIMIT_ERROR,
     MARKETING_LIMIT_WAIT,
     UNCONFIRMED_CODES,
+    UUID_SQL_PATTERN,
     definite_failure,
     fix_group,
+    is_uuid,
 )
 
 __all__ = ["FIX_GROUPS", "LEFT_OUT_REASONS", "create_draft", "preview", "recheck_for_launch"]
@@ -113,10 +116,20 @@ LEFT_OUT_REASONS = (
     LEFT_OUT_NO_LONGER_FAILED,
     LEFT_OUT_CONTACT_DELETED,
 )
-# Only ids of this shape are read from the drafts' JSON, so one bad stored value can't break the
-# family's queries.
-_UUID_PATTERN = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-_UUID_RE = re.compile(_UUID_PATTERN)
+# A skipped recipient row that was handed to the inbox before it was skipped (for example a queued
+# message a pause or cancel stopped) is an attempt: it may have gone out, so it is never a definite
+# failure.
+_EVER_QUEUED_SKIP = Q(status=RecipientStatus.SKIPPED) & (
+    Q(queued_at__isnull=False) | Q(message__isnull=False)
+)
+# Skip reasons a resend's batch writes for a contact that no longer qualifies.
+BATCH_SKIP_REASONS = {
+    LEFT_OUT_OPTED_OUT: CampaignRecipient.SkipReason.OPTED_OUT,
+    LEFT_OUT_NOT_OPTED_IN: CampaignRecipient.SkipReason.NOT_OPTED_IN,
+}
+# Any other reason: not one of ``SkipReason``'s choices (adding one would migrate the recipients
+# table); the dashboard explains it (recipientText.ts).
+BATCH_SKIP_NO_LONGER_FAILED = LEFT_OUT_NO_LONGER_FAILED
 
 # Latest attempts in a resend that mean the contact got it or is getting it.
 _RESENT_STATUSES = (
@@ -136,6 +149,30 @@ class ResendNotAllowed(Conflict):
 class NothingToResend(Conflict):
     default_code = "nothing_to_resend"
     default_detail = "No failed contact of this campaign can be sent it again right now."
+
+
+class ResendNumberDisconnected(Conflict):
+    default_code = "resend_number_disconnected"
+    default_detail = (
+        "This campaign's number is no longer connected. Connect this number again, or start a "
+        "new campaign."
+    )
+
+
+def number_disconnected(campaign: Campaign) -> bool:
+    """A resend stays on its family's number: whether that number can't send now (its WhatsApp
+    Business Account isn't connected, or the number isn't registered)."""
+    try:
+        sending.check_phone_number(campaign.phone_number)
+    except sending.SendPolicyError:
+        return True
+    return False
+
+
+def check_number(campaign: Campaign) -> None:
+    """Refuse clearly when a resend's number is disconnected (``resend_number_disconnected``)."""
+    if number_disconnected(campaign):
+        raise ResendNumberDisconnected()
 
 
 class TemplateDeleted(Conflict):
@@ -179,7 +216,7 @@ def _open_draft_contacts(root: Campaign, *, exclude_pk=None) -> RawSQL:
         "WHERE draft.workspace_id = %s AND draft.resent_from_id = %s AND draft.status = %s "
         "AND ids.value ~ %s"
     )
-    params: list[Any] = [root.workspace_id, root.pk, CampaignStatus.DRAFT, _UUID_PATTERN]
+    params: list[Any] = [root.workspace_id, root.pk, CampaignStatus.DRAFT, UUID_SQL_PATTERN]
     if exclude_pk is not None:
         sql += " AND draft.id <> %s"
         params.append(exclude_pk)
@@ -202,10 +239,12 @@ def _classified(
     and time. One query when evaluated. ``exclude_pk``: the resend being checked (a draft,
     or a scheduled resend with its own pending recipients), whose own contacts and recipients
     don't count as another resend."""
+    # Attempts: every row but a skipped one that never reached the inbox.
     attempts = CampaignRecipient.objects.filter(
+        Q(_EVER_QUEUED_SKIP) | ~Q(status=RecipientStatus.SKIPPED),
         workspace_id=root.workspace_id,
         campaign_id__in=_launched_family(root, exclude_pk=exclude_pk),
-    ).exclude(status=RecipientStatus.SKIPPED)
+    )
     latest = (
         attempts.filter(contact_id=OuterRef("contact_id"))
         .order_by("-created_at", "-pk")
@@ -214,9 +253,9 @@ def _classified(
     # A contact who never failed has only a non-failed row in the root: not a candidate.
     candidates = attempts.filter(
         Q(status=RecipientStatus.FAILED)
-        | Q(
-            status__in=_RESENT_STATUSES,
-            campaign_id__in=_resends_of(root, exclude_pk=exclude_pk),
+        | (
+            (Q(status__in=_RESENT_STATUSES) | _EVER_QUEUED_SKIP)
+            & Q(campaign_id__in=_resends_of(root, exclude_pk=exclude_pk))
         )
     )
     if error_code is not None:
@@ -307,7 +346,7 @@ def _root(campaign: Campaign) -> Campaign:
     if root_id == campaign.pk:
         return campaign
     return (
-        Campaign.objects.select_related("template", "phone_number")
+        Campaign.objects.select_related("template", "phone_number__waba")
         .filter(workspace_id=campaign.workspace_id)
         .get(pk=root_id)
     )
@@ -325,9 +364,7 @@ def preview(campaign: Campaign, error_code: str | None = None) -> dict[str, Any]
     rows = list(
         _classified(root, error_code, now=now, exclude_pk=draft.pk if draft else None)
         .values("bucket", "error_code")
-        .annotate(
-            count=Count("pk"), last_failed_at=Max("failed_at"), last_updated=Max("updated_at")
-        )
+        .annotate(count=Count("pk"), last_failed_at=Max(Coalesce("failed_at", "updated_at")))
         .order_by("-count", "bucket", "error_code")
     )
     include = []
@@ -344,7 +381,7 @@ def preview(campaign: Campaign, error_code: str | None = None) -> dict[str, Any]
         else:
             available_at = None
             if row["bucket"] == LEFT_OUT_WAIT:
-                last = row["last_failed_at"] or row["last_updated"]
+                last = row["last_failed_at"]
                 available_at = last + MARKETING_LIMIT_WAIT if last else None
             leave_out.append(
                 {
@@ -379,6 +416,7 @@ def preview(campaign: Campaign, error_code: str | None = None) -> dict[str, Any]
         "template_problem": _template_problem(root),
         # The draft takes its values and header file from the campaign the member started from.
         "header_file_missing": services.header_file_missing(campaign),
+        "number_disconnected": number_disconnected(root),
         "existing_draft_id": draft.pk if draft else None,
     }
 
@@ -393,9 +431,7 @@ def resend_counts(campaign: Campaign) -> tuple[dict[str, dict[str, Any]], dict[s
         _classified(root, None, now=now)
         .filter(bucket__in=(INCLUDED, LEFT_OUT_WAIT))
         .values("bucket", "error_code")
-        .annotate(
-            count=Count("pk"), last_failed_at=Max("failed_at"), last_updated=Max("updated_at")
-        )
+        .annotate(count=Count("pk"), last_failed_at=Max(Coalesce("failed_at", "updated_at")))
         .order_by()
     )
     counts: dict[str, dict[str, Any]] = {}
@@ -404,14 +440,15 @@ def resend_counts(campaign: Campaign) -> tuple[dict[str, dict[str, Any]], dict[s
         if row["bucket"] == INCLUDED:
             entry["count"] = min(row["count"], MAX_RESEND_CONTACTS)
         else:
-            last = row["last_failed_at"] or row["last_updated"]
+            last = row["last_failed_at"]
             later = last + MARKETING_LIMIT_WAIT if last else None
             entry["available_at"] = later if later and later > now else None
+    # By code ("" for every failed contact), the newest winning like ``_existing_draft``.
     drafts = dict(
         Campaign.objects.filter(
             workspace_id=root.workspace_id, resent_from_id=root.pk, status=CampaignStatus.DRAFT
         )
-        .exclude(resend_error_code="")
+        .order_by("created_at")
         .values_list("resend_error_code", "pk")
     )
     return counts, drafts
@@ -424,7 +461,7 @@ def _draft_name(root: Campaign) -> str:
 def _lock_root(workspace_id, root_id) -> Campaign:
     return (
         Campaign.objects.select_for_update(of=("self",))
-        .select_related("workspace", "template", "phone_number")
+        .select_related("workspace", "template", "phone_number__waba")
         .get(pk=root_id, workspace_id=workspace_id)
     )
 
@@ -446,6 +483,7 @@ def create_draft(
             return existing, False
         if root.template is None:
             raise TemplateDeleted()
+        check_number(root)
         contact_ids = [
             str(pk)
             for pk in _classified(root, error_code, now=timezone.now())
@@ -485,7 +523,7 @@ def _recheck(campaign: Campaign, chosen: list[str], *, now: datetime) -> tuple[l
     """Which of ``chosen`` (contact ids) ``campaign``, a resend, may still send to, under its
     root's row lock (taken here, after the caller's lock on the campaign): ``(keep, dropped)``."""
     root = _lock_root(campaign.workspace_id, campaign.resent_from_id)
-    valid = [pk for pk in chosen if _UUID_RE.match(pk)]
+    valid = [pk for pk in chosen if is_uuid(pk)]
     existing = {
         str(pk)
         for pk in Contact.objects.filter(
@@ -554,33 +592,68 @@ def recheck_at_start(campaign: Campaign, *, now: datetime) -> bool:
         ).values_list("contact_id", flat=True)
     ]
     keep, dropped = _recheck(campaign, pending, now=now)
-    if not dropped:
-        return True
-    kept = set(keep)
-    gone = [pk for pk in pending if pk not in kept]
-    removed = set(gone)
-    CampaignRecipient.objects.filter(
-        campaign_id=campaign.pk, status=RecipientStatus.PENDING, contact_id__in=gone
-    ).delete()
     audience = campaign.audience or {}
-    campaign.audience = {
-        **audience,
-        "contact_ids": [pk for pk in audience.get("contact_ids") or [] if pk not in removed],
+    chosen = [str(pk) for pk in audience.get("contact_ids") or []]
+    # Deleted contacts took their recipient rows with them: drop them from the audience too.
+    existing = {
+        str(pk)
+        for pk in Contact.objects.filter(
+            workspace_id=campaign.workspace_id, pk__in=[pk for pk in chosen if is_uuid(pk)]
+        ).values_list("pk", flat=True)
     }
+    kept = set(keep)
+    removed = {pk for pk in pending if pk not in kept}
+    trimmed = [pk for pk in chosen if pk in existing and pk not in removed]
+    if not dropped and trimmed == chosen:
+        return True
+    if removed:
+        CampaignRecipient.objects.filter(
+            campaign_id=campaign.pk, status=RecipientStatus.PENDING, contact_id__in=removed
+        ).delete()
+    campaign.audience = {**audience, "contact_ids": trimmed}
     campaign.resend_dropped = merge_dropped(campaign.resend_dropped, dropped)
     fields = ["audience", "resend_dropped", "updated_at"]
-    if not keep:
-        campaign.status = CampaignStatus.CANCELLED
-        campaign.cancelled_at = now
+    if dropped and not keep:
         # A resumed resend's pause reason is over.
         campaign.last_error = ""
         campaign.last_error_code = ""
-        fields += ["status", "cancelled_at", "last_error", "last_error_code"]
+        fields += ["last_error", "last_error_code"]
     campaign.save(update_fields=fields)
+    if dropped and not keep:
+        # Nobody left: the normal cancel, so messages already handed on are handled as for any
+        # cancelled campaign.
+        services.cancel(campaign)
     services.recompute_stats(campaign.pk)
     # The caller may save the whole campaign next (resume): keep its counters current.
     campaign.refresh_from_db(fields=list(Campaign.STAT_FIELDS.values()))
-    return bool(keep)
+    return bool(keep) or not pending
+
+
+def batch_skips(campaign: Campaign, contact_ids: list) -> dict:
+    """For a resend's send batch: the batch's contacts that no longer qualify (a late
+    "delivered" since the launch, a family resend that reached them, an opt-out), mapped to the
+    skip reason to record. One query; no lock on the family's rows. Between this check and Meta's
+    call a tiny window is left (docs/contracts/campaign-resend.md, "Double sends")."""
+    if not contact_ids:
+        return {}
+    # The family's template is the resend's own, so the root needs no query.
+    root = Campaign(
+        pk=campaign.resent_from_id,
+        workspace_id=campaign.workspace_id,
+        template=campaign.template,
+        template_snapshot=campaign.template_snapshot,
+    )
+    buckets = dict(
+        _classified(root, None, now=timezone.now(), exclude_pk=campaign.pk)
+        .filter(contact_id__in=contact_ids)
+        .values_list("contact_id", "bucket")
+    )
+    skips = {}
+    for contact_id in contact_ids:
+        bucket = buckets.get(contact_id, LEFT_OUT_NO_LONGER_FAILED)
+        if bucket != INCLUDED:
+            skips[contact_id] = BATCH_SKIP_REASONS.get(bucket, BATCH_SKIP_NO_LONGER_FAILED)
+    return skips
 
 
 def _copy(value):

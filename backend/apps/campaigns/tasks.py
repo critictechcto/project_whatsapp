@@ -132,6 +132,16 @@ def _blocking_reason(campaign: Campaign) -> str | None:
     return None
 
 
+def _resend_skips(campaign: Campaign, recipients: list[CampaignRecipient]) -> dict:
+    """A resend checks its batch against its family first (``resend.batch_skips``): a late
+    "delivered" can arrive after the launch. Empty for other campaigns."""
+    if not campaign.resent_from_id:
+        return {}
+    from . import resend
+
+    return resend.batch_skips(campaign, [recipient.contact_id for recipient in recipients])
+
+
 def _send_batch(campaign_id: str) -> tuple[int | None, bool]:
     with transaction.atomic():
         campaign = (
@@ -159,7 +169,14 @@ def _send_batch(campaign_id: str) -> tuple[int | None, bool]:
         changed: list[CampaignRecipient] = []
         queued_ids = []
         pause_reason = None
+        resend_skips = _resend_skips(campaign, recipients)
         for recipient in recipients:
+            if skip := resend_skips.get(recipient.contact_id):
+                recipient.updated_at = timezone.now()
+                _skip(recipient, skip)
+                delta.update(services.transition_delta(RecipientStatus.PENDING, recipient.status))
+                changed.append(recipient)
+                continue
             try:
                 message = _send_one(campaign, recipient)
             except _Paused as paused:

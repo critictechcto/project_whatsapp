@@ -69,7 +69,7 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
         return (
             super()
             .get_queryset()
-            .select_related("template", "phone_number", "created_by", "resent_from")
+            .select_related("template", "phone_number__waba", "created_by", "resent_from")
         )
 
     def validated(self, serializer_class, data=None, **kwargs) -> dict:
@@ -177,7 +177,7 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
                 "`feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns` "
                 "for a future send), `invalid_campaign_transition`, `template_not_approved`, "
                 "`whatsapp_not_connected`, `nothing_to_resend` (a resend none of whose contacts "
-                "qualify any more)"
+                "qualify any more), `resend_number_disconnected` (a resend's number can't send)"
             ),
             **EMAIL_NOT_VERIFIED_403,
         },
@@ -316,7 +316,7 @@ class CampaignViewSet(WorkspaceScopedGenericViewSet):
             **_conflict(
                 "`feature_not_available` (the plan lacks `campaigns`), "
                 "`invalid_campaign_transition` (not finished or cancelled), `nothing_to_resend`, "
-                "`template_not_approved` (the template was deleted)"
+                "`template_not_approved` (the template was deleted), `resend_number_disconnected`"
             ),
         },
         description=(

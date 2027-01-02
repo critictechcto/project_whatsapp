@@ -79,7 +79,11 @@ export function ResendDialog({ campaign, errorCode, open, onOpenChange }: Resend
           <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={create.isPending}>
             Go back
           </Button>
-          <Button loading={create.isPending} disabled={!data || (!existing && data.included === 0)} onClick={() => create.mutate()}>
+          <Button
+            loading={create.isPending}
+            disabled={!data || data.number_disconnected || (!existing && data.included === 0)}
+            onClick={() => create.mutate()}
+          >
             {existing ? 'Open the draft' : data ? `Make a draft for ${plural(data.included, 'contact', 'contacts')}` : 'Make the draft'}
           </Button>
         </>
@@ -97,6 +101,12 @@ export function ResendDialog({ campaign, errorCode, open, onOpenChange }: Resend
       ) : (
         <div className="flex flex-col gap-4">
           {createError && <Notice tone="error">{createError}</Notice>}
+          {data.number_disconnected && (
+            <Notice tone="error" title="This campaign's number is no longer connected">
+              Connect this number again on the WhatsApp page, or start a new campaign. A resend always goes from the campaign&apos;s own
+              number.
+            </Notice>
+          )}
           {paymentIssue && <PaymentWarning />}
 
           <div className="grid grid-cols-2 gap-3" role="group" aria-label="Who the draft includes">

@@ -435,7 +435,9 @@ export function failureReasons(record: CampaignRecord): Schemas['CampaignFailure
       const resendCount = Math.min(rows.filter((row) => !row.reason).length, MAX_RESEND_CONTACTS)
       const waiting = rows.filter((row) => row.reason === 'wait_24_hours').map((row) => row.failedAt + DAY_MS)
       const availableAt = waiting.length ? Math.max(...waiting) : 0
-      const draft = resendable ? openResendDraft(familyOf(record).root, error_code) : undefined
+      const root = familyOf(record).root
+      // The family's open draft for this code, else its draft for every failed contact.
+      const draft = resendable ? (openResendDraft(root, error_code) ?? openResendDraft(root, null)) : undefined
       return {
         error_code,
         count,
@@ -662,6 +664,7 @@ export function resendPreview(record: CampaignRecord, errorCode: string | null):
     leave_out: [...leaveOut.values()].sort((a, b) => b.count - a.count),
     template_problem: template?.status === 'APPROVED' ? '' : "The template isn't approved by Meta now. Check its status in Templates.",
     header_file_missing: false,
+    number_disconnected: false,
     existing_draft_id: existing?.campaign.id ?? null,
   }
 }

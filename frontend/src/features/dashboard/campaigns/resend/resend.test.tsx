@@ -2,6 +2,8 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { RoleEnum } from '../../../../api/types'
 import { db } from '../../../../mocks/db'
+import { server } from '../../../../mocks/node'
+import { http } from '../../../../mocks/utils'
 import { ids } from '../../../../mocks/seed'
 import { findDialog, renderDashboard, signIn } from '../../../../test/render'
 import { setMockMetaPaymentIssue } from '../../analytics/mockMetaSpend'
@@ -147,6 +149,51 @@ describe('resend to failed contacts', () => {
       `${base}/${draftId}/edit?step=review`,
     )
     expect(within(first).queryByRole('button', { name: /Resend to these/ })).not.toBeInTheDocument()
+  })
+
+  it("says plainly when the campaign's number is no longer connected", async () => {
+    server.use(
+      http.get('/api/v1/campaigns/{id}/resend-failed/preview/', ({ params, response }) =>
+        response(200).json({
+          campaign_id: params.id,
+          root_campaign_id: params.id,
+          error_code: null,
+          failed: 18,
+          included: 16,
+          left_out: 2,
+          include: [{ error_code: '130429', count: 16, fix: '' }],
+          leave_out: [{ reason: 'cannot_help', error_code: '131026', count: 2, available_at: null }],
+          template_problem: '',
+          header_file_missing: false,
+          number_disconnected: true,
+          existing_draft_id: null,
+        }),
+      ),
+    )
+    signIn()
+    const { user } = renderDashboard(`${base}/${campaignIds.newYear}`)
+
+    await user.click(await screen.findByRole('button', { name: 'Resend to failed contacts' }, slow))
+    const dialog = await findDialog()
+    expect(await within(dialog).findByText("This campaign's number is no longer connected", {}, slow)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Make a draft for 16 contacts' })).toBeDisabled()
+  })
+
+  it('links every reason to the draft for every failed contact', async () => {
+    signIn()
+    const { user, router } = renderDashboard(`${base}/${campaignIds.newYear}`)
+    await user.click(await screen.findByRole('button', { name: 'Resend to failed contacts' }, slow))
+    await user.click(await within(await findDialog()).findByRole('button', { name: 'Make a draft for 16 contacts' }, slow))
+    await waitFor(() => expect(router.state.location.search).toBe('?step=review'), slow)
+    const draftId = resends()[0].campaign.id
+
+    await router.navigate(`${base}/${campaignIds.newYear}`)
+    const section = (await screen.findByRole('heading', { name: 'Why messages failed' }, slow)).closest('section')!
+    const first = (await within(section).findAllByRole('listitem', undefined, slow))[0]
+    expect(await within(first).findByRole('link', { name: /Open the resend draft/ }, slow)).toHaveAttribute(
+      'href',
+      `${base}/${draftId}/edit?step=review`,
+    )
   })
 
   it('shows the payment warning for a resend of one reason too', async () => {

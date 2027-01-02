@@ -2200,7 +2200,8 @@ paths:
           description: '`feature_not_available` (the plan lacks `campaigns`, or `scheduled_campaigns`
             for a future send), `invalid_campaign_transition`, `template_not_approved`,
             `whatsapp_not_connected`, `nothing_to_resend` (a resend none of whose
-            contacts qualify any more)'
+            contacts qualify any more), `resend_number_disconnected` (a resend''s
+            number can''t send)'
         '403':
           description: '`insufficient_role`, or `email_not_verified`: the signed-in
             user must confirm their email first (`User.email_verification_required`)'
@@ -2346,7 +2347,7 @@ paths:
         '409':
           description: '`feature_not_available` (the plan lacks `campaigns`), `invalid_campaign_transition`
             (not finished or cancelled), `nothing_to_resend`, `template_not_approved`
-            (the template was deleted)'
+            (the template was deleted), `resend_number_disconnected`'
   /api/v1/campaigns/{id}/resend-failed/preview/:
     get:
       operationId: campaigns_resend_failed_preview_retrieve
@@ -16012,6 +16013,11 @@ components:
         header_file_missing:
           type: boolean
           readOnly: true
+        number_disconnected:
+          type: boolean
+          readOnly: true
+          description: 'The family''s number can''t send now: creating and launching
+            are refused with 409 `resend_number_disconnected`.'
         existing_draft_id:
           type: string
           format: uuid
@@ -16029,6 +16035,7 @@ components:
       - included
       - leave_out
       - left_out
+      - number_disconnected
       - root_campaign_id
       - template_problem
     ResendFailedRequest:
